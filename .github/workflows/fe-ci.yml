@@ -20,26 +20,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
-      - name: Detect Expo project
-        id: detect
-        run: |
-          if [ -f package.json ] && [ -f package-lock.json ]; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::package.json / package-lock.json not found. Skipping until the Expo project is added."
-          fi
-      - if: steps.detect.outputs.exists == 'true'
-        uses: actions/setup-node@v5
+      - uses: actions/setup-node@v5
         with:
           node-version-file: .nvmrc
           cache: npm
-      - if: steps.detect.outputs.exists == 'true'
+      - run: npm ci
+        env:
+          HUSKY: '0'
+      - run: npm run format:check
+      - run: npm run lint
+      - name: Check TypeScript when the project exists
         run: |
-          npm ci
-          npx prettier --check .
-          npx eslint . --max-warnings=0
-          npx tsc --noEmit
+          if [ -f tsconfig.json ]; then
+            npm run typecheck
+          fi
 
   # Required check: Jest + React Native Testing Library
   fe-test:
@@ -51,7 +45,7 @@ jobs:
       - name: Detect Expo project
         id: detect
         run: |
-          if [ -f package.json ] && [ -f package-lock.json ]; then
+          if [ -f tsconfig.json ]; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -64,4 +58,4 @@ jobs:
       - if: steps.detect.outputs.exists == 'true'
         run: |
           npm ci
-          npx jest --ci --passWithNoTests
+          npm test

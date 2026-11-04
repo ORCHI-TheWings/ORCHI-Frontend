@@ -33,7 +33,7 @@ jobs:
       - name: Detect Expo project
         id: detect
         run: |
-          if [ -f package.json ] && [ -f package-lock.json ]; then
+          if node -e "process.exit(require('./package.json').dependencies?.expo ? 0 : 1)"; then
             echo "exists=true" >> "$GITHUB_OUTPUT"
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"

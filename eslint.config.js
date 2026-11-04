@@ -1,7 +1,6 @@
-// ESLint 9 flat config - @react-native/eslint-config
 // TS style: https://google.github.io/styleguide/tsguide.html
 const {defineConfig, globalIgnores} = require('eslint/config');
-const reactNative = require('@react-native/eslint-config/flat');
+const expo = require('eslint-config-expo/flat');
 
 module.exports = defineConfig([
   globalIgnores([
@@ -13,7 +12,7 @@ module.exports = defineConfig([
     'android/',
     'coverage/',
   ]),
-  reactNative,
+  expo,
   {
     files: ['**/*.{ts,tsx}'],
     rules: {

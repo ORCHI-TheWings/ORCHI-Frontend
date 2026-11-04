@@ -2,11 +2,11 @@
 
 합주온(ORCI) 모바일 앱 저장소입니다. (Expo + React Native + TypeScript, iPad 우선)
 
-| 항목 | 내용 |
-| --- | --- |
+| 항목          | 내용                                                                                                |
+| ------------- | --------------------------------------------------------------------------------------------------- |
 | 스타일 가이드 | [Google TypeScript](https://google.github.io/styleguide/tsguide.html) + 팀 FE 스타일 가이드(Notion) |
-| 포매터 | Prettier 3 |
-| 린터 | ESLint 9 + `@react-native/eslint-config` |
+| 포매터        | Prettier 3                                                                                          |
+| 린터          | ESLint + `eslint-config-expo`                                                                       |
 
 처음 세팅은 [FE_SETUP.md](FE_SETUP.md)를 따릅니다.
 

@@ -1,41 +1,19 @@
 # Frontend 처음 세팅
 
+## 포맷과 린트
+
 ```bash
-# 1) Expo 프로젝트 생성 (TypeScript)
-npx create-expo-app@latest . --template default   # 이 폴더에 생성
-
-# 2) 포매터 / 린터 / 훅 의존성
-npm i -D prettier@3 eslint@9 @react-native/eslint-config typescript \
-  husky lint-staged @commitlint/cli @commitlint/config-conventional
-# 테스트: jest-expo, @testing-library/react-native 는 Expo 템플릿 또는 아래로 추가
-npm i -D jest jest-expo @types/jest @testing-library/react-native
-
-# 3) husky 활성화 (이 저장소의 .husky/ 파일을 그대로 사용)
-npx husky init
+npm ci
+npm run format
+npm run format:check
+npm run lint
 ```
 
-`package.json`에 아래를 병합합니다.
+Node.js 버전은 `.nvmrc`를 따릅니다. `npm ci`가 기존 Husky 훅을 설치합니다.
 
-```json
-{
-  "scripts": {
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "lint": "eslint . --max-warnings=0",
-    "typecheck": "tsc --noEmit",
-    "test": "jest --ci --passWithNoTests",
-    "prepare": "husky"
-  },
-  "lint-staged": {
-    "*.{ts,tsx,js,jsx}": ["prettier --write", "eslint --fix --max-warnings=0"],
-    "*.{json,md,yml,yaml}": ["prettier --write"]
-  },
-  "jest": {
-    "preset": "jest-expo"
-  }
-}
-```
+## Expo 앱 추가
 
-- `npx husky init`이 `.husky/pre-commit`을 덮어쓰면 이 저장소의 내용(`npx lint-staged`)으로 되돌리세요.
-- Expo SDK가 고정하는 `react`, `react-native`, `expo*` 버전은 `npx expo install --fix`로 맞춥니다
-  (Dependabot은 이 패키지들의 메이저 업데이트를 무시하도록 설정되어 있습니다).
+1. 별도 폴더에 `npx create-expo-app@latest orci-app --template default`로 앱을 생성합니다.
+2. 앱 소스와 Expo 설정을 이 저장소에 복사하고, 생성된 `package.json`의 앱 설정, 의존성, 스크립트를 기존 파일에 병합합니다. 이 저장소의 포맷·린트 설정, 훅, `prepare` 스크립트는 유지합니다.
+3. Expo SDK에 맞는 `jest-expo`, Jest, React Native Testing Library를 설정하고 `test` 스크립트로 `jest --ci --passWithNoTests`를 등록합니다.
+4. `npx expo install --fix`와 `npm install`을 실행한 뒤 갱신된 `package-lock.json`도 커밋합니다.
