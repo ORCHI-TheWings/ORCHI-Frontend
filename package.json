@@ -20,7 +20,7 @@
   },
   "devDependencies": {
     "@commitlint/cli": "20.5.3",
-    "@commitlint/config-conventional": "20.5.3",
+    "@commitlint/config-conventional": "21.2.4",
     "eslint": "9.39.5",
     "eslint-config-expo": "58.0.4",
     "husky": "9.1.7",
