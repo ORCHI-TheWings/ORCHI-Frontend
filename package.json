@@ -21,7 +21,7 @@
   "devDependencies": {
     "@commitlint/cli": "20.5.3",
     "@commitlint/config-conventional": "20.5.3",
-    "eslint": "9.39.5",
+    "eslint": "10.14.0",
     "eslint-config-expo": "58.0.4",
     "husky": "9.1.7",
     "lint-staged": "16.4.0",
