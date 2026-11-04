@@ -1,0 +1,63 @@
+name: FE iOS Build
+
+# Not a required check (macOS builds are slow). Runs only when native-impacting files
+# change, on main, nightly-on-demand, and manually.
+on:
+  pull_request:
+    paths:
+      - package.json
+      - package-lock.json
+      - app.json
+      - app.config.*
+      - eas.json
+      - plugins/**
+      - ios/**
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: fe-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  fe-ios-build:
+    name: fe-ios-build
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Detect Expo project
+        id: detect
+        run: |
+          if [ -f package.json ] && [ -f package-lock.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Expo project not found. Skipping."
+          fi
+      - if: steps.detect.outputs.exists == 'true'
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.detect.outputs.exists == 'true'
+        run: npm ci
+      - if: steps.detect.outputs.exists == 'true'
+        name: Generate native project and install pods
+        run: |
+          npx expo prebuild --platform ios --no-install
+          cd ios && pod install
+      - if: steps.detect.outputs.exists == 'true'
+        name: Build for iOS Simulator (no code signing)
+        run: |
+          set -o pipefail
+          WORKSPACE=$(ls -d ios/*.xcworkspace | head -n 1)
+          SCHEME=$(basename "$WORKSPACE" .xcworkspace)
+          xcodebuild -workspace "$WORKSPACE" -scheme "$SCHEME" \
+            -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build

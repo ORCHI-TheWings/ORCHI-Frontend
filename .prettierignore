@@ -1,0 +1,8 @@
+node_modules/
+dist/
+web-build/
+coverage/
+.expo/
+ios/
+android/
+package-lock.json
