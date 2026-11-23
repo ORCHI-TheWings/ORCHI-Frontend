@@ -1,6 +1,6 @@
 name: 버그 리포트
 description: 의도와 다르게 동작하는 문제를 알립니다.
-labels: ["bug"]
+labels: ['bug']
 body:
   - type: textarea
     id: problem
@@ -49,7 +49,7 @@ body:
     attributes:
       label: 환경
       description: 기기 · OS · 앱 버전 또는 커밋 해시
-      placeholder: "iPad Air 5 / iPadOS 18.1 / a1b2c3d"
+      placeholder: 'iPad Air 5 / iPadOS 18.1 / a1b2c3d'
 
   - type: textarea
     id: logs

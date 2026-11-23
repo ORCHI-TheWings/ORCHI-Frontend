@@ -1,6 +1,6 @@
 name: 기능 제안
 description: 새 기능이나 기존 기능 개선을 제안합니다.
-labels: ["enhancement"]
+labels: ['enhancement']
 body:
   - type: textarea
     id: background
@@ -33,7 +33,7 @@ body:
     id: requirement
     attributes:
       label: 관련 요구사항 ID
-      placeholder: "FR-SCORE-03"
+      placeholder: 'FR-SCORE-03'
 
   - type: textarea
     id: notes
