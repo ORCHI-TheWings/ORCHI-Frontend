@@ -12,6 +12,7 @@ ORCI(문서상 이름: 합주온)는 아마추어 오케스트라 단원과 개�
 
 - `main`에 직접 커밋하거나 푸시하지 않는다. `main`은 PR로만 바뀐다.
 - 작업의 첫 커밋 전에 최신 `origin/main`에서 `<type>/<짧은-설명>` 브랜치를 만든다 (예: `feat/score-viewer`, `chore/project-setup`). 커밋과 푸시는 그 브랜치에만 한다.
+- 이미 머지되지 않은 작업 브랜치에 있으면 새 브랜치를 만들기 전에 그 브랜치에서 이어서 할지 먼저 묻는다.
 - PR이 이미 머지된 브랜치는 다시 쓰지 않는다. `origin/main`에서 새 브랜치를 만든다.
 - PR 제목은 Conventional Commits(`<type>(<scope>): <subject>`, subject는 소문자로 시작)를 따른다. `main`은 squash merge만 받으므로 PR 제목이 커밋 메시지가 된다.
 - 승인 1개 이상과 CI 통과(`pr-title`, `fe-lint`, `fe-test`) 후에만 머지한다.
@@ -25,14 +26,14 @@ ORCI(문서상 이름: 합주온)는 아마추어 오케스트라 단원과 개�
 `docs/` 안의 파일은 이 저장소에서 고치지 않는다. 문서 변경은 ORCI-Docs 저장소에 따로 PR을 올린다.
 문서 색인은 `docs/AGENTS.md`에 있다. 원문이 크니 필요한 절만 읽는다.
 
-| 우선순위 | 문서                                                                               | 쓰임                                                  |
-| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| 1        | `docs/architecture/orci-service-design/api-spec.md`                                | API 명세. 서버와 주고받는 모든 것의 기준              |
-| 1        | `docs/architecture/orci-service-design/openapi.yaml`                               | 위 명세의 OpenAPI 변환본. API 타입은 여기서 생성한다  |
-| 2        | `docs/architecture/orci-service-design/entities.md`                                | Entity 용어                                           |
-| 2        | `docs/architecture/orci-service-design/diagrams/flowchart/`, `diagrams/sequence/`  | 기능별 사용자 흐름, 실시간 연습 루프·세션 저장 시퀀스 |
-| 3        | `docs/planning/orci_functional_requirements.md`                                    | 기능 요구사항(ID)과 미결 사항                         |
-| 3        | `docs/rules/`                                                                      | 팀 협업 규칙, 코딩 스타일 가이드                      |
+| 우선순위 | 문서                                                                              | 쓰임                                                  |
+| -------- | --------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| 1        | `docs/architecture/orci-service-design/api-spec.md`                               | API 명세. 서버와 주고받는 모든 것의 기준              |
+| 1        | `docs/architecture/orci-service-design/openapi.yaml`                              | 위 명세의 OpenAPI 변환본. API 타입은 여기서 생성한다  |
+| 2        | `docs/architecture/orci-service-design/entities.md`                               | Entity 용어                                           |
+| 2        | `docs/architecture/orci-service-design/diagrams/flowchart/`, `diagrams/sequence/` | 기능별 사용자 흐름, 실시간 연습 루프·세션 저장 시퀀스 |
+| 3        | `docs/planning/orci_functional_requirements.md`                                   | 기능 요구사항(ID)과 미결 사항                         |
+| 3        | `docs/rules/`                                                                     | 팀 협업 규칙, 코딩 스타일 가이드                      |
 
 내용이 충돌하면 우선순위가 높은 문서를 따른다. 최종 설계 제안서(제출용)는 기준으로 쓰지 않는다.
 
