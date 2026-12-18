@@ -46,7 +46,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <AuthCard subtitle="악보 위에서 혼자 하는 연습">
+    <AuthCard title="로그인">
       {notice && !error ? <AppText variant="caption">{notice}</AppText> : null}
       <TextField
         label="이메일"

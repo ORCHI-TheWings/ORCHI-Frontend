@@ -28,6 +28,13 @@ export function assertApiConfigured(): void {
       '서버 주소가 설정되지 않았어요. .env의 EXPO_PUBLIC_API_BASE_URL을 확인해 주세요.',
     );
   }
+  // A value like "EXPO_PUBLIC_API_BASE_URL=http://..." would be fetched as a relative path
+  // (on web, against the dev server, which answers 404).
+  if (!/^https?:\/\/[^/=\s]+/.test(API_BASE_URL)) {
+    throw new ConfigError(
+      `서버 주소 형식이 올바르지 않아요: "${API_BASE_URL}". .env의 EXPO_PUBLIC_API_BASE_URL을 http://로 시작하는 주소로 적어 주세요.`,
+    );
+  }
 }
 
 const rawFetch = (request: Request) => globalThis.fetch(request);

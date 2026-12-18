@@ -8,7 +8,6 @@ import {
 } from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
-import {Logo} from '@/components/logo';
 import {AppText} from '@/components/ui/text';
 import {Colors, Spacing} from '@/constants/theme';
 
@@ -17,10 +16,10 @@ import {Colors, Spacing} from '@/constants/theme';
  * 400 wide, black full-width submit button, no sidebar.
  */
 export function AuthCard({
-  subtitle,
+  title,
   children,
 }: {
-  subtitle: string;
+  title: string;
   children: ReactNode;
 }) {
   return (
@@ -34,11 +33,9 @@ export function AuthCard({
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.card}>
-            <View style={styles.brand}>
-              <Logo size={44} />
-              <AppText style={styles.wordmark}>ORCI</AppText>
-              <AppText variant="caption">{subtitle}</AppText>
-            </View>
+            <AppText variant="title" style={styles.title}>
+              {title}
+            </AppText>
             {children}
           </View>
         </ScrollView>
@@ -57,6 +54,5 @@ const styles = StyleSheet.create({
     padding: Spacing.xl,
   },
   card: {width: '100%', maxWidth: 400, gap: Spacing.lg},
-  brand: {alignItems: 'center', gap: Spacing.sm, marginBottom: Spacing.lg},
-  wordmark: {fontSize: 28, fontWeight: '800', letterSpacing: 2},
+  title: {marginBottom: Spacing.sm},
 });

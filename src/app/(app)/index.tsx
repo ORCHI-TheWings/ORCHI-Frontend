@@ -142,7 +142,7 @@ export default function HomeScreen() {
   return (
     <>
       <ScreenHeader
-        title="ORCI"
+        title="홈"
         right={
           <>
             {label.data ? (

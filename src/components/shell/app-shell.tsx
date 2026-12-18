@@ -10,14 +10,8 @@ import {
 import {Pressable, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
-import {Logo} from '@/components/logo';
 import {AppText} from '@/components/ui/text';
-import {
-  NAV_ITEMS,
-  navKeyForPath,
-  Routes,
-  type NavItemKey,
-} from '@/constants/routes';
+import {NAV_ITEMS, navKeyForPath, type NavItemKey} from '@/constants/routes';
 import {Colors, WIDE_LAYOUT_MIN_WIDTH} from '@/constants/theme';
 
 const ICONS: Record<NavItemKey, SFSymbol> = {
@@ -123,14 +117,6 @@ export function AppShell({children}: {children: ReactNode}) {
       >
         {wide && !fullscreen ? (
           <View style={styles.sidebar} accessibilityRole="tablist">
-            <Pressable
-              accessibilityRole="link"
-              accessibilityLabel="홈으로"
-              onPress={() => router.navigate(Routes.home)}
-              style={styles.logo}
-            >
-              <Logo size={36} />
-            </Pressable>
             {main.map(item => (
               <NavButton
                 key={item.key}
@@ -180,7 +166,6 @@ const styles = StyleSheet.create({
     borderRightWidth: StyleSheet.hairlineWidth,
     borderRightColor: Colors.border,
   },
-  logo: {marginBottom: 12},
   sideItem: {
     width: 56,
     height: 60,

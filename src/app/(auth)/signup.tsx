@@ -59,7 +59,7 @@ export default function SignUpScreen() {
   };
 
   return (
-    <AuthCard subtitle="ORCI 계정 만들기">
+    <AuthCard title="회원가입">
       <TextField
         label="이름"
         value={displayName}
