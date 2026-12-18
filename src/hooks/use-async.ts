@@ -1,3 +1,4 @@
+import {useFocusEffect} from 'expo-router';
 import {useCallback, useEffect, useRef, useState} from 'react';
 
 export type AsyncState<T> = {
@@ -51,4 +52,15 @@ export function useAsync<T>(
     loading: key !== null && !current,
     reload,
   };
+}
+
+/** Calls `reload` when the screen regains focus (not on the first focus). */
+export function useReloadOnFocus(reload: () => void) {
+  const focusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focusedOnce.current) reload();
+      focusedOnce.current = true;
+    }, [reload]),
+  );
 }

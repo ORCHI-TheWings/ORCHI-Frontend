@@ -15,7 +15,7 @@ import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
 import {listPracticeSessions} from '@/data/practice';
 import {getScore, getScorePart, getVersion} from '@/data/scores';
-import {useAsync} from '@/hooks/use-async';
+import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatDateTime, formatDuration} from '@/lib/format';
 
 /**
@@ -43,6 +43,8 @@ export default function HistoryScreen() {
     `history|${user.userId}`,
     () => loadHistory(user.userId),
   );
+
+  useReloadOnFocus(reload);
 
   return (
     <>

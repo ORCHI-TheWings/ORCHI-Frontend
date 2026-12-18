@@ -20,6 +20,7 @@ import {buildReportPayloads} from '@/mocks/report-builder';
 import {judgeMeasure} from '@/mocks/simulated-analyzer';
 import {toRangeSnapshot} from '@/data/snapshots';
 import {elementsByMeasure, isRestMeasure} from '@/score/notation';
+import {localDate} from '@/lib/format';
 import {uuidv7} from '@/lib/uuid';
 
 type S = Schemas;
@@ -200,13 +201,6 @@ export function getPracticeStats(
     totalSeconds: daily.reduce((sum, d) => sum + d.seconds, 0),
     daily,
   });
-}
-
-export function localDate(date: Date): string {
-  const y = date.getFullYear();
-  const m = String(date.getMonth() + 1).padStart(2, '0');
-  const d = String(date.getDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
 }
 
 // ---- practice --------------------------------------------------------------
