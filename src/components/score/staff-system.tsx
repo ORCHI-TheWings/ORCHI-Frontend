@@ -44,7 +44,11 @@ type Props = {
   badges?: Record<string, MeasureBadge | undefined>;
   marks?: Record<string, MeasureMarks | undefined>;
   selectedMeasureId?: string | null;
-  onMeasurePress?: (measureId: string) => void;
+  /** Location is relative to this system. */
+  onMeasurePress?: (
+    measureId: string,
+    location: {x: number; y: number},
+  ) => void;
 };
 
 const INK = '#111111';
@@ -487,7 +491,12 @@ function StaffSystemImpl({
       (event.nativeEvent.locationX - left - clefWidth) / measureWidth,
     );
     const target = measures[Math.min(measures.length - 1, Math.max(0, index))];
-    if (target) onMeasurePress(target.measure.measureId);
+    if (target) {
+      onMeasurePress(target.measure.measureId, {
+        x: event.nativeEvent.locationX,
+        y: event.nativeEvent.locationY,
+      });
+    }
   };
   return (
     <Pressable

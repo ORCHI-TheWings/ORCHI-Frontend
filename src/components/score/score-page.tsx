@@ -1,3 +1,4 @@
+import {useRef} from 'react';
 import {StyleSheet, View} from 'react-native';
 
 import {
@@ -75,7 +76,11 @@ type Props = {
   badges?: Record<string, MeasureBadge | undefined>;
   marks?: Record<string, MeasureMarks | undefined>;
   selectedMeasureId?: string | null;
-  onMeasurePress?: (measureId: string) => void;
+  /** Location is relative to the page sheet. */
+  onMeasurePress?: (
+    measureId: string,
+    location: {x: number; y: number},
+  ) => void;
 };
 
 /** One printed page: title block and systems, drawn on a white sheet. */
@@ -87,10 +92,12 @@ export function ScorePage({
   width,
   gap = 7,
   pageNumber,
+  onMeasurePress,
   ...systemProps
 }: Props) {
   const padding = Math.max(12, width * 0.05);
   const innerWidth = width - padding * 2;
+  const systemTops = useRef(new Map<string, number>());
   return (
     <View style={[styles.page, {width, padding}]}>
       <AppText style={styles.title}>{title}</AppText>
@@ -102,15 +109,33 @@ export function ScorePage({
           {tempo}
         </AppText>
       ) : null}
-      {systems.map(system => (
-        <StaffSystem
-          key={system[0]?.measure.measureId}
-          measures={system}
-          width={innerWidth}
-          gap={gap}
-          {...systemProps}
-        />
-      ))}
+      {systems.map(system => {
+        const key = system[0]?.measure.measureId ?? '';
+        return (
+          <View
+            key={key}
+            onLayout={event =>
+              systemTops.current.set(key, event.nativeEvent.layout.y)
+            }
+          >
+            <StaffSystem
+              measures={system}
+              width={innerWidth}
+              gap={gap}
+              onMeasurePress={
+                onMeasurePress
+                  ? (measureId, location) =>
+                      onMeasurePress(measureId, {
+                        x: padding + location.x,
+                        y: (systemTops.current.get(key) ?? 0) + location.y,
+                      })
+                  : undefined
+              }
+              {...systemProps}
+            />
+          </View>
+        );
+      })}
       {pageNumber ? (
         <AppText variant="caption" style={styles.pageNumber}>
           {pageNumber}
