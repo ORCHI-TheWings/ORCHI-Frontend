@@ -8,11 +8,12 @@ import {AuthCard} from '@/components/auth-card';
 import {Button} from '@/components/ui/button';
 import {ErrorText, TextField} from '@/components/ui/controls';
 import {AppText} from '@/components/ui/text';
+import {USE_MOCKS} from '@/config';
 import {Routes} from '@/constants/routes';
 import {Spacing} from '@/constants/theme';
 
 export default function LoginScreen() {
-  const {state, signIn} = useSession();
+  const {state, signIn, signInDemo} = useSession();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -80,6 +81,15 @@ export default function LoginScreen() {
         disabled={!canSubmit}
         loading={submitting}
       />
+      {USE_MOCKS ? (
+        // Shown only with EXPO_PUBLIC_USE_MOCKS=true: browse the app without a server.
+        <Button
+          label="시연 계정으로 둘러보기"
+          size="lg"
+          onPress={signInDemo}
+          disabled={submitting}
+        />
+      ) : null}
       <View style={styles.footer}>
         <AppText variant="caption">계정이 없나요?</AppText>
         <Link href={Routes.signup} replace>

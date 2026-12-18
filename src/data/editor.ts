@@ -1,6 +1,7 @@
 /** Score editing and publishing (mock or API, see src/data/scores.ts). */
 import {api, type Schemas} from '@/api/client';
 import {unwrap} from '@/api/errors';
+import {isDemoSession} from '@/auth/demo';
 import {USE_MOCKS} from '@/config';
 import {listGroupMemberships} from '@/data/groups';
 import * as mock from '@/mocks/api';
@@ -126,6 +127,12 @@ export function createAnnouncement(
 }
 
 export async function groupMemberCount(groupId: string): Promise<number> {
+  // Demo session: the mock groups know the members of groups the demo user manages; other
+  // mock score groups fall back to fixed counts.
+  if (isDemoSession()) {
+    const {total} = await listGroupMemberships(groupId);
+    if (total > 0) return total;
+  }
   if (USE_MOCKS) return mock.groupMemberCount(groupId);
   return (await listGroupMemberships(groupId)).total;
 }

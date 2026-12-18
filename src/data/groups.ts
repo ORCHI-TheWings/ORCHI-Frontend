@@ -1,6 +1,11 @@
-/** Groups and memberships. Always the real API, also in demo mode. */
+/**
+ * Groups and memberships. The real API, also when EXPO_PUBLIC_USE_MOCKS=true; only the demo
+ * session (src/auth/demo.ts) reads the in-memory mocks.
+ */
 import {api, type Schemas} from '@/api/client';
 import {unwrap} from '@/api/errors';
+import {isDemoSession} from '@/auth/demo';
+import * as mock from '@/mocks/groups';
 
 type S = Schemas;
 
@@ -10,6 +15,7 @@ const PAGE = {page: 0, size: 100};
 export async function listMyMemberships(
   userId: string,
 ): Promise<S['Membership'][]> {
+  if (isDemoSession()) return mock.listMyMemberships(userId);
   const page = await unwrap(
     api.GET('/users/{userId}/memberships', {
       params: {path: {userId}, query: PAGE},
@@ -19,10 +25,12 @@ export async function listMyMemberships(
 }
 
 export function getGroup(groupId: string): Promise<S['PartGroup']> {
+  if (isDemoSession()) return mock.getGroup(groupId);
   return unwrap(api.GET('/part-groups/{groupId}', {params: {path: {groupId}}}));
 }
 
 export function listSubGroups(groupId: string): Promise<S['PartGroup'][]> {
+  if (isDemoSession()) return mock.listSubGroups(groupId);
   return unwrap(
     api.GET('/part-groups/{groupId}/part-groups', {params: {path: {groupId}}}),
   );
@@ -31,6 +39,10 @@ export function listSubGroups(groupId: string): Promise<S['PartGroup'][]> {
 export async function listGroupMemberships(
   groupId: string,
 ): Promise<{memberships: S['Membership'][]; total: number}> {
+  if (isDemoSession()) {
+    const memberships = await mock.listGroupMemberships(groupId);
+    return {memberships, total: memberships.length};
+  }
   const page = await unwrap(
     api.GET('/part-groups/{groupId}/memberships', {
       params: {path: {groupId}, query: PAGE},
@@ -46,6 +58,7 @@ export async function listGroupMemberships(
 export async function getUserSummary(
   userId: string,
 ): Promise<S['UserSummary']> {
+  if (isDemoSession()) return mock.getUserSummary(userId);
   const user = await unwrap(
     api.GET('/users/{userId}', {params: {path: {userId}}}),
   );
@@ -56,6 +69,7 @@ export async function getUserSummary(
 export async function searchUsersByEmail(
   email: string,
 ): Promise<S['UserSummary'][]> {
+  if (isDemoSession()) return mock.searchUsersByEmail(email);
   const page = await unwrap(
     api.GET('/users', {params: {query: {email, page: 0, size: 20}}}),
   );
@@ -66,6 +80,7 @@ export function addMember(
   groupId: string,
   userId: string,
 ): Promise<S['Membership']> {
+  if (isDemoSession()) return mock.addMember(groupId, userId);
   return unwrap(
     api.POST('/part-groups/{groupId}/memberships', {
       params: {path: {groupId}},
@@ -75,6 +90,7 @@ export function addMember(
 }
 
 export function removeMember(membershipId: string): Promise<S['Membership']> {
+  if (isDemoSession()) return mock.removeMember(membershipId);
   return unwrap(
     api.POST('/memberships/{membershipId}/remove', {
       params: {path: {membershipId}},
@@ -83,6 +99,7 @@ export function removeMember(membershipId: string): Promise<S['Membership']> {
 }
 
 export function createGroup(name: string): Promise<S['PartGroup']> {
+  if (isDemoSession()) return mock.createGroup(name);
   return unwrap(api.POST('/part-groups', {body: {name}}));
 }
 
@@ -91,6 +108,9 @@ export function createSubGroup(
   name: string,
   leaderUserId: string,
 ): Promise<S['PartGroup']> {
+  if (isDemoSession()) {
+    return mock.createSubGroup(parentGroupId, name, leaderUserId);
+  }
   return unwrap(
     api.POST('/part-groups/{groupId}/part-groups', {
       params: {path: {groupId: parentGroupId}},

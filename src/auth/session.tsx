@@ -21,7 +21,9 @@ import {
   type Schemas,
 } from '@/api/client';
 import {unwrap} from '@/api/errors';
+import {DEMO_USER, isDemoSession, setDemoSession} from '@/auth/demo';
 import {getUserIdFromAccessToken} from '@/auth/jwt';
+import {USE_MOCKS} from '@/config';
 import {createGroup, listMyMemberships} from '@/data/groups';
 
 export type User = Schemas['User'];
@@ -36,6 +38,8 @@ type SessionContextValue = {
   /** Last signed-in user. Kept during sign-out so guarded screens can unmount cleanly. */
   lastUser: User | null;
   signIn: (email: string, password: string) => Promise<void>;
+  /** Mock mode only: signs in as DEMO_USER without a server. */
+  signInDemo: () => void;
   signUp: (input: {
     displayName: string;
     email: string;
@@ -155,6 +159,12 @@ export function SessionProvider({children}: {children: ReactNode}) {
     [authenticate, setState],
   );
 
+  const signInDemo = useCallback(() => {
+    if (!USE_MOCKS) return;
+    setDemoSession(true);
+    setState({status: 'signedIn', user: DEMO_USER});
+  }, [setState]);
+
   const signUp = useCallback(
     async (input: {displayName: string; email: string; password: string}) => {
       assertApiConfigured();
@@ -175,6 +185,11 @@ export function SessionProvider({children}: {children: ReactNode}) {
   );
 
   const signOut = useCallback(async () => {
+    if (isDemoSession()) {
+      setDemoSession(false);
+      setState({status: 'signedOut'});
+      return;
+    }
     try {
       const refreshToken = await getStoredRefreshToken();
       if (refreshToken) {
@@ -189,8 +204,8 @@ export function SessionProvider({children}: {children: ReactNode}) {
   }, [setState]);
 
   const value = useMemo(
-    () => ({state, lastUser, signIn, signUp, signOut}),
-    [state, lastUser, signIn, signUp, signOut],
+    () => ({state, lastUser, signIn, signInDemo, signUp, signOut}),
+    [state, lastUser, signIn, signInDemo, signUp, signOut],
   );
 
   return (
