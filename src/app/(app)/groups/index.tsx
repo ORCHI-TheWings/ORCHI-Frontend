@@ -24,7 +24,6 @@ import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 /**
  * Group list (mockups 악단 · 관리자 / 단원 / 개인).
  * Team decision #25: no joining in this MVP, so the header has only "그룹 만들기".
- * TODO(needs confirmation: plan.md 5.0 #26): a personal user's "개인 그룹" is not created here.
  * TODO(needs confirmation: mockup 악단 · 관리자 "열기", 악단 · 단원 "공유 악보"): there is no
  * group detail screen or group score list in the plan yet, so "열기" and 공유 악보 are left out.
  */

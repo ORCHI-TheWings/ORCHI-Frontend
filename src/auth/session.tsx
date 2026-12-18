@@ -22,6 +22,7 @@ import {
 } from '@/api/client';
 import {unwrap} from '@/api/errors';
 import {getUserIdFromAccessToken} from '@/auth/jwt';
+import {createGroup, listMyMemberships} from '@/data/groups';
 
 export type User = Schemas['User'];
 
@@ -52,6 +53,21 @@ export class SignedUpButLoginFailed extends Error {
 }
 
 const SessionContext = createContext<SessionContextValue | null>(null);
+
+/**
+ * Team decision #26 (plan.md 5.0): a user with no membership gets a personal group named
+ * "{displayName}의 연습실", so they can upload and practice alone. A failure only logs:
+ * sign-up has already succeeded.
+ */
+async function ensurePersonalGroup(user: User): Promise<void> {
+  try {
+    const memberships = await listMyMemberships(user.userId);
+    if (memberships.length > 0) return;
+    await createGroup(`${user.displayName}의 연습실`);
+  } catch (error) {
+    console.warn('Could not create the personal group', error);
+  }
+}
 
 async function loadCurrentUser(): Promise<User> {
   const token = getAccessToken();
@@ -112,8 +128,9 @@ export function SessionProvider({children}: {children: ReactNode}) {
     return () => setUnauthorizedHandler(null);
   }, [setState]);
 
-  const signIn = useCallback(
-    async (email: string, password: string) => {
+  /** Logs in and loads the user without changing the session state yet. */
+  const authenticate = useCallback(
+    async (email: string, password: string): Promise<User> => {
       assertApiConfigured();
       await clearTokens();
       const tokens = await unwrap(
@@ -121,14 +138,21 @@ export function SessionProvider({children}: {children: ReactNode}) {
       );
       await setTokens(tokens);
       try {
-        const user = await loadCurrentUser();
-        setState({status: 'signedIn', user});
+        return await loadCurrentUser();
       } catch (error) {
         await clearTokens();
         throw error;
       }
     },
-    [setState],
+    [],
+  );
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      const user = await authenticate(email, password);
+      setState({status: 'signedIn', user});
+    },
+    [authenticate, setState],
   );
 
   const signUp = useCallback(
@@ -136,16 +160,18 @@ export function SessionProvider({children}: {children: ReactNode}) {
       assertApiConfigured();
       // timezone is omitted: the server defaults to Asia/Seoul (api-spec §5.1).
       await unwrap(api.POST('/users', {body: input}));
-      // TODO(needs confirmation: plan.md 5.0 #26): a new user is treated as a "personal group"
-      // so they can upload scores. Whether the server or the app creates that group is still
-      // being confirmed with the backend, so nothing is created here yet.
+      let user: User;
       try {
-        await signIn(input.email, input.password);
+        user = await authenticate(input.email, input.password);
       } catch (error) {
         throw new SignedUpButLoginFailed(error);
       }
+      // Team decision #26: the app creates the personal group. It runs before the state
+      // changes so the home screen already sees the new membership.
+      await ensurePersonalGroup(user);
+      setState({status: 'signedIn', user});
     },
-    [signIn],
+    [authenticate, setState],
   );
 
   const signOut = useCallback(async () => {
