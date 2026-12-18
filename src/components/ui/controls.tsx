@@ -327,7 +327,12 @@ const styles = StyleSheet.create({
     paddingVertical: Spacing.xs,
   },
   selectItem: {paddingHorizontal: Spacing.lg, paddingVertical: Spacing.md},
-  sliderHitArea: {height: 32, justifyContent: 'center', flex: 1},
+  sliderHitArea: {
+    height: 32,
+    justifyContent: 'center',
+    flex: 1,
+    minWidth: 160,
+  },
   sliderTrack: {height: 2, backgroundColor: Colors.border},
   sliderThumb: {
     position: 'absolute',

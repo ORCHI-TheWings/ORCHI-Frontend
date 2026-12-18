@@ -1,0 +1,119 @@
+/**
+ * Score, version, part, measure, element, and accompaniment reads.
+ * With EXPO_PUBLIC_USE_MOCKS=true they come from src/mocks/; otherwise from the API.
+ */
+import {api, type Schemas} from '@/api/client';
+import {unwrap} from '@/api/errors';
+import {USE_MOCKS} from '@/config';
+import * as mock from '@/mocks/api';
+
+type S = Schemas;
+
+// TODO(needs confirmation: api-spec §1.1 pagination): screens read only the first page.
+const FIRST_PAGE = {page: 0, size: 50};
+
+export async function listUserScores(
+  userId: string,
+): Promise<S['UserScoreItem'][]> {
+  if (USE_MOCKS) return (await mock.listUserScores()).content;
+  const page = await unwrap(
+    api.GET('/users/{userId}/scores', {
+      params: {path: {userId}, query: FIRST_PAGE},
+    }),
+  );
+  return page.content;
+}
+
+export function getScore(scoreId: string): Promise<S['Score']> {
+  if (USE_MOCKS) return mock.getScore(scoreId);
+  return unwrap(api.GET('/scores/{scoreId}', {params: {path: {scoreId}}}));
+}
+
+export function getActiveVersion(scoreId: string): Promise<S['ScoreVersion']> {
+  if (USE_MOCKS) return mock.getActiveVersion(scoreId);
+  return unwrap(
+    api.GET('/scores/{scoreId}/active-version', {params: {path: {scoreId}}}),
+  );
+}
+
+export async function listVersions(
+  scoreId: string,
+): Promise<S['ScoreVersion'][]> {
+  if (USE_MOCKS) return (await mock.listVersions(scoreId)).content;
+  const page = await unwrap(
+    api.GET('/scores/{scoreId}/score-versions', {
+      params: {path: {scoreId}, query: FIRST_PAGE},
+    }),
+  );
+  return page.content;
+}
+
+export function getVersion(versionId: string): Promise<S['ScoreVersion']> {
+  if (USE_MOCKS) return mock.getVersion(versionId);
+  return unwrap(
+    api.GET('/score-versions/{versionId}', {params: {path: {versionId}}}),
+  );
+}
+
+export function listScoreParts(scoreId: string): Promise<S['ScorePart'][]> {
+  if (USE_MOCKS) return mock.listScoreParts(scoreId);
+  return unwrap(
+    api.GET('/scores/{scoreId}/score-parts', {params: {path: {scoreId}}}),
+  );
+}
+
+export function getScorePart(scorePartId: string): Promise<S['ScorePart']> {
+  if (USE_MOCKS) return mock.getScorePart(scorePartId);
+  return unwrap(
+    api.GET('/score-parts/{scorePartId}', {params: {path: {scorePartId}}}),
+  );
+}
+
+export function listInstruments(): Promise<S['Instrument'][]> {
+  if (USE_MOCKS) return mock.listInstruments();
+  return unwrap(api.GET('/instruments'));
+}
+
+export function listMeasures(
+  versionId: string,
+  scorePartId: string,
+): Promise<S['Measure'][]> {
+  if (USE_MOCKS) return mock.listMeasures(versionId, scorePartId);
+  return unwrap(
+    api.GET('/score-versions/{versionId}/measures', {
+      params: {path: {versionId}, query: {scorePartId}},
+    }),
+  );
+}
+
+export function listMusicElements(
+  versionId: string,
+  scorePartId: string,
+): Promise<S['MusicElement'][]> {
+  if (USE_MOCKS) return mock.listMusicElements(versionId, scorePartId);
+  return unwrap(
+    api.GET('/score-versions/{versionId}/music-elements', {
+      params: {path: {versionId}, query: {scorePartId}},
+    }),
+  );
+}
+
+export function listAccompanimentParts(
+  versionId: string,
+): Promise<S['AccompanimentPart'][]> {
+  if (USE_MOCKS) return mock.listAccompanimentParts(versionId);
+  return unwrap(
+    api.GET('/score-versions/{versionId}/accompaniment-parts', {
+      params: {path: {versionId}},
+    }),
+  );
+}
+
+/** Measures and elements of one part, the data every score drawing needs. */
+export async function loadPartNotation(versionId: string, scorePartId: string) {
+  const [measures, elements] = await Promise.all([
+    listMeasures(versionId, scorePartId),
+    listMusicElements(versionId, scorePartId),
+  ]);
+  return {measures, elements};
+}
