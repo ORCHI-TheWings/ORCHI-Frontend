@@ -1,0 +1,187 @@
+import * as SplashScreen from 'expo-splash-screen';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+
+import {
+  api,
+  assertApiConfigured,
+  clearTokens,
+  getAccessToken,
+  getStoredRefreshToken,
+  refreshAccessToken,
+  setTokens,
+  setUnauthorizedHandler,
+  type Schemas,
+} from '@/api/client';
+import {unwrap} from '@/api/errors';
+import {getUserIdFromAccessToken} from '@/auth/jwt';
+
+export type User = Schemas['User'];
+
+type SessionState =
+  | {status: 'loading'}
+  | {status: 'signedOut'; notice?: string}
+  | {status: 'signedIn'; user: User};
+
+type SessionContextValue = {
+  state: SessionState;
+  /** Last signed-in user. Kept during sign-out so guarded screens can unmount cleanly. */
+  lastUser: User | null;
+  signIn: (email: string, password: string) => Promise<void>;
+  signUp: (input: {
+    displayName: string;
+    email: string;
+    password: string;
+  }) => Promise<void>;
+  signOut: () => Promise<void>;
+};
+
+/** Thrown when sign-up succeeded but the automatic login after it failed. */
+export class SignedUpButLoginFailed extends Error {
+  constructor(readonly cause: unknown) {
+    super('signed up but login failed');
+    this.name = 'SignedUpButLoginFailed';
+  }
+}
+
+const SessionContext = createContext<SessionContextValue | null>(null);
+
+async function loadCurrentUser(): Promise<User> {
+  const token = getAccessToken();
+  if (!token) throw new Error('No access token');
+  const userId = getUserIdFromAccessToken(token);
+  // For the requester's own id the server returns the full User (api-spec §5.1).
+  return (await unwrap(
+    api.GET('/users/{userId}', {params: {path: {userId}}}),
+  )) as User;
+}
+
+export function SessionProvider({children}: {children: ReactNode}) {
+  const [state, setStateRaw] = useState<SessionState>({status: 'loading'});
+  const [lastUser, setLastUser] = useState<User | null>(null);
+  const setState = useCallback((next: SessionState) => {
+    if (next.status === 'signedIn') setLastUser(next.user);
+    setStateRaw(next);
+  }, []);
+
+  // Restore the session from the stored refresh token on launch.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const refreshed = await refreshAccessToken();
+        if (!refreshed) {
+          if (!cancelled) setState({status: 'signedOut'});
+          return;
+        }
+        const user = await loadCurrentUser();
+        if (!cancelled) setState({status: 'signedIn', user});
+      } catch {
+        // Network or config error: keep the stored token so the next launch can retry.
+        if (!cancelled) setState({status: 'signedOut'});
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [setState]);
+
+  useEffect(() => {
+    if (state.status !== 'loading') SplashScreen.hideAsync();
+  }, [state.status]);
+
+  // A refresh failure or a withdrawn account anywhere in the app ends the session.
+  useEffect(() => {
+    setUnauthorizedHandler(reason => {
+      clearTokens();
+      setState({
+        status: 'signedOut',
+        notice:
+          reason === 'withdrawn'
+            ? '탈퇴한 계정이에요.'
+            : '로그인이 만료됐어요. 다시 로그인해 주세요.',
+      });
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [setState]);
+
+  const signIn = useCallback(
+    async (email: string, password: string) => {
+      assertApiConfigured();
+      await clearTokens();
+      const tokens = await unwrap(
+        api.POST('/auth/login', {body: {email, password}}),
+      );
+      await setTokens(tokens);
+      try {
+        const user = await loadCurrentUser();
+        setState({status: 'signedIn', user});
+      } catch (error) {
+        await clearTokens();
+        throw error;
+      }
+    },
+    [setState],
+  );
+
+  const signUp = useCallback(
+    async (input: {displayName: string; email: string; password: string}) => {
+      assertApiConfigured();
+      // timezone is omitted: the server defaults to Asia/Seoul (api-spec §5.1).
+      await unwrap(api.POST('/users', {body: input}));
+      // TODO(needs confirmation: plan.md 5.0 #26): a new user is treated as a "personal group"
+      // so they can upload scores. Whether the server or the app creates that group is still
+      // being confirmed with the backend, so nothing is created here yet.
+      try {
+        await signIn(input.email, input.password);
+      } catch (error) {
+        throw new SignedUpButLoginFailed(error);
+      }
+    },
+    [signIn],
+  );
+
+  const signOut = useCallback(async () => {
+    try {
+      const refreshToken = await getStoredRefreshToken();
+      if (refreshToken) {
+        await api.POST('/auth/logout', {body: {refreshToken}});
+      }
+    } catch {
+      // Logging out locally still has to succeed.
+    } finally {
+      await clearTokens();
+      setState({status: 'signedOut'});
+    }
+  }, [setState]);
+
+  const value = useMemo(
+    () => ({state, lastUser, signIn, signUp, signOut}),
+    [state, lastUser, signIn, signUp, signOut],
+  );
+
+  return (
+    <SessionContext.Provider value={value}>{children}</SessionContext.Provider>
+  );
+}
+
+export function useSession(): SessionContextValue {
+  const value = useContext(SessionContext);
+  if (!value) throw new Error('useSession must be used inside SessionProvider');
+  return value;
+}
+
+/** The signed-in user. Only call inside the (app) group, which the root layout guards. */
+export function useCurrentUser(): User {
+  const {state, lastUser} = useSession();
+  const user = state.status === 'signedIn' ? state.user : lastUser;
+  if (!user) throw new Error('useCurrentUser called without a signed-in user');
+  return user;
+}
