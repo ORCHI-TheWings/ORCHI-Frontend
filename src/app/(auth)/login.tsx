@@ -1,16 +1,24 @@
 import {Link, useLocalSearchParams} from 'expo-router';
-import {useState} from 'react';
-import {StyleSheet, View} from 'react-native';
+import {useRef, useState, type ComponentRef} from 'react';
+import {StyleSheet, type TextInput, View} from 'react-native';
 
-import {errorMessage} from '@/api/errors';
+import {ApiError, errorMessage} from '@/api/errors';
 import {useSession} from '@/auth/session';
-import {AuthCard} from '@/components/auth-card';
-import {Button} from '@/components/ui/button';
-import {ErrorText, TextField} from '@/components/ui/controls';
+import {
+  AuthButton,
+  AuthError,
+  AuthField,
+} from '@/components/auth/auth-controls';
+import {AuthLayout} from '@/components/auth/auth-layout';
 import {AppText} from '@/components/ui/text';
 import {USE_MOCKS} from '@/config';
 import {Routes} from '@/constants/routes';
-import {Spacing} from '@/constants/theme';
+import {Colors, Spacing} from '@/constants/theme';
+
+const WRONG_CREDENTIALS = '이메일 또는 비밀번호가 맞지 않아요';
+
+type Invalid = {email: boolean; password: boolean};
+const NONE: Invalid = {email: false, password: false};
 
 export default function LoginScreen() {
   const {state, signIn, signInDemo} = useSession();
@@ -18,6 +26,8 @@ export default function LoginScreen() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalid, setInvalid] = useState<Invalid>(NONE);
+  const passwordRef = useRef<ComponentRef<typeof TextInput>>(null);
 
   const {signedUp} = useLocalSearchParams<{signedUp?: string}>();
   const notice =
@@ -26,88 +36,119 @@ export default function LoginScreen() {
       : state.status === 'signedOut'
         ? state.notice
         : undefined;
-  const canSubmit = email.trim().length > 0 && password.length > 0;
 
   const submit = async () => {
-    if (!canSubmit || submitting) return;
+    if (submitting) return;
+    const empty = {email: email.trim() === '', password: password === ''};
+    if (empty.email || empty.password) {
+      setInvalid(empty);
+      setError(
+        empty.email && empty.password
+          ? '이메일과 비밀번호를 입력해 주세요'
+          : empty.email
+            ? '이메일을 입력해 주세요'
+            : '비밀번호를 입력해 주세요',
+      );
+      return;
+    }
     setSubmitting(true);
     setError(null);
+    setInvalid(NONE);
     try {
       await signIn(email.trim(), password);
       // The root layout guard switches to the app on success.
     } catch (e) {
-      setError(
-        errorMessage(e, {
-          byCode: {INVALID_CREDENTIALS: '이메일 또는 비밀번호가 맞지 않아요.'},
-          byStatus: {401: '이메일 또는 비밀번호가 맞지 않아요.'},
-        }),
-      );
+      const wrong =
+        e instanceof ApiError &&
+        (e.code === 'INVALID_CREDENTIALS' || e.status === 401);
+      if (wrong) setInvalid({email: true, password: true});
+      setError(wrong ? WRONG_CREDENTIALS : errorMessage(e));
       setSubmitting(false);
     }
   };
 
   return (
-    <AuthCard title="로그인">
-      {notice && !error ? <AppText variant="caption">{notice}</AppText> : null}
-      <TextField
+    <AuthLayout
+      title="로그인"
+      action={
+        <>
+          <AuthButton label="로그인" onPress={submit} loading={submitting} />
+          {USE_MOCKS ? (
+            // Shown only with EXPO_PUBLIC_USE_MOCKS=true: browse the app without a server.
+            <AuthButton
+              label="시연 계정으로 둘러보기"
+              variant="secondary"
+              onPress={signInDemo}
+              disabled={submitting}
+            />
+          ) : null}
+          <View style={styles.footer}>
+            <AppText style={styles.footerText}>계정이 없나요?</AppText>
+            <Link href={Routes.signup} replace>
+              <AppText style={styles.footerLink}>회원가입</AppText>
+            </Link>
+          </View>
+        </>
+      }
+    >
+      {notice && !error ? (
+        <AppText style={styles.notice}>{notice}</AppText>
+      ) : null}
+      <AuthField
         label="이메일"
         value={email}
-        onChangeText={setEmail}
+        onChangeText={value => {
+          setEmail(value);
+          if (invalid.email) setInvalid(prev => ({...prev, email: false}));
+        }}
+        invalid={invalid.email}
+        placeholder="name@example.com"
         autoCapitalize="none"
         autoCorrect={false}
         autoComplete="email"
         keyboardType="email-address"
         textContentType="username"
         returnKeyType="next"
+        onSubmitEditing={() => passwordRef.current?.focus()}
         editable={!submitting}
       />
-      <TextField
+      <AuthField
+        ref={passwordRef}
         label="비밀번호"
         value={password}
-        onChangeText={setPassword}
-        secureTextEntry
+        onChangeText={value => {
+          setPassword(value);
+          if (invalid.password)
+            setInvalid(prev => ({...prev, password: false}));
+        }}
+        invalid={invalid.password}
+        placeholder="비밀번호"
+        secure
         autoComplete="current-password"
         textContentType="password"
         returnKeyType="go"
         onSubmitEditing={submit}
         editable={!submitting}
       />
-      <ErrorText message={error} />
-      <Button
-        label="로그인"
-        variant="primary"
-        size="lg"
-        onPress={submit}
-        disabled={!canSubmit}
-        loading={submitting}
-      />
-      {USE_MOCKS ? (
-        // Shown only with EXPO_PUBLIC_USE_MOCKS=true: browse the app without a server.
-        <Button
-          label="시연 계정으로 둘러보기"
-          size="lg"
-          onPress={signInDemo}
-          disabled={submitting}
-        />
-      ) : null}
-      <View style={styles.footer}>
-        <AppText variant="caption">계정이 없나요?</AppText>
-        <Link href={Routes.signup} replace>
-          <AppText variant="bodyBold" style={styles.link}>
-            회원가입
-          </AppText>
-        </Link>
-      </View>
-    </AuthCard>
+      <AuthError message={error} />
+    </AuthLayout>
   );
 }
 
 const styles = StyleSheet.create({
+  notice: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+  },
   footer: {
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
     gap: Spacing.sm,
+    marginTop: Spacing.xs,
   },
-  link: {textDecorationLine: 'underline'},
+  footerText: {fontSize: 14, color: Colors.textSecondary},
+  footerLink: {fontSize: 14, fontWeight: '700', color: Colors.text},
 });

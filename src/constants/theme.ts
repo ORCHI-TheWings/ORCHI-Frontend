@@ -13,6 +13,12 @@ export const Colors = {
   borderStrong: '#999999',
   primary: '#222222',
   onPrimary: '#ffffff',
+  /** Errors on login/sign-up: red border and message (passes 4.5:1 on white). */
+  danger: '#D92D20',
+  /** Filled input background on login/sign-up. */
+  fieldFill: '#F2F2F4',
+  /** Secondary text on login/sign-up (passes 4.5:1 on white). */
+  textSecondary: '#5F5F63',
 } as const;
 
 export const Spacing = {
