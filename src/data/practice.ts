@@ -66,6 +66,16 @@ export async function listPracticeSessions(
   return page.content;
 }
 
+/** Hard-deletes one of my sessions with its runs, feedback and report (api-spec §5.15). */
+export async function deletePracticeSession(sessionId: string): Promise<void> {
+  if (USE_MOCKS) return mock.deletePracticeSession(sessionId);
+  await unwrap(
+    api.DELETE('/practice-sessions/{sessionId}', {
+      params: {path: {sessionId}},
+    }),
+  );
+}
+
 export function getPracticeReport(
   sessionId: string,
 ): Promise<S['PracticeReport']> {

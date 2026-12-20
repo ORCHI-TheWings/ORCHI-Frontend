@@ -1,9 +1,18 @@
 import {router, useLocalSearchParams} from 'expo-router';
-import {StyleSheet, View} from 'react-native';
+import {useMemo, useState} from 'react';
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {CoverageBar, SessionChips} from '@/components/practice/summary-parts';
+import {StaffSystem, type MeasureView} from '@/components/score/staff-system';
 import {Button} from '@/components/ui/button';
+import {ConfirmDialog} from '@/components/ui/confirm-dialog';
+import {Icon} from '@/components/ui/icon';
 import {
   ErrorView,
   LoadingView,
@@ -13,16 +22,20 @@ import {
 } from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {Colors, Radius, Spacing} from '@/constants/theme';
+import {Colors, JudgmentColors, Radius, Spacing} from '@/constants/theme';
 import {retryProblem} from '@/components/practice/retry';
+import {deletePracticeSession} from '@/data/practice';
 import {
   METRIC_LABELS,
   problemLabel,
   type MetricKey,
+  type ProblemItem,
 } from '@/data/report-format';
 import {loadSessionSummary, type SessionSummary} from '@/data/session-summary';
 import {useAsync} from '@/hooks/use-async';
 import {percent} from '@/lib/format';
+import {sessionMarks} from '@/score/judgment';
+import {elementsByMeasure, sortByPlayOrder} from '@/score/notation';
 
 export default function PracticeResultScreen() {
   const {sessionId} = useLocalSearchParams<{sessionId: string}>();
@@ -32,10 +45,23 @@ export default function PracticeResultScreen() {
   );
   const back = () =>
     router.canGoBack() ? router.back() : router.navigate(Routes.history);
+  const [deleting, setDeleting] = useState(false);
 
   return (
     <>
-      <ScreenHeader title="기록 목록 · 연습 결과" onBack={back} />
+      <ScreenHeader
+        title="연습 결과"
+        onBack={back}
+        right={
+          data ? (
+            <Button
+              label="기록 삭제"
+              variant="danger"
+              onPress={() => setDeleting(true)}
+            />
+          ) : null
+        }
+      />
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
@@ -43,9 +69,28 @@ export default function PracticeResultScreen() {
       ) : (
         <Result summary={data} />
       )}
+      {deleting && sessionId ? (
+        <ConfirmDialog
+          title="이 연습 기록을 삭제할까요?"
+          body="회차·결과·문제 마디가 함께 지워지고, 연습시간 합계에서도 빠져요. 되돌릴 수 없어요."
+          confirmLabel="삭제"
+          destructive
+          onClose={() => setDeleting(false)}
+          onConfirm={async () => {
+            await deletePracticeSession(sessionId);
+            setDeleting(false);
+            router.replace(Routes.history);
+          }}
+        />
+      ) : null}
     </>
   );
 }
+
+const METRIC_COLORS: Record<MetricKey, string> = {
+  PITCH: JudgmentColors.pitch,
+  RHYTHM: JudgmentColors.rhythm,
+};
 
 function Result({summary}: {summary: SessionSummary}) {
   const {view, score, part, session} = summary;
@@ -61,10 +106,11 @@ function Result({summary}: {summary: SessionSummary}) {
 
   return (
     <ScreenBody>
-      <SessionChips summary={summary} />
-      <AppText variant="caption">
-        {score.title} · {part.partName}
-      </AppText>
+      <View style={styles.titleBlock}>
+        <AppText style={styles.title}>{score.title}</AppText>
+        <AppText style={styles.part}>{part.partName}</AppText>
+        <SessionChips summary={summary} />
+      </View>
 
       <View style={styles.cards}>
         {(['PITCH', 'RHYTHM'] as MetricKey[]).map(metric => {
@@ -72,85 +118,247 @@ function Result({summary}: {summary: SessionSummary}) {
           const problem = worst(metric);
           return (
             <View key={metric} style={styles.card}>
-              <AppText variant="bodyBold">{METRIC_LABELS[metric]}</AppText>
+              <View style={styles.cardLabel}>
+                <View
+                  style={[styles.dot, {backgroundColor: METRIC_COLORS[metric]}]}
+                />
+                <AppText style={styles.cardLabelText}>
+                  {METRIC_LABELS[metric]}
+                </AppText>
+              </View>
               <AppText style={styles.cardValue}>
-                {summaryOfMetric
-                  ? `${percent(summaryOfMetric.withinRatio)} 기준 내`
-                  : '판정 없음'}
+                {summaryOfMetric ? percent(summaryOfMetric.withinRatio) : '–'}
               </AppText>
               <AppText variant="caption">
-                {problem
-                  ? `${problem.displayNumber}마디 · ${problemLabel(problem)}`
-                  : '기록된 문제 없음'}
+                {summaryOfMetric ? '기준 안에 들었어요' : '판정한 음이 없어요'}
               </AppText>
+              <View style={styles.cardFooter}>
+                <AppText variant="caption">
+                  {problem
+                    ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
+                    : '기록된 문제 없음'}
+                </AppText>
+              </View>
             </View>
           );
         })}
       </View>
 
-      <Section title="판정 범위">
+      <View style={styles.coverage}>
+        <AppText style={styles.sectionLabel}>판정 범위</AppText>
         <CoverageBar coverage={view.coverage} />
-      </Section>
+      </View>
 
       <Section
-        title="문제 마디 모아보기"
+        title={`문제 마디 ${view.problems.length}`}
         right={
-          <Button
-            label="문제 마디 모아보기"
-            onPress={() =>
-              router.push(Routes.problemMeasures(session.sessionId))
-            }
-            disabled={view.problems.length === 0}
-          />
+          view.problems.length > 0 ? (
+            <Pressable
+              accessibilityRole="link"
+              onPress={() =>
+                router.push(Routes.problemMeasures(session.sessionId))
+              }
+              hitSlop={8}
+              style={styles.link}
+            >
+              <AppText style={styles.linkText}>악보에서 모아보기</AppText>
+              <Icon name="next" size={16} color={Colors.textSecondary} />
+            </Pressable>
+          ) : null
         }
       >
-        <AppText variant="caption">문제 마디 전체 목록</AppText>
-      </Section>
-
-      <Section title="문제 구간">
         {view.problems.length === 0 ? (
           <AppText variant="caption">기준을 벗어난 마디가 없어요.</AppText>
         ) : (
-          view.problems.map(problem => (
-            <View
-              key={`${problem.measureId}-${problem.metricType}`}
-              style={styles.problemRow}
-            >
-              <AppText>
-                {problem.displayNumber}마디 · {problemLabel(problem)}
-              </AppText>
-              <Button
-                label="이 구간 다시 연습"
-                onPress={() => retryProblem(summary, problem)}
-              />
-            </View>
-          ))
+          <ProblemList summary={summary} problems={view.problems} />
         )}
       </Section>
     </ScreenBody>
   );
 }
 
+/** Problem rows; pressing one opens that measure of the score with its marks. */
+function ProblemList({
+  summary,
+  problems,
+}: {
+  summary: SessionSummary;
+  problems: ProblemItem[];
+}) {
+  const {notation, runs} = summary;
+  const [open, setOpen] = useState<string | null>(null);
+  const [width, setWidth] = useState(0);
+  const ordered = useMemo(
+    () => sortByPlayOrder(notation.measures),
+    [notation.measures],
+  );
+  const byMeasure = useMemo(
+    () => elementsByMeasure(notation.elements),
+    [notation.elements],
+  );
+  const {noteMarks, badges} = useMemo(() => sessionMarks(runs), [runs]);
+
+  /*
+   * The excerpt is drawn from measure/element data, not cut out of the page image.
+   * TODO(needs confirmation: plan.md 5.0 #18): Measure has no page coordinates yet.
+   */
+  const excerpt = (measureId: string): MeasureView[] => {
+    const index = ordered.findIndex(m => m.measureId === measureId);
+    if (index < 0) return [];
+    return ordered.slice(index, index + 2).map(measure => ({
+      measure,
+      elements: byMeasure.get(measure.measureId) ?? [],
+    }));
+  };
+
+  return (
+    <View
+      onLayout={(event: LayoutChangeEvent) =>
+        setWidth(event.nativeEvent.layout.width)
+      }
+    >
+      {problems.map(problem => {
+        const key = `${problem.measureId}-${problem.metricType}`;
+        const expanded = open === key;
+        const measures = expanded ? excerpt(problem.measureId) : [];
+        return (
+          <View key={key} style={styles.problem}>
+            <View style={styles.problemRow}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityState={{expanded}}
+                accessibilityLabel={`${problem.displayNumber}마디 ${problemLabel(problem)}, 악보 ${expanded ? '접기' : '펼치기'}`}
+                onPress={() => setOpen(expanded ? null : key)}
+                style={({pressed}) => [
+                  styles.problemToggle,
+                  pressed && styles.pressed,
+                ]}
+              >
+                <AppText style={styles.problemMeasure}>
+                  {problem.displayNumber}
+                  <AppText style={styles.problemUnit}> 마디</AppText>
+                </AppText>
+                <View style={styles.problemKind}>
+                  <View
+                    style={[
+                      styles.dot,
+                      {backgroundColor: METRIC_COLORS[problem.metricType]},
+                    ]}
+                  />
+                  <AppText style={styles.problemText}>
+                    {problemLabel(problem)}
+                  </AppText>
+                </View>
+                <Icon
+                  name={expanded ? 'up' : 'down'}
+                  size={18}
+                  color={Colors.textSecondary}
+                />
+              </Pressable>
+              <Button
+                label="다시 연습"
+                size="sm"
+                accessibilityLabel={`${problem.displayNumber}마디 다시 연습`}
+                onPress={() => retryProblem(summary, problem)}
+              />
+            </View>
+            {expanded ? (
+              <View style={styles.excerpt}>
+                {measures.length > 0 && width > 0 ? (
+                  <StaffSystem
+                    measures={measures}
+                    width={width - Spacing.lg * 2}
+                    gap={7}
+                    highlightMeasureId={problem.measureId}
+                    badges={badges}
+                    noteMarks={noteMarks}
+                  />
+                ) : (
+                  <AppText variant="caption">
+                    이 마디의 악보를 찾지 못했어요.
+                  </AppText>
+                )}
+                <AppText variant="caption">
+                  {summary.isLatest ? '최신 악보' : '연습 당시 악보'} ·{' '}
+                  {problem.displayNumber}마디부터
+                </AppText>
+              </View>
+            ) : null}
+          </View>
+        );
+      })}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
+  pressed: {opacity: 0.7},
+  problem: {borderBottomWidth: 1, borderBottomColor: Colors.line},
+  problemToggle: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.lg,
+    minHeight: 64,
+    paddingVertical: Spacing.sm,
+  },
+  excerpt: {
+    gap: Spacing.sm,
+    padding: Spacing.lg,
+    marginBottom: Spacing.md,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.sidebar,
+  },
+  titleBlock: {gap: 4},
+  title: {fontSize: 24, lineHeight: 32, fontWeight: '800'},
+  part: {fontSize: 16, fontWeight: '600'},
   cards: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md},
   card: {
     flexGrow: 1,
     flexBasis: 240,
-    padding: Spacing.lg,
-    gap: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.sm,
+    padding: Spacing.xl,
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: Colors.line,
+    borderRadius: Radius.xl,
   },
-  cardValue: {fontSize: 22, lineHeight: 30, fontWeight: '700'},
+  cardLabel: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  cardLabelText: {fontSize: 15, fontWeight: '700'},
+  dot: {width: 10, height: 10, borderRadius: 5},
+  cardValue: {
+    fontSize: 44,
+    lineHeight: 52,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+    marginTop: Spacing.xs,
+  },
+  cardFooter: {
+    marginTop: Spacing.md,
+    paddingTop: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+  },
+  coverage: {gap: Spacing.sm},
+  sectionLabel: {fontSize: 14, fontWeight: '700', color: Colors.textSecondary},
+  link: {flexDirection: 'row', alignItems: 'center', gap: 2},
+  linkText: {fontSize: 14, fontWeight: '600', color: Colors.textSecondary},
   problemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: Spacing.md,
-    paddingVertical: Spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
-    flexWrap: 'wrap',
   },
+  problemMeasure: {
+    width: 84,
+    fontSize: 22,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  problemUnit: {fontSize: 13, fontWeight: '600', color: Colors.textSecondary},
+  problemKind: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  problemText: {fontSize: 15},
 });

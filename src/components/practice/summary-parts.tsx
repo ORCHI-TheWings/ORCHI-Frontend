@@ -2,21 +2,26 @@ import {StyleSheet, View} from 'react-native';
 
 import {Chip} from '@/components/ui/controls';
 import {AppText} from '@/components/ui/text';
-import {Colors, Spacing} from '@/constants/theme';
+import {Colors, Radius, Spacing} from '@/constants/theme';
 import type {CoverageView} from '@/data/report-format';
 import type {SessionSummary} from '@/data/session-summary';
-import {formatDuration, percent} from '@/lib/format';
+import {formatDateTime, formatDuration, percent} from '@/lib/format';
 
-/** "18분 · 37–95마디 · BPM 108 · 최신 악보" chips. */
+/** "12월 18일 20:00 · 18분 · 9–48마디 · ♩=108 · 최신 악보" in one quiet line. */
 export function SessionChips({summary}: {summary: SessionSummary}) {
   const {session, rangeLabel, isLatest} = summary;
+  // TODO(needs confirmation: plan.md 5.1 #9): "엄격도" is not in judgmentSnapshot yet.
+  const parts = [
+    formatDateTime(session.startedAt),
+    formatDuration(session.creditedSeconds),
+    rangeLabel,
+    `♩=${session.bpm}`,
+    isLatest ? '최신 악보' : '이전 악보',
+  ].filter(Boolean);
   return (
-    <View style={styles.chips}>
-      <Chip label={formatDuration(session.creditedSeconds)} />
-      {rangeLabel ? <Chip label={rangeLabel} /> : null}
-      <Chip label={`BPM ${session.bpm}`} />
-      {/* TODO(needs confirmation: plan.md 5.1 #9): "엄격도" is not in judgmentSnapshot yet. */}
-      <Chip label={isLatest ? '최신 악보' : '이전 악보 · 업데이트됨'} />
+    <View style={styles.meta}>
+      <AppText style={styles.metaText}>{parts.join(' · ')}</AppText>
+      {isLatest ? null : <Chip label="업데이트됨" dark />}
     </View>
   );
 }
@@ -62,24 +67,25 @@ function Legend({swatch, label}: {swatch: object; label: string}) {
 }
 
 const styles = StyleSheet.create({
-  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm},
+  meta: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  metaText: {fontSize: 14, color: Colors.textSecondary},
   coverage: {gap: Spacing.sm},
   bar: {
     flexDirection: 'row',
-    height: 22,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    height: 8,
+    borderRadius: Radius.pill,
+    backgroundColor: Colors.line,
     overflow: 'hidden',
   },
-  judged: {backgroundColor: '#3d3d3d'},
-  deferred: {backgroundColor: '#cfcfcf'},
-  unsupported: {backgroundColor: Colors.background},
+  judged: {backgroundColor: Colors.text},
+  deferred: {backgroundColor: '#A1A1AA'},
+  unsupported: {backgroundColor: Colors.line},
   legend: {flexDirection: 'row', gap: Spacing.lg, flexWrap: 'wrap'},
   legendItem: {flexDirection: 'row', alignItems: 'center', gap: 6},
-  swatch: {
-    width: 10,
-    height: 10,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
-  },
+  swatch: {width: 10, height: 10, borderRadius: 3},
 });
