@@ -1,0 +1,282 @@
+import {Fragment, useRef, useState, type ComponentRef} from 'react';
+import {Animated, Pressable, StyleSheet, View} from 'react-native';
+import {GestureDetector, usePanGesture} from 'react-native-gesture-handler';
+
+import {Icon, type IconName} from '@/components/ui/icon';
+import {AppText} from '@/components/ui/text';
+import {Colors, Radius} from '@/constants/theme';
+
+export type DockSide = 'top' | 'bottom' | 'left' | 'right';
+
+export type DockTool<K extends string> = {
+  key: K;
+  label: string;
+  icon?: IconName;
+  /** Shown instead of an icon (dynamics such as p, f). */
+  glyph?: string;
+  /** Icon without the caption below it (music marks). */
+  hideLabel?: boolean;
+  /** Tools after this one start a new group (a divider is drawn). */
+  endsGroup?: boolean;
+};
+
+const EDGE_GAP = 16;
+
+/**
+ * Editing tools on a bar that floats over the score; the score never moves for it.
+ * Drag the grip (⋮⋮) and let go near an edge: the bar snaps to that edge. Top and bottom
+ * lay the tools out in a row, left and right in a column.
+ */
+export function ToolDock<K extends string>({
+  side,
+  onSideChange,
+  tools,
+  selected,
+  onSelect,
+}: {
+  side: DockSide;
+  onSideChange: (side: DockSide) => void;
+  tools: DockTool<K>[];
+  selected: K | null;
+  onSelect: (key: K) => void;
+}) {
+  const vertical = side === 'left' || side === 'right';
+  const overlay = useRef<ComponentRef<typeof View>>(null);
+  const frame = useRef({x: 0, y: 0, width: 0, height: 0});
+  const [drag] = useState(() => new Animated.ValueXY());
+  const [target, setTarget] = useState<DockSide | null>(null);
+
+  const nearestSide = (absoluteX: number, absoluteY: number): DockSide => {
+    const {x, y, width, height} = frame.current;
+    const px = absoluteX - x;
+    const py = absoluteY - y;
+    const distances: [DockSide, number][] = [
+      ['left', px],
+      ['right', width - px],
+      ['top', py],
+      ['bottom', height - py],
+    ];
+    distances.sort((a, b) => a[1] - b[1]);
+    return distances[0][0];
+  };
+
+  const grip = usePanGesture({
+    runOnJS: true,
+    minDistance: 4,
+    onActivate: () => {
+      overlay.current?.measureInWindow((x, y, width, height) => {
+        frame.current = {x, y, width, height};
+      });
+    },
+    onUpdate: event => {
+      drag.setValue({x: event.translationX, y: event.translationY});
+      const next = nearestSide(event.absoluteX, event.absoluteY);
+      setTarget(prev => (prev === next ? prev : next));
+    },
+    onDeactivate: event => {
+      if (!event.canceled) {
+        onSideChange(nearestSide(event.absoluteX, event.absoluteY));
+      }
+    },
+    onFinalize: () => {
+      drag.setValue({x: 0, y: 0});
+      setTarget(null);
+    },
+  });
+
+  const dragging = target !== null;
+
+  return (
+    <View
+      ref={overlay}
+      style={StyleSheet.absoluteFill}
+      pointerEvents="box-none"
+    >
+      {dragging
+        ? (['top', 'bottom', 'left', 'right'] as const).map(edge => (
+            <View
+              key={edge}
+              pointerEvents="none"
+              style={[
+                styles.target,
+                styles[`target_${edge}`],
+                edge === target && styles.targetOn,
+              ]}
+            />
+          ))
+        : null}
+      <View
+        pointerEvents="box-none"
+        style={[styles.anchor, styles[`anchor_${side}`]]}
+      >
+        <Animated.View
+          accessibilityRole="toolbar"
+          accessibilityLabel="편집 도구"
+          style={[
+            styles.bar,
+            vertical ? styles.barVertical : styles.barHorizontal,
+            dragging && styles.barLifted,
+            {transform: drag.getTranslateTransform()},
+          ]}
+        >
+          <GestureDetector gesture={grip}>
+            <View
+              accessible
+              accessibilityLabel="도구 막대 옮기기"
+              accessibilityHint="끌어서 화면 가장자리에 놓으면 그쪽에 붙어요"
+              style={vertical ? styles.gripVertical : styles.gripHorizontal}
+            >
+              <View style={vertical ? styles.rotate : undefined}>
+                <Icon name="grip" size={18} color={Colors.textFaint} />
+              </View>
+            </View>
+          </GestureDetector>
+          {tools.map(tool => (
+            <Fragment key={tool.key}>
+              <ToolButton
+                tool={tool}
+                selected={selected === tool.key}
+                vertical={vertical}
+                onPress={() => onSelect(tool.key)}
+              />
+              {tool.endsGroup ? (
+                <View style={vertical ? styles.dividerH : styles.dividerV} />
+              ) : null}
+            </Fragment>
+          ))}
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+function ToolButton<K extends string>({
+  tool,
+  selected,
+  vertical,
+  onPress,
+}: {
+  tool: DockTool<K>;
+  selected: boolean;
+  vertical: boolean;
+  onPress: () => void;
+}) {
+  const color = selected ? Colors.onPrimary : Colors.text;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={tool.label}
+      accessibilityState={{selected}}
+      onPress={onPress}
+      style={({pressed}) => [
+        styles.tool,
+        vertical ? styles.toolVertical : styles.toolHorizontal,
+        selected && styles.toolOn,
+        pressed && styles.pressed,
+      ]}
+    >
+      {tool.icon ? (
+        <Icon name={tool.icon} size={20} color={color} />
+      ) : (
+        <AppText style={[styles.glyph, {color}]}>{tool.glyph}</AppText>
+      )}
+      {tool.icon && !tool.hideLabel ? (
+        <AppText style={[styles.toolLabel, {color}]} numberOfLines={1}>
+          {tool.label}
+        </AppText>
+      ) : null}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  anchor: {position: 'absolute'},
+  anchor_left: {left: EDGE_GAP, top: EDGE_GAP},
+  anchor_right: {right: EDGE_GAP, top: EDGE_GAP},
+  anchor_top: {left: 0, right: 0, top: 12, alignItems: 'center'},
+  anchor_bottom: {left: 0, right: 0, bottom: 12, alignItems: 'center'},
+  bar: {
+    backgroundColor: Colors.background,
+    borderRadius: Radius.xl,
+    alignItems: 'center',
+    gap: 2,
+    shadowColor: '#000000',
+    shadowOpacity: 0.14,
+    shadowRadius: 10,
+    shadowOffset: {width: 0, height: 2},
+    elevation: 4,
+  },
+  barVertical: {width: 64, paddingTop: 4, paddingBottom: 8},
+  barHorizontal: {
+    flexDirection: 'row',
+    height: 60,
+    paddingLeft: 4,
+    paddingRight: 8,
+  },
+  barLifted: {
+    shadowOpacity: 0.28,
+    shadowRadius: 18,
+    shadowOffset: {width: 0, height: 10},
+    elevation: 10,
+  },
+  gripVertical: {
+    width: 56,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gripHorizontal: {
+    width: 28,
+    height: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rotate: {transform: [{rotate: '90deg'}]},
+  tool: {
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+  },
+  toolVertical: {width: 56, minHeight: 48},
+  toolHorizontal: {width: 48, height: 50},
+  toolOn: {backgroundColor: Colors.text},
+  pressed: {opacity: 0.7},
+  glyph: {
+    fontSize: 18,
+    lineHeight: 22,
+    fontWeight: '700',
+    fontStyle: 'italic',
+    fontFamily: 'Georgia',
+  },
+  toolLabel: {fontSize: 10, lineHeight: 13, fontWeight: '600'},
+  dividerH: {
+    alignSelf: 'stretch',
+    height: 1,
+    marginVertical: 4,
+    marginHorizontal: 6,
+    backgroundColor: Colors.line,
+  },
+  dividerV: {
+    alignSelf: 'stretch',
+    width: 1,
+    marginHorizontal: 4,
+    marginVertical: 6,
+    backgroundColor: Colors.line,
+  },
+  target: {
+    position: 'absolute',
+    borderRadius: Radius.xl,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: '#C8C8CC',
+  },
+  targetOn: {
+    borderColor: Colors.text,
+    backgroundColor: 'rgba(17,17,17,0.04)',
+  },
+  target_left: {left: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP, width: 64},
+  target_right: {right: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP, width: 64},
+  target_top: {left: EDGE_GAP, right: EDGE_GAP, top: 12, height: 60},
+  target_bottom: {left: EDGE_GAP, right: EDGE_GAP, bottom: 12, height: 60},
+});

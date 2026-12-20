@@ -1,0 +1,885 @@
+import {router, useLocalSearchParams} from 'expo-router';
+import {useEffect, useMemo, useRef, useState, type ComponentRef} from 'react';
+import {
+  Animated,
+  type LayoutChangeEvent,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+} from 'react-native';
+import {
+  GestureDetector,
+  usePanGesture,
+  usePinchGesture,
+  useSimultaneousGestures,
+} from 'react-native-gesture-handler';
+
+import type {Schemas} from '@/api/client';
+import {errorMessage} from '@/api/errors';
+import {useCurrentUser} from '@/auth/session';
+import {MemoInput} from '@/components/editor/memo-input';
+import {PublishDialog} from '@/components/editor/publish-dialog';
+import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
+import {
+  ToolDock,
+  type DockSide,
+  type DockTool,
+} from '@/components/editor/tool-dock';
+import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
+import {Button} from '@/components/ui/button';
+import {ConfirmDialog} from '@/components/ui/confirm-dialog';
+import {
+  Chip,
+  ErrorText,
+  PartTabs,
+  SwitchToggle,
+} from '@/components/ui/controls';
+import {Icon, type IconName} from '@/components/ui/icon';
+import {
+  EmptyView,
+  ErrorView,
+  LoadingView,
+  ScreenHeader,
+} from '@/components/ui/layout';
+import {AppText} from '@/components/ui/text';
+import {Routes} from '@/constants/routes';
+import {
+  Colors,
+  Radius,
+  Spacing,
+  WIDE_LAYOUT_MIN_WIDTH,
+} from '@/constants/theme';
+import {
+  discardDraft,
+  groupMemberCount,
+  findDraft,
+  listAnnotations,
+  startDraft,
+  updateChangeSummary,
+} from '@/data/editor';
+import {groupNameOf} from '@/data/home';
+import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
+import {useAsync} from '@/hooks/use-async';
+import {useDraftEditor} from '@/hooks/use-draft-editor';
+import {
+  readMemo,
+  readStroke,
+  readSymbol,
+  strokeBody,
+  type Stroke,
+  type StrokeTool,
+} from '@/score/annotations';
+import {SYMBOL_LABELS, symbolOf, type DynamicSymbol} from '@/score/notation';
+
+type Tool =
+  'pen' | 'highlighter' | 'eraser' | 'text' | DynamicSymbol | 'excludeMeasure';
+
+const TOOLS: DockTool<Tool>[] = [
+  {key: 'pen', label: '펜', icon: 'pen'},
+  {key: 'highlighter', label: '형광펜', icon: 'marker'},
+  {key: 'eraser', label: '지우개', icon: 'eraser'},
+  {key: 'text', label: '글자', icon: 'text', endsGroup: true},
+  {key: 'p', label: '여리게 p', glyph: 'p'},
+  {key: 'f', label: '세게 f', glyph: 'f'},
+  {key: 'crescendo', label: '크레센도', icon: 'crescendo', hideLabel: true},
+  {
+    key: 'decrescendo',
+    label: '데크레센도',
+    icon: 'decrescendo',
+    hideLabel: true,
+  },
+  {key: 'accent', label: '악센트', glyph: '>'},
+  {key: 'staccato', label: '스타카토', glyph: '·', endsGroup: true},
+  {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
+];
+
+/** Pinch zoom range: half a page up to 4×, like common PDF and note apps. */
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 4;
+const clampZoom = (value: number) =>
+  Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+
+// TODO(needs confirmation: plan.md 5.1 #21): where the tool bar sits is kept only while the
+// app runs; there is no settings storage for it yet.
+let lastDockSide: DockSide = 'left';
+
+async function loadEditor(scoreId: string, userId: string) {
+  const [score, parts, entry] = await Promise.all([
+    getScore(scoreId),
+    listScoreParts(scoreId),
+    findDraft(scoreId, userId),
+  ]);
+  if (entry.kind !== 'draft') return {score, entry, editing: null};
+  const {draft} = entry;
+  const [groupName, memberCount, annotations] = await Promise.all([
+    groupNameOf(score.groupId).catch(() => '그룹'),
+    groupMemberCount(score.groupId).catch(() => null),
+    listAnnotations(draft.versionId),
+  ]);
+  return {
+    score,
+    entry,
+    editing: {score, parts, draft, groupName, memberCount, annotations},
+  };
+}
+
+type EditorData = NonNullable<
+  Awaited<ReturnType<typeof loadEditor>>['editing']
+>;
+
+export default function ScoreEditorScreen() {
+  const {scoreId} = useLocalSearchParams<{scoreId: string}>();
+  const user = useCurrentUser();
+  const base = useAsync(
+    scoreId ? `editor|${scoreId}|${user.userId}` : null,
+    () => loadEditor(scoreId ?? '', user.userId),
+  );
+  const editing = base.data?.editing ?? null;
+  const [partId, setPartId] = useState<string | undefined>();
+  const selectedPartId = partId ?? editing?.parts[0]?.scorePartId;
+  const notation = useAsync(
+    editing && selectedPartId
+      ? `editor-notation|${editing.draft.versionId}|${selectedPartId}`
+      : null,
+    () =>
+      loadPartNotation(editing?.draft.versionId ?? '', selectedPartId ?? ''),
+  );
+
+  if (base.loading || (editing && notation.loading)) return <LoadingView />;
+  if (base.data && !editing) {
+    return (
+      <EditorGate
+        title={base.data.score.title}
+        entry={base.data.entry}
+        onStarted={base.reload}
+      />
+    );
+  }
+  if (
+    base.error ||
+    notation.error ||
+    !editing ||
+    !notation.data ||
+    !selectedPartId
+  ) {
+    return (
+      <ErrorView
+        message={errorMessage(base.error ?? notation.error)}
+        onRetry={() => {
+          base.reload();
+          notation.reload();
+        }}
+      />
+    );
+  }
+  return (
+    <Editor
+      key={`${editing.draft.versionId}|${selectedPartId}`}
+      {...editing}
+      partId={selectedPartId}
+      onPartChange={setPartId}
+      measures={notation.data.measures}
+      elements={notation.data.elements}
+    />
+  );
+}
+
+/**
+ * Before editing: no draft yet (one is made only when the user starts), or another user's
+ * draft is open (only its author can change it).
+ */
+function EditorGate({
+  title,
+  entry,
+  onStarted,
+}: {
+  title: string;
+  entry: Awaited<ReturnType<typeof findDraft>>;
+  onStarted: () => void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const back = () =>
+    router.canGoBack() ? router.back() : router.navigate(Routes.scores);
+
+  const start = async () => {
+    if (entry.kind !== 'start' || starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      await startDraft(entry.active.scoreId, entry.active.versionId);
+      onStarted();
+    } catch (e) {
+      setError(errorMessage(e));
+      setStarting(false);
+    }
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title={title} onBack={back} />
+      {entry.kind === 'othersDraft' ? (
+        <EmptyView
+          title="다른 관리자가 편집 중이에요"
+          body="한 악보에는 초안이 하나만 열려요. 그 초안이 배포되거나 버려진 뒤에 편집할 수 있어요."
+          action={<Button label="돌아가기" onPress={back} />}
+        />
+      ) : (
+        <EmptyView
+          title="악보를 편집할까요?"
+          body="편집을 시작하면 지금 악보를 바탕으로 초안이 만들어져요. 배포하기 전까지 구성원에게는 바뀐 내용이 보이지 않아요."
+          action={
+            <View style={styles.gateActions}>
+              {error ? (
+                <AppText style={styles.gateError}>{error}</AppText>
+              ) : null}
+              <Button
+                label="편집 시작"
+                variant="primary"
+                onPress={() => void start()}
+                loading={starting}
+                disabled={starting}
+              />
+            </View>
+          }
+        />
+      )}
+    </View>
+  );
+}
+
+function Editor({
+  score,
+  parts,
+  draft,
+  groupName,
+  memberCount,
+  annotations: initialAnnotations,
+  partId,
+  onPartChange,
+  measures: initialMeasures,
+  elements: initialElements,
+}: EditorData & {
+  partId: string;
+  onPartChange: (id: string) => void;
+  measures: Schemas['Measure'][];
+  elements: Schemas['MusicElement'][];
+}) {
+  const editor = useDraftEditor({
+    versionId: draft.versionId,
+    measures: initialMeasures,
+    elements: initialElements,
+    annotations: initialAnnotations,
+  });
+  const [tool, setTool] = useState<Tool | null>('pen');
+  const [showNotes, setShowNotes] = useState(true);
+  // Where the text tool was tapped: an input opens there.
+  const [memoAt, setMemoAt] = useState<{
+    pageIndex: number;
+    measureId: string;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [canvasWidth, setCanvasWidth] = useState(0);
+  const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
+  const [changesOpen, setChangesOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
+  const [summarySavedAt, setSummarySavedAt] = useState<Date | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
+  const [zoom, setZoom] = useState(1);
+
+  const measureById = useMemo(
+    () => new Map(editor.measures.map(m => [m.measureId, m])),
+    [editor.measures],
+  );
+  const wideCanvas = canvasWidth >= WIDE_LAYOUT_MIN_WIDTH - 120;
+  const layout = useMemo(
+    () =>
+      layoutScore(editor.measures, editor.elements, {
+        perSystem: wideCanvas ? 4 : 2,
+        systemsPerPage: 8,
+      }),
+    [editor.measures, editor.elements, wideCanvas],
+  );
+
+  // Marks drawn on the staff: evaluation symbols (elements) always, the rest when shown.
+  const marks = useMemo(() => {
+    const result: Record<string, {symbols: DynamicSymbol[]; memos: string[]}> =
+      {};
+    const entry = (measureId: string) =>
+      (result[measureId] ??= {symbols: [], memos: []});
+    for (const element of editor.elements) {
+      const symbol = symbolOf(element);
+      if (symbol) entry(element.measureId).symbols.push(symbol);
+    }
+    if (showNotes) {
+      for (const annotation of editor.annotations) {
+        if (!annotation.measureId) continue;
+        const symbol = readSymbol(annotation);
+        if (symbol) entry(annotation.measureId).symbols.push(symbol);
+        const memo = readMemo(annotation);
+        if (memo) entry(annotation.measureId).memos.push(memo);
+      }
+    }
+    return result;
+  }, [editor.elements, editor.annotations, showNotes]);
+
+  const strokes = useMemo(
+    () =>
+      editor.annotations.map(readStroke).filter((s): s is Stroke => s !== null),
+    [editor.annotations],
+  );
+
+  // 100% fits the page to the screen width; pinching re-lays the page out at the new size.
+  const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);
+  const pageWidth = fitWidth * zoom;
+  const gap = (wideCanvas ? 7 : 5) * zoom;
+  const drawTool: StrokeTool | null =
+    tool === 'pen' || tool === 'highlighter' ? tool : null;
+  const symbolTool: DynamicSymbol | null =
+    tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
+
+  const onMeasurePress = (
+    pageIndex: number,
+    measureId: string,
+    location: {x: number; y: number},
+  ) => {
+    const measure = measureById.get(measureId);
+    if (!measure) return;
+    const where = `${measure.displayNumber}마디`;
+    if (tool === 'excludeMeasure') {
+      editor.setExcluded(
+        measure.isExcluded ? `${where} 다시 포함` : `${where} 제외`,
+        measureId,
+        !measure.isExcluded,
+      );
+      return;
+    }
+    if (tool === 'eraser') {
+      const stroke = strokeNear(
+        strokes.filter(s => s.page === pageIndex),
+        location.x,
+        location.y,
+        pageWidth,
+      );
+      if (stroke) {
+        editor.removeMany('필기 지우기', {
+          annotations: [stroke.annotation],
+          elements: [],
+        });
+        return;
+      }
+      const notes = editor.annotations.filter(a => a.measureId === measureId);
+      const userSymbols = editor.elements.filter(
+        e =>
+          e.measureId === measureId &&
+          e.elementType === 'SYMBOL' &&
+          e.recognitionStatus === 'USER_ADDED',
+      );
+      if (notes.length + userSymbols.length > 0) {
+        editor.removeMany(`${where} 지시 지우기`, {
+          annotations: notes,
+          elements: userSymbols,
+        });
+      }
+      return;
+    }
+    if (tool === 'text') {
+      setMemoAt({pageIndex, measureId, x: location.x, y: location.y});
+      return;
+    }
+    if (symbolTool) {
+      // One tap adds the symbol to the measure. It is added as an evaluation symbol, the
+      // default of the former property panel (plan.md 5.1 #20).
+      // TODO(needs confirmation: plan.md 5.1 #20): whether a symbol should count in
+      // judgment or only be shown; the panel that let the user choose was removed.
+      // TODO(needs confirmation: api-spec §5.12): beat position/duration of a symbol is
+      // not specified; the whole measure is used.
+      editor.addElement(
+        `${where} ${SYMBOL_LABELS[symbolTool]} 추가`,
+        measure.measureId,
+        {
+          elementType: 'SYMBOL',
+          beatOffset: 0,
+          duration: 4,
+          valuePayload: {symbol: symbolTool},
+          sourcePosition: {},
+        },
+      );
+    }
+  };
+
+  const addMemo = (text: string) => {
+    const measure = memoAt ? measureById.get(memoAt.measureId) : undefined;
+    if (!measure) return;
+    // Drafts can only hold SHARED annotations (plan.md 5.1 #19).
+    editor.addAnnotation(`${measure.displayNumber}마디 메모 추가`, {
+      measureId: measure.measureId,
+      sourcePosition: {},
+      annotationType: 'MEMO',
+      contentPayload: {text},
+      visibility: 'SHARED',
+    });
+    setMemoAt(null);
+  };
+
+  const saveDraft = async () => {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      // Every change is already saved by its own call; this stores the change list.
+      await updateChangeSummary(draft.versionId, editor.changes.join('\n'));
+      setSummarySavedAt(new Date());
+    } catch (e) {
+      setSaveError(errorMessage(e));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const savedAt = [editor.savedAt, summarySavedAt]
+    .filter((d): d is Date => d !== null)
+    .sort((a, b) => b.getTime() - a.getTime())[0];
+
+  // Pinch: the page is scaled live with a transform, then laid out again at the new zoom.
+  const [pinchScale] = useState(() => new Animated.Value(1));
+  const vScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const hScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  const offset = useRef({x: 0, y: 0});
+  const panStart = useRef({x: 0, y: 0});
+  const pinch = usePinchGesture({
+    runOnJS: true,
+    onUpdate: event => {
+      pinchScale.setValue(clampZoom(zoom * event.scale) / zoom);
+    },
+    onDeactivate: event => {
+      setZoom(clampZoom(zoom * event.scale));
+    },
+    onFinalize: () => pinchScale.setValue(1),
+  });
+  // While a pen is selected one finger draws, so two fingers move the page.
+  const twoFingerPan = usePanGesture({
+    runOnJS: true,
+    minPointers: 2,
+    enabled: drawTool !== null,
+    onActivate: () => {
+      panStart.current = {...offset.current};
+    },
+    onUpdate: event => {
+      hScroll.current?.scrollTo({
+        x: Math.max(0, panStart.current.x - event.translationX),
+        animated: false,
+      });
+      vScroll.current?.scrollTo({
+        y: Math.max(0, panStart.current.y - event.translationY),
+        animated: false,
+      });
+    },
+  });
+  const canvasGesture = useSimultaneousGestures(pinch, twoFingerPan);
+
+  return (
+    <View style={styles.root}>
+      <View style={styles.header}>
+        <View style={styles.headerRow}>
+          <View style={styles.titleRow}>
+            <IconButton
+              name="back"
+              label="악보 목록으로"
+              onPress={() =>
+                router.canGoBack()
+                  ? router.back()
+                  : router.navigate(Routes.scores)
+              }
+            />
+            <AppText style={styles.title} numberOfLines={1}>
+              {score.title}
+            </AppText>
+            {/* Decision #2: no version numbers. */}
+            <Chip label="편집 초안" />
+          </View>
+          <View style={styles.actions}>
+            {savedAt ? (
+              <AppText variant="caption" style={styles.savedAt}>
+                {formatClock(savedAt)} 저장됨
+              </AppText>
+            ) : null}
+            <IconButton
+              name="undo"
+              label="되돌리기"
+              onPress={editor.undo}
+              disabled={!editor.canUndo || editor.busy}
+            />
+            <IconButton
+              name="redo"
+              label="다시 실행"
+              onPress={editor.redo}
+              disabled={!editor.canRedo || editor.busy}
+            />
+            <Button
+              label="초안 버리기"
+              variant="danger"
+              onPress={() => setDiscardOpen(true)}
+            />
+            <Button label="초안 저장" onPress={saveDraft} loading={saving} />
+            <Button
+              label="배포"
+              variant="primary"
+              onPress={() => setPublishOpen(true)}
+            />
+          </View>
+        </View>
+        <View style={styles.headerRow}>
+          <PartTabs
+            accessibilityLabel="파트"
+            options={parts.map(p => ({
+              value: p.scorePartId,
+              label: p.partName,
+            }))}
+            value={partId}
+            onChange={onPartChange}
+          />
+          <SwitchToggle
+            label="필기 보기"
+            value={showNotes}
+            onChange={setShowNotes}
+          />
+        </View>
+      </View>
+
+      <View
+        style={styles.canvas}
+        onLayout={(event: LayoutChangeEvent) =>
+          setCanvasWidth(event.nativeEvent.layout.width)
+        }
+      >
+        <GestureDetector gesture={canvasGesture}>
+          <ScrollView
+            ref={vScroll}
+            style={styles.flex}
+            scrollEnabled={drawTool === null}
+            scrollEventThrottle={16}
+            onScroll={event => {
+              offset.current.y = event.nativeEvent.contentOffset.y;
+            }}
+          >
+            <ScrollView
+              ref={hScroll}
+              horizontal
+              scrollEnabled={drawTool === null}
+              scrollEventThrottle={16}
+              onScroll={event => {
+                offset.current.x = event.nativeEvent.contentOffset.x;
+              }}
+              contentContainerStyle={[
+                styles.canvasContent,
+                {minWidth: canvasWidth},
+              ]}
+            >
+              <Animated.View
+                style={[styles.pages, {transform: [{scale: pinchScale}]}]}
+              >
+                {canvasWidth > 0
+                  ? layout.pages.map((systems, pageIndex) => (
+                      <View
+                        key={systems[0]?.[0]?.measure.measureId ?? pageIndex}
+                        onLayout={(event: LayoutChangeEvent) => {
+                          const height = event.nativeEvent.layout.height;
+                          setPageHeights(prev =>
+                            prev[pageIndex] === height
+                              ? prev
+                              : {...prev, [pageIndex]: height},
+                          );
+                        }}
+                      >
+                        <ScorePage
+                          tempo={
+                            pageIndex === 0 ? tempoText(editor.elements) : null
+                          }
+                          systems={systems}
+                          width={pageWidth}
+                          gap={gap}
+                          pageNumber={pageIndex + 1}
+                          marks={marks}
+                          selectedMeasureId={memoAt?.measureId ?? null}
+                          onMeasurePress={(measureId, location) =>
+                            onMeasurePress(pageIndex, measureId, location)
+                          }
+                        />
+                        {showNotes && pageHeights[pageIndex] ? (
+                          <StrokeLayer
+                            width={pageWidth}
+                            height={pageHeights[pageIndex]}
+                            strokes={strokes.filter(s => s.page === pageIndex)}
+                            drawTool={drawTool}
+                            onStrokeEnd={(points, strokeTool) =>
+                              editor.addAnnotation(
+                                strokeTool === 'pen'
+                                  ? '펜 필기 추가'
+                                  : '형광펜 표시 추가',
+                                strokeBody(pageIndex, points, strokeTool),
+                              )
+                            }
+                          />
+                        ) : null}
+                        {memoAt?.pageIndex === pageIndex ? (
+                          <MemoInput
+                            key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
+                            x={memoAt.x}
+                            y={memoAt.y}
+                            pageWidth={pageWidth}
+                            onSubmit={addMemo}
+                            onClose={() => setMemoAt(null)}
+                            busy={editor.busy}
+                          />
+                        ) : null}
+                      </View>
+                    ))
+                  : null}
+              </Animated.View>
+            </ScrollView>
+          </ScrollView>
+        </GestureDetector>
+
+        <ToolDock
+          side={dockSide}
+          onSideChange={side => {
+            lastDockSide = side;
+            setDockSide(side);
+          }}
+          tools={TOOLS}
+          selected={tool}
+          onSelect={key => {
+            setTool(tool === key ? null : key);
+            setMemoAt(null);
+          }}
+        />
+
+        <ZoomBadge
+          zoom={zoom}
+          pinchScale={pinchScale}
+          onReset={() => setZoom(1)}
+          raised={dockSide === 'bottom'}
+        />
+      </View>
+
+      <View style={styles.footer}>
+        <ErrorText message={editor.error ?? saveError} />
+        {!showNotes && drawTool ? (
+          <AppText variant="caption">필기 보기를 켜야 그릴 수 있어요.</AppText>
+        ) : null}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{expanded: changesOpen}}
+          onPress={() => setChangesOpen(!changesOpen)}
+          style={styles.changesToggle}
+        >
+          <AppText style={styles.changesText}>
+            이번 초안 변경사항 {editor.changes.length}건
+          </AppText>
+          <Icon name={changesOpen ? 'down' : 'up'} size={18} />
+        </Pressable>
+        {changesOpen
+          ? editor.changes.map((change, i) => (
+              <AppText key={`${change}-${i}`} variant="caption">
+                • {change}
+              </AppText>
+            ))
+          : null}
+      </View>
+
+      {discardOpen ? (
+        <ConfirmDialog
+          title="이 초안을 버릴까요?"
+          body={
+            draft.baseVersionId
+              ? '이번 초안에서 바꾼 마디·기호·필기가 모두 사라져요. 지금 배포된 악보는 그대로 남아요.'
+              : '아직 한 번도 배포하지 않은 악보예요. 초안을 버리면 이 악보는 목록에서 사라지고, 다시 쓰려면 원본을 새로 올려야 해요.'
+          }
+          confirmLabel="초안 버리기"
+          destructive
+          describeError={error =>
+            errorMessage(error, {
+              byCode: {NOT_DRAFT: '이미 배포했거나 버린 초안이에요.'},
+              byStatus: {403: '이 초안을 버릴 권한이 없어요.'},
+            })
+          }
+          onClose={() => setDiscardOpen(false)}
+          onConfirm={async () => {
+            await discardDraft(draft.versionId);
+            setDiscardOpen(false);
+            router.replace(Routes.scores);
+          }}
+        />
+      ) : null}
+      {publishOpen ? (
+        <PublishDialog
+          visible
+          onClose={() => setPublishOpen(false)}
+          versionId={draft.versionId}
+          groupId={score.groupId}
+          groupName={groupName}
+          memberCount={memberCount}
+          changes={editor.changes}
+          onPublished={() => {
+            setPublishOpen(false);
+            router.replace(Routes.scores);
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function formatClock(date: Date): string {
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** "150%" while pinching; when zoomed, tapping it goes back to fit width. */
+function ZoomBadge({
+  zoom,
+  pinchScale,
+  onReset,
+  raised,
+}: {
+  zoom: number;
+  pinchScale: Animated.Value;
+  onReset: () => void;
+  raised: boolean;
+}) {
+  const [live, setLive] = useState<number | null>(null);
+  useEffect(() => {
+    const id = pinchScale.addListener(({value}) =>
+      setLive(value === 1 ? null : value),
+    );
+    return () => pinchScale.removeListener(id);
+  }, [pinchScale]);
+  const percent = Math.round(zoom * (live ?? 1) * 100);
+  if (live === null && zoom === 1) return null;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`확대 ${percent}%, 눌러서 화면 폭에 맞추기`}
+      disabled={live !== null}
+      onPress={onReset}
+      style={[styles.zoomBadge, raised && styles.zoomBadgeRaised]}
+    >
+      <AppText style={styles.zoomText}>{percent}%</AppText>
+      {live === null ? (
+        <AppText style={styles.zoomHint}>· 폭 맞춤</AppText>
+      ) : null}
+    </Pressable>
+  );
+}
+
+function IconButton({
+  name,
+  label,
+  onPress,
+  disabled = false,
+}: {
+  name: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{disabled}}
+      disabled={disabled}
+      onPress={onPress}
+      style={({pressed}) => [
+        styles.iconButton,
+        disabled && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Icon name={name} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  gateActions: {alignItems: 'center', gap: Spacing.sm},
+  gateError: {fontWeight: '700', textAlign: 'center'},
+  root: {flex: 1, backgroundColor: Colors.background},
+  flex: {flex: 1},
+  header: {
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md,
+    gap: Spacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
+  },
+  headerRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    flexShrink: 1,
+    minWidth: 0,
+  },
+  title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
+  actions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.xs},
+  savedAt: {marginRight: Spacing.xs},
+  canvas: {flex: 1, backgroundColor: Colors.sidebar},
+  canvasContent: {
+    padding: Spacing.xl,
+    justifyContent: 'center',
+  },
+  pages: {gap: Spacing.xl, alignItems: 'center', transformOrigin: 'top'},
+  zoomBadge: {
+    position: 'absolute',
+    right: Spacing.lg,
+    bottom: Spacing.lg,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: Radius.pill,
+    backgroundColor: 'rgba(17,17,17,0.82)',
+  },
+  zoomBadgeRaised: {bottom: 84},
+  zoomText: {
+    color: Colors.onPrimary,
+    fontSize: 15,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  zoomHint: {color: Colors.onPrimary, fontSize: 13},
+  iconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  disabled: {opacity: 0.35},
+  pressed: {opacity: 0.7},
+  footer: {
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.md,
+    gap: 4,
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+  },
+  changesToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 40,
+  },
+  changesText: {fontSize: 14, fontWeight: '700'},
+});

@@ -1,0 +1,256 @@
+import {useCallback, useRef, useState} from 'react';
+
+import type {Schemas} from '@/api/client';
+import {errorMessage} from '@/api/errors';
+import {
+  createAnnotation,
+  createSymbolElement,
+  deleteAnnotation,
+  deleteMusicElement,
+  excludeMeasure,
+  includeMeasure,
+} from '@/data/editor';
+
+type Annotation = Schemas['Annotation'];
+type AnnotationBody = Schemas['AnnotationCreateRequest'];
+type Element = Schemas['MusicElement'];
+type ElementBody = Schemas['MusicElementCreateRequest'];
+type Measure = Schemas['Measure'];
+
+/*
+ * Every API call saves right away, and there is no batch save or undo endpoint
+ * (plan.md 5.1 #21). Undo/redo here replays inverse calls, and the change list (#23) is
+ * kept only for this editing session.
+ * TODO(needs confirmation: plan.md 5.1 #21 #23): draft save/undo and change history API.
+ */
+type Op =
+  | {kind: 'addAnnotation'; label: string; body: AnnotationBody; id: string}
+  | {
+      kind: 'addElement';
+      label: string;
+      measureId: string;
+      body: ElementBody;
+      id: string;
+    }
+  | {kind: 'setExcluded'; label: string; measureId: string; excluded: boolean}
+  | {kind: 'removeAnnotation'; label: string; annotation: Annotation}
+  | {kind: 'removeElement'; label: string; element: Element}
+  | {kind: 'batch'; label: string; ops: Op[]};
+
+export function useDraftEditor(initial: {
+  versionId: string;
+  measures: Measure[];
+  elements: Element[];
+  annotations: Annotation[];
+}) {
+  const {versionId} = initial;
+  const [measures, setMeasures] = useState(initial.measures);
+  const [elements, setElements] = useState(initial.elements);
+  const [annotations, setAnnotations] = useState(initial.annotations);
+  const [history, setHistory] = useState<Op[]>([]);
+  const [redoStack, setRedoStack] = useState<Op[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  /** When the last change reached the server (every change saves on its own). */
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
+  const busyRef = useRef(false);
+
+  const setExcludedLocal = (measureId: string, excluded: boolean) =>
+    setMeasures(list =>
+      list.map(m =>
+        m.measureId === measureId ? {...m, isExcluded: excluded} : m,
+      ),
+    );
+
+  /** Performs an op against the API and returns the op as it is now (new ids). */
+  const perform = useCallback(
+    (op: Op): Promise<Op> => {
+      const performOne = async (op: Op): Promise<Op> => {
+        switch (op.kind) {
+          case 'addAnnotation': {
+            const created = await createAnnotation(versionId, op.body);
+            setAnnotations(list => [...list, created]);
+            return {...op, id: created.annotationId};
+          }
+          case 'addElement': {
+            const created = await createSymbolElement(op.measureId, op.body);
+            setElements(list => [...list, created]);
+            return {...op, id: created.elementId};
+          }
+          case 'setExcluded': {
+            if (op.excluded) await excludeMeasure(op.measureId);
+            else await includeMeasure(op.measureId);
+            setExcludedLocal(op.measureId, op.excluded);
+            return op;
+          }
+          case 'removeAnnotation': {
+            await deleteAnnotation(op.annotation.annotationId);
+            setAnnotations(list =>
+              list.filter(a => a.annotationId !== op.annotation.annotationId),
+            );
+            return op;
+          }
+          case 'removeElement': {
+            await deleteMusicElement(op.element.elementId);
+            setElements(list =>
+              list.filter(e => e.elementId !== op.element.elementId),
+            );
+            return op;
+          }
+          case 'batch': {
+            const done: Op[] = [];
+            for (const child of op.ops) done.push(await performOne(child));
+            return {...op, ops: done};
+          }
+        }
+      };
+      return performOne(op);
+    },
+    [versionId],
+  );
+
+  /** Performs the inverse of an op. Returns the op to push on the redo stack. */
+  const revert = useCallback(
+    (op: Op): Promise<Op> => {
+      const revertOne = async (op: Op): Promise<Op> => {
+        switch (op.kind) {
+          case 'addAnnotation':
+            await deleteAnnotation(op.id);
+            setAnnotations(list => list.filter(a => a.annotationId !== op.id));
+            return op;
+          case 'addElement':
+            await deleteMusicElement(op.id);
+            setElements(list => list.filter(e => e.elementId !== op.id));
+            return op;
+          case 'setExcluded':
+            if (op.excluded) await includeMeasure(op.measureId);
+            else await excludeMeasure(op.measureId);
+            setExcludedLocal(op.measureId, !op.excluded);
+            return op;
+          case 'removeAnnotation': {
+            const {annotation} = op;
+            const created = await createAnnotation(versionId, {
+              measureId: annotation.measureId,
+              sourcePosition: annotation.sourcePosition,
+              annotationType: annotation.annotationType,
+              contentPayload: annotation.contentPayload,
+              visibility: annotation.visibility,
+            });
+            setAnnotations(list => [...list, created]);
+            return {...op, annotation: created};
+          }
+          case 'removeElement': {
+            const {element} = op;
+            const created = await createSymbolElement(element.measureId, {
+              elementType: 'SYMBOL',
+              beatOffset: element.beatOffset,
+              duration: element.duration,
+              valuePayload: element.valuePayload,
+              sourcePosition: element.sourcePosition,
+            });
+            setElements(list => [...list, created]);
+            return {...op, element: created};
+          }
+          case 'batch': {
+            const undone: Op[] = [];
+            for (const child of [...op.ops].reverse())
+              undone.unshift(await revertOne(child));
+            return {...op, ops: undone};
+          }
+        }
+      };
+      return revertOne(op);
+    },
+    [versionId],
+  );
+
+  const run = useCallback(async (task: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await task();
+      setSavedAt(new Date());
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
+
+  const apply = useCallback(
+    (op: Op) =>
+      run(async () => {
+        const done = await perform(op);
+        setHistory(h => [...h, done]);
+        setRedoStack([]);
+      }),
+    [perform, run],
+  );
+
+  const undo = useCallback(
+    () =>
+      run(async () => {
+        const last = history[history.length - 1];
+        if (!last) return;
+        const reverted = await revert(last);
+        setHistory(h => h.slice(0, -1));
+        setRedoStack(r => [...r, reverted]);
+      }),
+    [history, revert, run],
+  );
+
+  const redo = useCallback(
+    () =>
+      run(async () => {
+        const last = redoStack[redoStack.length - 1];
+        if (!last) return;
+        const done = await perform(last);
+        setRedoStack(r => r.slice(0, -1));
+        setHistory(h => [...h, done]);
+      }),
+    [perform, redoStack, run],
+  );
+
+  return {
+    measures,
+    elements,
+    annotations,
+    changes: history.map(op => op.label),
+    canUndo: history.length > 0,
+    canRedo: redoStack.length > 0,
+    busy,
+    error,
+    savedAt,
+    undo,
+    redo,
+    addAnnotation: (label: string, body: AnnotationBody) =>
+      apply({kind: 'addAnnotation', label, body, id: ''}),
+    addElement: (label: string, measureId: string, body: ElementBody) =>
+      apply({kind: 'addElement', label, measureId, body, id: ''}),
+    setExcluded: (label: string, measureId: string, excluded: boolean) =>
+      apply({kind: 'setExcluded', label, measureId, excluded}),
+    removeMany: (
+      label: string,
+      items: {annotations: Annotation[]; elements: Element[]},
+    ) =>
+      apply({
+        kind: 'batch',
+        label,
+        ops: [
+          ...items.annotations.map((annotation): Op => ({
+            kind: 'removeAnnotation',
+            label,
+            annotation,
+          })),
+          ...items.elements.map((element): Op => ({
+            kind: 'removeElement',
+            label,
+            element,
+          })),
+        ],
+      }),
+  };
+}

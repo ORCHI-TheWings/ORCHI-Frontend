@@ -12,6 +12,7 @@ module.exports = defineConfig([
     'android/',
     'coverage/',
     'docs/',
+    'src/api/schema.d.ts',
   ]),
   expo,
   {

@@ -1,0 +1,817 @@
+/**
+ * In-memory mock of the score, practice, home, and editor endpoints. Each function mirrors
+ * one endpoint of openapi.yaml and returns its generated response type. Used only when
+ * EXPO_PUBLIC_USE_MOCKS=true (see src/data/).
+ */
+import type {Schemas} from '@/api/client';
+import {ApiError} from '@/api/errors';
+import {
+  generateElements,
+  generateMeasures,
+  mockAccompaniments,
+  mockAnnouncements,
+  mockGroupMemberCount,
+  mockInstruments,
+  mockScoreParts,
+  mockScores,
+  mockVersions,
+} from '@/mocks/fixtures';
+import * as groupMocks from '@/mocks/groups';
+import {buildReportPayloads} from '@/mocks/report-builder';
+import {judgeMeasure} from '@/mocks/simulated-analyzer';
+import {toRangeSnapshot} from '@/data/snapshots';
+import {elementsByMeasure, isRestMeasure} from '@/score/notation';
+import {localDate} from '@/lib/format';
+import {uuidv7} from '@/lib/uuid';
+
+type S = Schemas;
+
+const LATENCY_MS = 150;
+const delay = <T>(value: T): Promise<T> =>
+  new Promise(resolve =>
+    setTimeout(() => resolve(structuredCopy(value)), LATENCY_MS),
+  );
+
+// Callers must not mutate the store through returned objects.
+function structuredCopy<T>(value: T): T {
+  return value === undefined ? value : (JSON.parse(JSON.stringify(value)) as T);
+}
+
+const notFound = () =>
+  Promise.reject(new ApiError(404, {title: 'Not Found', status: 404}));
+
+const notReady = () =>
+  Promise.reject(
+    new ApiError(409, {
+      title: 'Conflict',
+      status: 409,
+      code: 'VERSION_NOT_READY',
+    }),
+  );
+
+// ---- in-memory state -------------------------------------------------------
+
+const sessions = new Map<string, S['PracticeSession']>();
+const runs = new Map<string, S['PracticeRun'][]>();
+const feedbacks = new Map<string, S['ComprehensiveFeedback'][]>();
+const reports = new Map<string, S['PracticeReport']>();
+const annotations = new Map<string, S['Annotation'][]>();
+const addedElements = new Map<string, S['MusicElement'][]>();
+const deletedElementIds = new Set<string>();
+const excludedMeasureIds = new Set<string>();
+const announcements: S['Announcement'][] = [...mockAnnouncements];
+let mockUserId = 'mock-user-me';
+
+/** The signed-in user's id, so mock rows carry the real userId. */
+export function setMockUserId(userId: string) {
+  mockUserId = userId;
+}
+
+// ---- scores ----------------------------------------------------------------
+
+export function listUserScores(): Promise<S['UserScoreItemPage']> {
+  return delay({
+    content: mockScores,
+    page: {
+      number: 0,
+      size: 20,
+      totalElements: mockScores.length,
+      totalPages: 1,
+    },
+  });
+}
+
+export function getScore(scoreId: string): Promise<S['Score']> {
+  const score = mockScores.find(s => s.scoreId === scoreId);
+  if (!score) return notFound();
+  const {group: _group, ...rest} = score;
+  return delay(rest);
+}
+
+export function getActiveVersion(scoreId: string): Promise<S['ScoreVersion']> {
+  const version = mockVersions.find(
+    v => v.scoreId === scoreId && v.versionStatus === 'ACTIVE',
+  );
+  return version ? delay(version) : notFound();
+}
+
+export function listVersions(scoreId: string): Promise<S['ScoreVersionPage']> {
+  const list = mockVersions
+    .filter(v => v.scoreId === scoreId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  return delay({
+    content: list,
+    page: {number: 0, size: 20, totalElements: list.length, totalPages: 1},
+  });
+}
+
+export function getVersion(versionId: string): Promise<S['ScoreVersion']> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  return version ? delay(version) : notFound();
+}
+
+export function listScoreParts(scoreId: string): Promise<S['ScorePart'][]> {
+  return delay(mockScoreParts.filter(p => p.scoreId === scoreId));
+}
+
+export function getScorePart(scorePartId: string): Promise<S['ScorePart']> {
+  const part = mockScoreParts.find(p => p.scorePartId === scorePartId);
+  return part ? delay(part) : notFound();
+}
+
+export function listInstruments(): Promise<S['Instrument'][]> {
+  return delay(mockInstruments);
+}
+
+function measuresOf(versionId: string, scorePartId: string): S['Measure'][] {
+  return generateMeasures(versionId, scorePartId).map(m => ({
+    ...m,
+    isExcluded: excludedMeasureIds.has(m.measureId),
+  }));
+}
+
+function elementsOf(
+  versionId: string,
+  scorePartId: string,
+): S['MusicElement'][] {
+  const base = generateElements(versionId, scorePartId).filter(
+    e => !deletedElementIds.has(e.elementId),
+  );
+  const measureIds = new Set(
+    generateMeasures(versionId, scorePartId).map(m => m.measureId),
+  );
+  const added = (addedElements.get(versionId) ?? []).filter(e =>
+    measureIds.has(e.measureId),
+  );
+  return [...base, ...added];
+}
+
+export function listMeasures(
+  versionId: string,
+  scorePartId: string,
+): Promise<S['Measure'][]> {
+  return delay(measuresOf(versionId, scorePartId));
+}
+
+export function listMusicElements(
+  versionId: string,
+  scorePartId: string,
+): Promise<S['MusicElement'][]> {
+  return delay(elementsOf(versionId, scorePartId));
+}
+
+export function listAccompanimentParts(
+  versionId: string,
+): Promise<S['AccompanimentPart'][]> {
+  return delay(mockAccompaniments(versionId));
+}
+
+// ---- home ------------------------------------------------------------------
+
+export function listUserAnnouncements(): Promise<S['AnnouncementPage']> {
+  const list = [...announcements].sort((a, b) =>
+    b.createdAt.localeCompare(a.createdAt),
+  );
+  return delay({
+    content: list,
+    page: {number: 0, size: 20, totalElements: list.length, totalPages: 1},
+  });
+}
+
+const BASE_LIFETIME_SECONDS = 12 * 3600;
+
+function sessionSeconds(session: S['PracticeSession']): number {
+  if (!session.endedAt) return 0;
+  return Math.max(
+    0,
+    (Date.parse(session.endedAt) - Date.parse(session.startedAt)) / 1000,
+  );
+}
+
+export function getLifetimeStats(): Promise<S['LifetimePracticeStats']> {
+  let total = BASE_LIFETIME_SECONDS;
+  for (const s of sessions.values()) total += s.creditedSeconds;
+  return delay({totalSeconds: total});
+}
+
+export function getPracticeStats(
+  from: string,
+  to: string,
+): Promise<S['PracticeStats']> {
+  const byDate = new Map<string, number>();
+  for (const s of sessions.values()) {
+    const date = localDate(new Date(s.startedAt));
+    if (date < from || date > to) continue;
+    byDate.set(date, (byDate.get(date) ?? 0) + s.creditedSeconds);
+  }
+  const daily = [...byDate.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, seconds]) => ({date, seconds}));
+  return delay({
+    totalSeconds: daily.reduce((sum, d) => sum + d.seconds, 0),
+    daily,
+  });
+}
+
+// ---- practice --------------------------------------------------------------
+
+export function createPracticeSession(
+  body: S['PracticeSessionCreateRequest'],
+): Promise<S['PracticeSession']> {
+  const existing = sessions.get(body.sessionId);
+  if (existing) return delay(existing); // idempotent (api-spec §1.5)
+  // A new session needs a version ready for practice (api-spec §5.C 세션 생성).
+  const version = mockVersions.find(v => v.versionId === body.versionId);
+  if (version && version.readiness !== 'READY') return notReady();
+  const session: S['PracticeSession'] = {
+    ...body,
+    userId: mockUserId,
+    endedAt: null,
+    sessionStatus: 'IN_PROGRESS',
+    creditedSeconds: 0,
+  };
+  sessions.set(session.sessionId, session);
+  runs.set(session.sessionId, []);
+  return delay(session);
+}
+
+export function createPracticeRun(
+  sessionId: string,
+  body: S['PracticeRunCreateRequest'],
+): Promise<S['PracticeRun']> {
+  const list = runs.get(sessionId);
+  if (!list) return notFound();
+  const existing = list.find(r => r.runNumber === body.runNumber);
+  if (existing) return delay(existing);
+  const run: S['PracticeRun'] = {
+    runId: uuidv7(),
+    sessionId,
+    runNumber: body.runNumber,
+    rangeSnapshot: body.rangeSnapshot,
+    startedAt: body.startedAt,
+    endedAt: body.endedAt,
+  };
+  list.push(run);
+  feedbacks.set(
+    run.runId,
+    body.comprehensiveFeedbacks.map(f => ({
+      ...f,
+      feedbackId: uuidv7(),
+      runId: run.runId,
+    })),
+  );
+  return delay(run);
+}
+
+export function endPracticeSession(
+  sessionId: string,
+  body: S['PracticeSessionEndRequest'],
+): Promise<S['PracticeSessionEndResult']> {
+  const session = sessions.get(sessionId);
+  if (!session) return notFound();
+  if (session.sessionStatus !== 'IN_PROGRESS') {
+    return delay({session, report: reports.get(sessionId) ?? null});
+  }
+  const endedAt = body.endedAt ?? new Date().toISOString();
+  const ended: S['PracticeSession'] = {
+    ...session,
+    sessionStatus: body.status,
+    endedAt,
+    creditedSeconds: Math.round(sessionSeconds({...session, endedAt})),
+  };
+  sessions.set(sessionId, ended);
+  const sessionRuns = runs.get(sessionId) ?? [];
+  let report: S['PracticeReport'] | null = null;
+  if (sessionRuns.length > 0) {
+    const all = sessionRuns.flatMap(r => feedbacks.get(r.runId) ?? []);
+    const measures = new Map(
+      measuresOf(ended.versionId, ended.scorePartId).map(m => [m.measureId, m]),
+    );
+    report = {
+      reportId: uuidv7(),
+      sessionId,
+      ...buildReportPayloads(all, measures),
+    };
+    reports.set(sessionId, report);
+  }
+  return delay({session: ended, report});
+}
+
+export function getPracticeSession(
+  sessionId: string,
+): Promise<S['PracticeSession']> {
+  const session = sessions.get(sessionId);
+  return session ? delay(session) : notFound();
+}
+
+export function listUserPracticeSessions(): Promise<S['PracticeSessionPage']> {
+  const list = [...sessions.values()]
+    .filter(s => s.sessionStatus !== 'IN_PROGRESS')
+    .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  return delay({
+    content: list,
+    page: {number: 0, size: 20, totalElements: list.length, totalPages: 1},
+  });
+}
+
+export function deletePracticeSession(sessionId: string): Promise<void> {
+  if (!sessions.has(sessionId)) return notFound();
+  sessions.delete(sessionId);
+  for (const run of runs.get(sessionId) ?? []) feedbacks.delete(run.runId);
+  runs.delete(sessionId);
+  reports.delete(sessionId);
+  return delay(undefined);
+}
+
+export function getPracticeReport(
+  sessionId: string,
+): Promise<S['PracticeReport']> {
+  const report = reports.get(sessionId);
+  return report ? delay(report) : notFound();
+}
+
+export function listPracticeRuns(
+  sessionId: string,
+): Promise<S['PracticeRun'][]> {
+  return delay(runs.get(sessionId) ?? []);
+}
+
+export function listComprehensiveFeedbacks(
+  runId: string,
+): Promise<S['ComprehensiveFeedback'][]> {
+  return delay(feedbacks.get(runId) ?? []);
+}
+
+// ---- editor ----------------------------------------------------------------
+
+export function createScoreVersion(
+  scoreId: string,
+  body: S['ScoreVersionCreateRequest'],
+): Promise<S['ScoreVersion']> {
+  const open = mockVersions.find(
+    v => v.scoreId === scoreId && v.versionStatus === 'DRAFT',
+  );
+  if (open) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'DRAFT_ALREADY_OPEN',
+      }),
+    );
+  }
+  const count = mockVersions.filter(v => v.scoreId === scoreId).length;
+  const key = scoreId.replace(/^mock-score-/, '');
+  const draft: S['ScoreVersion'] = {
+    versionId: `mock-version-${key}-${count + 1}`,
+    scoreId,
+    baseVersionId: body.baseVersionId ?? null,
+    createdBy: mockUserId,
+    publishedBy: null,
+    versionStatus: 'DRAFT',
+    createdAt: new Date().toISOString(),
+    changeSummary: body.changeSummary ?? '',
+    readiness: 'READY',
+    uncertainElementCount: 0,
+  };
+  mockVersions.push(draft);
+  // A derived version copies the base version's file rows (api-spec §5.8 E-13).
+  const baseFiles = body.baseVersionId
+    ? scoreFiles.get(body.baseVersionId)
+    : undefined;
+  if (baseFiles) {
+    scoreFiles.set(
+      draft.versionId,
+      baseFiles.map(f => ({...f, versionId: draft.versionId})),
+    );
+  }
+  return delay(draft);
+}
+
+export function updateScoreVersion(
+  versionId: string,
+  body: S['ScoreVersionUpdateRequest'],
+): Promise<S['ScoreVersion']> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  if (body.changeSummary !== undefined)
+    version.changeSummary = body.changeSummary;
+  return delay(version);
+}
+
+export function publishScoreVersion(
+  versionId: string,
+): Promise<S['ScoreVersion']> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  // A draft still being read cannot be published (api-spec v1.2 §5 배포).
+  if (version.readiness === 'RECOGNIZING') return notReady();
+  for (const v of mockVersions) {
+    if (v.scoreId === version.scoreId && v.versionStatus === 'ACTIVE') {
+      v.versionStatus = 'SUPERSEDED';
+    }
+  }
+  version.versionStatus = 'ACTIVE';
+  version.publishedBy = mockUserId;
+  return delay(version);
+}
+
+export function discardScoreVersion(
+  versionId: string,
+): Promise<S['ScoreVersion']> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  version.versionStatus = 'DISCARDED';
+  return delay(version);
+}
+
+export function excludeMeasure(measureId: string): Promise<S['Measure']> {
+  excludedMeasureIds.add(measureId);
+  return delay(findMeasure(measureId));
+}
+
+export function includeMeasure(measureId: string): Promise<S['Measure']> {
+  excludedMeasureIds.delete(measureId);
+  return delay(findMeasure(measureId));
+}
+
+function findMeasure(measureId: string): S['Measure'] {
+  // mock-m-<versionId>-<part>-<n>
+  const match = /^mock-m-(.+)-([a-z0-9]+)-(\d+)$/.exec(measureId);
+  if (!match) throw new ApiError(404, {title: 'Not Found', status: 404});
+  const [, versionId, suffix] = match;
+  const scoreKey = versionId.replace(/^mock-version-/, '').replace(/-\d+$/, '');
+  const scorePartId = `mock-part-${scoreKey}-${suffix}`;
+  const measure = measuresOf(versionId, scorePartId).find(
+    m => m.measureId === measureId,
+  );
+  if (!measure) throw new ApiError(404, {title: 'Not Found', status: 404});
+  return measure;
+}
+
+export function createSymbolElement(
+  measureId: string,
+  body: S['MusicElementCreateRequest'],
+): Promise<S['MusicElement']> {
+  const measure = findMeasure(measureId);
+  const element: S['MusicElement'] = {
+    elementId: uuidv7(),
+    measureId,
+    stableKey: `${measure.stableKey}-user-${Date.now()}`,
+    elementType: 'SYMBOL',
+    beatOffset: body.beatOffset,
+    duration: body.duration,
+    valuePayload: body.valuePayload,
+    sourcePosition: body.sourcePosition,
+    recognitionStatus: 'USER_ADDED',
+  };
+  const list = addedElements.get(measure.versionId) ?? [];
+  list.push(element);
+  addedElements.set(measure.versionId, list);
+  return delay(element);
+}
+
+export function deleteMusicElement(elementId: string): Promise<void> {
+  deletedElementIds.add(elementId);
+  for (const list of addedElements.values()) {
+    const index = list.findIndex(e => e.elementId === elementId);
+    if (index >= 0) list.splice(index, 1);
+  }
+  return delay(undefined);
+}
+
+export function listAnnotations(versionId: string): Promise<S['Annotation'][]> {
+  return delay(annotations.get(versionId) ?? []);
+}
+
+export function createAnnotation(
+  versionId: string,
+  body: S['AnnotationCreateRequest'],
+): Promise<S['Annotation']> {
+  const annotation: S['Annotation'] = {
+    annotationId: uuidv7(),
+    versionId,
+    authorId: mockUserId,
+    measureId: body.measureId ?? null,
+    sourcePosition: body.sourcePosition,
+    annotationType: body.annotationType,
+    contentPayload: body.contentPayload,
+    visibility: body.visibility,
+    detached: false,
+  };
+  const list = annotations.get(versionId) ?? [];
+  list.push(annotation);
+  annotations.set(versionId, list);
+  return delay(annotation);
+}
+
+export function deleteAnnotation(annotationId: string): Promise<void> {
+  for (const list of annotations.values()) {
+    const index = list.findIndex(a => a.annotationId === annotationId);
+    if (index >= 0) list.splice(index, 1);
+  }
+  return delay(undefined);
+}
+
+export function createAnnouncement(
+  groupId: string,
+  body: S['AnnouncementCreateRequest'],
+): Promise<S['Announcement']> {
+  const announcement: S['Announcement'] = {
+    announcementId: uuidv7(),
+    groupId,
+    authorId: mockUserId,
+    body: body.body,
+    createdAt: new Date().toISOString(),
+  };
+  announcements.unshift(announcement);
+  return delay(announcement);
+}
+
+export function getAnnouncement(
+  announcementId: string,
+): Promise<S['Announcement']> {
+  const found = announcements.find(a => a.announcementId === announcementId);
+  return found ? delay(found) : notFound();
+}
+
+export function deleteAnnouncement(announcementId: string): Promise<void> {
+  const index = announcements.findIndex(
+    a => a.announcementId === announcementId,
+  );
+  if (index < 0) return notFound();
+  announcements.splice(index, 1);
+  return delay(undefined);
+}
+
+export function groupMemberCount(groupId: string): Promise<number> {
+  return delay(mockGroupMemberCount[groupId] ?? 0);
+}
+
+// ---- seed: two finished sessions so history and home have data -------------
+
+function seedSession(options: {
+  scoreKey: string;
+  partSuffix: string;
+  start: number;
+  end: number;
+  bpm: number;
+  daysAgo: number;
+  minutes: number;
+  runCount: number;
+}) {
+  const versionId = mockVersions.find(
+    v =>
+      v.scoreId === `mock-score-${options.scoreKey}` &&
+      v.versionStatus === 'ACTIVE',
+  )?.versionId;
+  if (!versionId) return;
+  const scorePartId = `mock-part-${options.scoreKey}-${options.partSuffix}`;
+  const measures = generateMeasures(versionId, scorePartId);
+  const byMeasure = elementsByMeasure(generateElements(versionId, scorePartId));
+  const range = measures.filter(
+    m => m.playOrder >= options.start && m.playOrder <= options.end,
+  );
+  const startedAt = new Date(Date.now() - options.daysAgo * 86_400_000);
+  startedAt.setHours(20, 0, 0, 0);
+  const sessionId = uuidv7(startedAt.getTime());
+  const rangeSnapshot = toRangeSnapshot({
+    mode: 'MEASURES',
+    startMeasureId: range[0].measureId,
+    endMeasureId: range[range.length - 1].measureId,
+    loop: options.runCount > 1,
+  });
+  const endedAt = new Date(startedAt.getTime() + options.minutes * 60_000);
+  sessions.set(sessionId, {
+    sessionId,
+    userId: mockUserId,
+    versionId,
+    scorePartId,
+    rangeSnapshot,
+    bpm: options.bpm,
+    judgmentSnapshot: {},
+    accompanimentSnapshot: {enabled: false, accompanimentIds: []},
+    startedAt: startedAt.toISOString(),
+    endedAt: endedAt.toISOString(),
+    sessionStatus: 'ENDED',
+    creditedSeconds: options.minutes * 60,
+  });
+  const sessionRuns: S['PracticeRun'][] = [];
+  const all: S['ComprehensiveFeedback'][] = [];
+  for (let runNumber = 1; runNumber <= options.runCount; runNumber++) {
+    const runId = uuidv7(startedAt.getTime() + runNumber);
+    const run: S['PracticeRun'] = {
+      runId,
+      sessionId,
+      runNumber,
+      rangeSnapshot,
+      startedAt: new Date(
+        startedAt.getTime() + (runNumber - 1) * 60_000,
+      ).toISOString(),
+      endedAt: new Date(startedAt.getTime() + runNumber * 60_000).toISOString(),
+    };
+    sessionRuns.push(run);
+    let previousRest = false;
+    const list = range.flatMap(m => {
+      const elements = byMeasure.get(m.measureId) ?? [];
+      const result = judgeMeasure(m, elements, runNumber, previousRest);
+      previousRest = isRestMeasure(elements);
+      return result.map(f => ({...f, feedbackId: uuidv7(), runId}));
+    });
+    feedbacks.set(runId, list);
+    all.push(...list);
+  }
+  runs.set(sessionId, sessionRuns);
+  reports.set(sessionId, {
+    reportId: uuidv7(),
+    sessionId,
+    ...buildReportPayloads(all, new Map(measures.map(m => [m.measureId, m]))),
+  });
+}
+
+seedSession({
+  scoreKey: 'fate',
+  partSuffix: 'fl1',
+  start: 9,
+  end: 48,
+  bpm: 108,
+  daysAgo: 1,
+  minutes: 18,
+  runCount: 2,
+});
+seedSession({
+  scoreKey: 'newworld',
+  partSuffix: 'fl1',
+  start: 1,
+  end: 24,
+  bpm: 96,
+  daysAgo: 3,
+  minutes: 25,
+  runCount: 1,
+});
+
+// ---- upload ----------------------------------------------------------------
+
+const RECOGNITION_QUEUED_MS = 1500;
+const RECOGNITION_RUNNING_MS = 6000;
+const jobs = new Map<string, {job: S['ProcessingJob']; startedAt: number}>();
+let uploadCount = 0;
+
+export async function createScore(
+  groupId: string,
+  body: S['ScoreCreateRequest'],
+): Promise<S['Score']> {
+  uploadCount += 1;
+  const group = await groupMocks.getGroup(groupId).catch(() => null);
+  const score: S['UserScoreItem'] = {
+    scoreId: `mock-score-up${uploadCount}`,
+    groupId,
+    title: body.title,
+    songTitle: body.songTitle,
+    sourceType: body.sourceType,
+    group: {groupId, name: group?.name ?? ''},
+  };
+  mockScores.unshift(score);
+  const {group: _group, ...rest} = score;
+  return delay(rest);
+}
+
+export function createScorePart(
+  scoreId: string,
+  body: S['ScorePartCreateRequest'],
+): Promise<S['ScorePart']> {
+  const index = mockScoreParts.filter(p => p.scoreId === scoreId).length + 1;
+  const part: S['ScorePart'] = {
+    scorePartId: `mock-part-${scoreId.replace(/^mock-score-/, '')}-p${index}`,
+    scoreId,
+    instrumentId: body.instrumentId ?? null,
+    partName: body.partName,
+  };
+  mockScoreParts.push(part);
+  return delay(part);
+}
+
+export function createFirstVersion(
+  scoreId: string,
+): Promise<S['ScoreVersion']> {
+  const version: S['ScoreVersion'] = {
+    versionId: `mock-version-${scoreId.replace(/^mock-score-/, '')}-1`,
+    scoreId,
+    baseVersionId: null,
+    createdBy: mockUserId,
+    publishedBy: null,
+    versionStatus: 'DRAFT',
+    createdAt: new Date().toISOString(),
+    changeSummary: '',
+    readiness: null,
+    uncertainElementCount: null,
+  };
+  mockVersions.push(version);
+  return delay(version);
+}
+
+export function requestUploadUrls(
+  versionId: string,
+  items: S['ScoreFileUploadUrlRequestItem'][],
+): Promise<S['ScoreFileUploadUrl'][]> {
+  const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+  return delay(
+    items.map(item => ({
+      uploadUrl: `https://mock-storage.invalid/${versionId}/${item.fileOrder}`,
+      objectKey: `uploads/${versionId}/${mockUserId}/${item.fileOrder}`,
+      expiresAt,
+    })),
+  );
+}
+
+/** Local file URIs "uploaded" to mock storage, by `${versionId}/${fileOrder}`. */
+const storedUris = new Map<string, string>();
+/** Registered original files per version. */
+const scoreFiles = new Map<string, S['ScoreFile'][]>();
+
+/** Mock storage accepts every PUT after a short wait and keeps the local URI to show later. */
+export function putToStorage(uploadUrl: string, uri: string): Promise<void> {
+  storedUris.set(uploadUrl.replace('https://mock-storage.invalid/', ''), uri);
+  return new Promise(resolve => setTimeout(resolve, 400));
+}
+
+export function listScoreFiles(versionId: string): Promise<S['ScoreFile'][]> {
+  return delay(scoreFiles.get(versionId) ?? []);
+}
+
+export function registerFiles(
+  versionId: string,
+  items: S['ScoreFileCreateRequestItem'][],
+): Promise<S['ScoreFile'][]> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  setReadiness(versionId, 'RECOGNIZING', null);
+  const now = new Date().toISOString();
+  const job: S['ProcessingJob'] = {
+    jobId: `mock-job-${versionId}`,
+    jobType: 'RECOGNITION',
+    versionId,
+    status: 'QUEUED',
+    attempt: 1,
+    requestedBy: null,
+    requestedAt: now,
+    workerVersion: 'mock',
+  };
+  jobs.set(job.jobId, {job, startedAt: Date.now()});
+  const expires = new Date(Date.now() + 24 * 3600_000).toISOString();
+  const files: S['ScoreFile'][] = items.map(item => ({
+    fileId: `mock-file-${versionId}-${item.fileOrder}`,
+    versionId,
+    fileUri: item.objectKey,
+    fileType: item.fileType,
+    fileOrder: item.fileOrder,
+    downloadUrl:
+      storedUris.get(`${versionId}/${item.fileOrder}`) ??
+      `https://mock-storage.invalid/${item.objectKey}`,
+    downloadUrlExpiresAt: expires,
+  }));
+  scoreFiles.set(versionId, files);
+  return delay(files);
+}
+
+/** readiness is a server-computed read model; the mock store replaces the row. */
+function setReadiness(
+  versionId: string,
+  readiness: S['Readiness'],
+  uncertainElementCount: number | null,
+) {
+  const index = mockVersions.findIndex(v => v.versionId === versionId);
+  if (index < 0) return;
+  mockVersions[index] = {
+    ...mockVersions[index],
+    readiness,
+    uncertainElementCount,
+  };
+}
+
+function advanceJob(entry: {job: S['ProcessingJob']; startedAt: number}) {
+  const elapsed = Date.now() - entry.startedAt;
+  const status: S['JobStatus'] =
+    elapsed < RECOGNITION_QUEUED_MS
+      ? 'QUEUED'
+      : elapsed < RECOGNITION_RUNNING_MS
+        ? 'RUNNING'
+        : 'SUCCEEDED';
+  entry.job = {...entry.job, status};
+  if (status === 'SUCCEEDED') {
+    setReadiness(entry.job.versionId, 'READY', 0);
+  }
+  return entry.job;
+}
+
+export function findRecognitionJob(
+  versionId: string,
+): Promise<S['ProcessingJob'] | null> {
+  const entry = jobs.get(`mock-job-${versionId}`);
+  return delay(entry ? advanceJob(entry) : null);
+}
+
+export function getProcessingJob(jobId: string): Promise<S['ProcessingJob']> {
+  const entry = jobs.get(jobId);
+  return entry ? delay(advanceJob(entry)) : notFound();
+}
