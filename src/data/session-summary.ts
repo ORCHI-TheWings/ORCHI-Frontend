@@ -67,14 +67,17 @@ export type RunFeedbacks = {
   feedbacks: Schemas['ComprehensiveFeedback'][];
 };
 
-/** Every run of the session with its per-note feedback, oldest first. */
+/**
+ * Every run of the session with its per-note feedback, oldest first. A failed request is
+ * thrown, not read as "no runs": an empty result would show as a session with 0 judgments.
+ */
 async function loadRuns(sessionId: string): Promise<RunFeedbacks[]> {
-  const runs = await listPracticeRuns(sessionId).catch(() => []);
+  const runs = await listPracticeRuns(sessionId);
   const sorted = [...runs].sort((a, b) => a.runNumber - b.runNumber);
   return Promise.all(
     sorted.map(async run => ({
       run,
-      feedbacks: await listComprehensiveFeedbacks(run.runId).catch(() => []),
+      feedbacks: await listComprehensiveFeedbacks(run.runId),
     })),
   );
 }
