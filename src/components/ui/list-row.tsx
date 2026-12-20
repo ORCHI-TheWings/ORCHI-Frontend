@@ -20,6 +20,7 @@ export function ListRow({
   indent = 0,
   onPress,
   accessibilityLabel,
+  selected,
 }: {
   thumbnail?: ReactNode;
   /** Shown as is in place of a thumbnail, e.g. a group avatar. */
@@ -35,9 +36,19 @@ export function ListRow({
   /** Opens the item (the thumbnail and text area are the touch target). */
   onPress?: () => void;
   accessibilityLabel?: string;
+  /** Selection mode: a check circle before the thumbnail. Undefined outside the mode. */
+  selected?: boolean;
 }) {
+  const selecting = selected !== undefined;
   const main = (
     <>
+      {selecting ? (
+        <View style={[styles.check, selected && styles.checkOn]}>
+          {selected ? (
+            <Icon name="check" size={16} color={Colors.onPrimary} />
+          ) : null}
+        </View>
+      ) : null}
       {thumbnail ? <View style={styles.thumb}>{thumbnail}</View> : leading}
       <View style={styles.text}>
         <View style={styles.titleRow}>
@@ -63,7 +74,8 @@ export function ListRow({
     <View style={[styles.row, indent > 0 && {paddingLeft: indent * 28}]}>
       {onPress ? (
         <Pressable
-          accessibilityRole="button"
+          accessibilityRole={selecting ? 'checkbox' : 'button'}
+          accessibilityState={selecting ? {checked: selected} : undefined}
           accessibilityLabel={accessibilityLabel ?? title}
           onPress={onPress}
           style={({pressed}) => [styles.main, pressed && styles.pressed]}
@@ -141,4 +153,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: {opacity: 0.7},
+  check: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: '#C8C8CC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  checkOn: {backgroundColor: Colors.text, borderColor: Colors.text},
 });
