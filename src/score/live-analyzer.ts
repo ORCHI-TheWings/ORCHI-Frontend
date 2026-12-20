@@ -29,7 +29,7 @@ import {
 type FeedbackRequest = Schemas['ComprehensiveFeedbackCreateRequest'];
 type Status = Schemas['JudgmentStatus'];
 
-export const LIVE_ANALYZER_VERSION = 'web-yin-1';
+export const LIVE_ANALYZER_VERSION = 'web-yin-2';
 
 /*
  * TODO(needs confirmation: plan.md 5.1 #9, PRAC-007, DEC-12): judgment strictness. Until the
