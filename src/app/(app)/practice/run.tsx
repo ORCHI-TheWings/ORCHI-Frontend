@@ -37,6 +37,8 @@ import {
 import {Icon, type IconName} from '@/components/ui/icon';
 import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
+import {noiseFloorOf} from '@/audio/frames';
+import {useMicrophone, type MicStatus} from '@/audio/use-microphone';
 import {Routes} from '@/constants/routes';
 import {
   Colors,
@@ -62,7 +64,7 @@ import {parseRangeSnapshot, toRangeSnapshot} from '@/data/snapshots';
 import {useAsync} from '@/hooks/use-async';
 import {usePracticeClock} from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
-import {ANALYZER_AVAILABLE, analyzeMeasure} from '@/score/analyzer';
+import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
   elementsByMeasure,
@@ -175,6 +177,8 @@ function PracticeRun({
   const savedRuns = useRef(new Set<number>());
   const pendingSaves = useRef<Promise<unknown>[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const mic = useMicrophone();
+  const noiseFloor = useRef(0);
 
   const saveRun = (
     runNumber: number,
@@ -210,19 +214,38 @@ function PracticeRun({
     bpm: session.bpm,
     loop: range?.loop ?? false,
     callbacks: {
-      onMeasureDone: (index, runNumber) => {
+      onCountInDone: (startMs, endMs) => {
+        // The player waits during the count-in: its quietest frames are the room's level.
+        if (mic.status === 'listening') {
+          noiseFloor.current = noiseFloorOf(mic.framesBetween(startMs, endMs));
+        }
+      },
+      onMeasureDone: (index, runNumber, span) => {
         const measure = playList[index];
         if (!measure) return;
         if (!runStartedAt.current) runStartedAt.current = new Date();
         const previous = playList[index - 1];
-        const results = analyzeMeasure(
+        const results = analyzeMeasure({
           measure,
-          byMeasure.get(measure.measureId) ?? [],
+          elements: byMeasure.get(measure.measureId) ?? [],
           runNumber,
-          previous
+          previousWasRest: previous
             ? isRestMeasure(byMeasure.get(previous.measureId) ?? [])
             : false,
-        );
+          span,
+          beatMs: 60_000 / Math.max(1, session.bpm),
+          // Frames around the measure: early and late starts land just outside it.
+          microphone:
+            mic.status === 'listening'
+              ? {
+                  frames: mic.framesBetween(
+                    span.startMs - 400,
+                    span.endMs + 400,
+                  ),
+                  noiseFloor: noiseFloor.current,
+                }
+              : null,
+        });
         currentRunFeedbacks.current.push(...results);
         // A new loop starts clean; marks of the finished run stay until then.
         const fresh = index === 0;
@@ -372,10 +395,17 @@ function PracticeRun({
     }
   };
 
+  // The microphone opens on the first tap (browsers allow audio only from a gesture). The
+  // count-in waits for the permission answer so it is not spent on the prompt.
+  const withMicrophone = async (begin: () => void) => {
+    if (mic.status === 'idle' || mic.status === 'error') await mic.start();
+    begin();
+  };
   const togglePlay = () => {
     if (running) clock.pause();
-    else clock.play();
+    else void withMicrophone(clock.play);
   };
+  const restartRun = () => void withMicrophone(clock.restart);
   const turnPage = (delta: number) => {
     const target = page + delta;
     if (target < 0 || target >= pageCount) return;
@@ -422,7 +452,9 @@ function PracticeRun({
   const last = playList[playList.length - 1];
   const rangeText =
     first && last ? `${first.displayNumber}–${last.displayNumber}마디` : '';
-  const notice = saveError ?? lastStatus ?? headline;
+  const micNotice = microphoneNotice(mic.status, state.status !== 'ready');
+  const notice = saveError ?? micNotice ?? lastStatus ?? headline;
+  const judging = SIMULATED_ANALYZER || mic.status === 'listening';
 
   return (
     <View style={styles.root}>
@@ -438,7 +470,7 @@ function PracticeRun({
           </AppText>
         </View>
         <View style={styles.headerRight}>
-          {wide && ANALYZER_AVAILABLE ? <Legend /> : null}
+          {wide && judging ? <Legend /> : null}
           <AppText style={styles.position}>
             {current ? `${current.displayNumber}마디` : ''}
             {currentLetter ? ` · ${currentLetter}` : ''}
@@ -568,7 +600,7 @@ function PracticeRun({
             label="처음으로"
             outlined
             size={52}
-            onPress={clock.restart}
+            onPress={restartRun}
           />
           <IconButton
             name="prev"
@@ -669,6 +701,24 @@ const PAGER_HEIGHT = 84;
 /** Title block, padding, and page number of a ScorePage, around its systems. */
 function pageChrome(pageWidth: number): number {
   return Math.max(12, pageWidth * 0.05) * 2 + 90;
+}
+
+/** Microphone state worth telling the player; null when judging normally. */
+function microphoneNotice(status: MicStatus, started: boolean): string | null {
+  switch (status) {
+    case 'requesting':
+      return '마이크를 허용하면 연주를 판정해요';
+    case 'denied':
+      return '마이크 권한이 없어 판정 없이 연습해요. 브라우저 설정에서 마이크를 허용해 주세요';
+    case 'error':
+      return '마이크를 열지 못해 판정 없이 연습해요. 다시 재생하면 다시 시도해요';
+    case 'unsupported':
+      return started && !SIMULATED_ANALYZER
+        ? '이 기기에서는 아직 연주 판정을 지원하지 않아요'
+        : null;
+    default:
+      return null;
+  }
 }
 
 function Legend() {

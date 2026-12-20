@@ -4,7 +4,8 @@ import {AppState} from 'react-native';
 
 /**
  * Playback clock for the practice screen. Moves the current measure at the session BPM
- * (count-in, loop, jumps) and reports each finished measure to the analyzer. Stops when the
+ * (count-in, loop, jumps) and reports each finished measure, with when it ran, to the
+ * analyzer. Stops when the
  * app goes to the background or the screen loses focus.
  *
  * TODO(needs confirmation: plan.md bundle 0): drive accompaniment playback from this clock
@@ -30,8 +31,18 @@ export type ClockState = {
   runNumber: number;
 };
 
+/** When a measure ran, on the performance.now() clock (the microphone frames use it too). */
+export type MeasureSpan = {
+  startMs: number;
+  endMs: number;
+  /** Paused partway: the notes did not sound at their expected times. */
+  interrupted: boolean;
+};
+
 type Callbacks = {
-  onMeasureDone: (index: number, runNumber: number) => void;
+  onMeasureDone: (index: number, runNumber: number, span: MeasureSpan) => void;
+  /** The count-in ended; the player was waiting during it (used for the room noise level). */
+  onCountInDone?: (startMs: number, endMs: number) => void;
   onRunFinished: (runNumber: number, startedAt: Date, endedAt: Date) => void;
   onRunRestarted: (runNumber: number) => void;
 };
@@ -55,6 +66,10 @@ export function usePracticeClock(options: {
     countInSub: COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS,
     runNumber: 1,
     runStartedAt: new Date(),
+    /** performance.now() at the start of the count-in or of the current measure. */
+    anchorMs: 0,
+    pausedAtMs: null as number | null,
+    interrupted: false,
   });
   const [state, setState] = useState<ClockState>(() => toState());
 
@@ -87,26 +102,44 @@ export function usePracticeClock(options: {
     [publish],
   );
 
-  // The clock. Runs only while counting in or playing.
+  // The clock. Runs only while counting in or playing. Positions come from elapsed time, not
+  // from counting ticks, so a late timer never makes the score drift from real time.
   useEffect(() => {
     if (state.status !== 'playing' && state.status !== 'countIn') return;
-    const intervalMs = 60_000 / Math.max(1, bpm) / SUBDIVISIONS;
+    const subMs = 60_000 / Math.max(1, bpm) / SUBDIVISIONS;
+    const measureSubs = BEATS_PER_MEASURE * SUBDIVISIONS;
+    const measureMs = subMs * measureSubs;
+    const countInSubs = COUNT_IN_MEASURES * measureSubs;
     const id = setInterval(() => {
       const e = engine.current;
+      const now = performance.now();
       if (e.status === 'countIn') {
-        e.countInSub -= 1;
-        if (e.countInSub <= 0) {
-          e.status = 'playing';
-          e.runStartedAt = new Date();
+        const elapsed = Math.floor((now - e.anchorMs) / subMs);
+        e.countInSub = countInSubs - elapsed;
+        if (e.countInSub > 0) {
+          publish();
+          return;
         }
-        publish();
-        return;
+        const countInEnd = e.anchorMs + countInSubs * subMs;
+        callbacksRef.current.onCountInDone?.(e.anchorMs, countInEnd);
+        e.countInSub = 0;
+        e.status = 'playing';
+        e.runStartedAt = new Date();
+        e.anchorMs = countInEnd;
+        e.sub = 0;
+        e.interrupted = false;
       }
       if (e.status !== 'playing') return;
-      e.sub += 1;
-      if (e.sub >= BEATS_PER_MEASURE * SUBDIVISIONS) {
-        callbacksRef.current.onMeasureDone(e.index, e.runNumber);
-        e.sub = 0;
+      let sub = Math.floor((now - e.anchorMs) / subMs);
+      while (sub >= measureSubs && e.status === 'playing') {
+        callbacksRef.current.onMeasureDone(e.index, e.runNumber, {
+          startMs: e.anchorMs,
+          endMs: e.anchorMs + measureMs,
+          interrupted: e.interrupted,
+        });
+        e.anchorMs += measureMs;
+        e.interrupted = false;
+        sub -= measureSubs;
         e.index += 1;
         if (e.index >= measureCount) {
           const endedAt = new Date();
@@ -121,19 +154,24 @@ export function usePracticeClock(options: {
             e.runStartedAt = endedAt;
           } else {
             e.index = measureCount - 1;
-            e.sub = BEATS_PER_MEASURE * SUBDIVISIONS;
+            sub = measureSubs;
             e.status = 'finished';
           }
         }
       }
+      e.sub = sub;
       publish();
-    }, intervalMs);
+    }, subMs);
     return () => clearInterval(id);
   }, [state.status, bpm, loop, measureCount, publish]);
 
   const pause = useCallback(() => {
-    const status = engine.current.status;
-    if (status === 'playing' || status === 'countIn') setStatus('paused');
+    const e = engine.current;
+    if (e.status === 'playing' || e.status === 'countIn') {
+      e.pausedAtMs = performance.now();
+      if (e.status === 'playing') e.interrupted = true;
+      setStatus('paused');
+    }
   }, [setStatus]);
 
   // Stop when the app leaves the foreground.
@@ -153,16 +191,22 @@ export function usePracticeClock(options: {
 
   const play = useCallback(() => {
     const e = engine.current;
+    const now = performance.now();
     if (e.status === 'ready') {
       e.countInSub = COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS;
+      e.anchorMs = now;
       setStatus('countIn');
     } else if (e.status === 'paused') {
+      // Resume where it stopped: shift the anchor by the time spent paused.
+      e.anchorMs += now - (e.pausedAtMs ?? now);
+      e.pausedAtMs = null;
       setStatus(e.countInSub > 0 ? 'countIn' : 'playing');
     } else if (e.status === 'finished') {
       e.runNumber += 1;
       e.index = 0;
       e.sub = 0;
       e.countInSub = COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS;
+      e.anchorMs = now;
       callbacksRef.current.onRunRestarted(e.runNumber);
       setStatus('countIn');
     }
@@ -174,6 +218,9 @@ export function usePracticeClock(options: {
     e.index = 0;
     e.sub = 0;
     e.countInSub = COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS;
+    e.anchorMs = performance.now();
+    e.pausedAtMs = null;
+    e.interrupted = false;
     if (e.status === 'finished') e.runNumber += 1;
     callbacksRef.current.onRunRestarted(e.runNumber);
     setStatus('countIn');
@@ -182,10 +229,22 @@ export function usePracticeClock(options: {
   const jumpTo = useCallback(
     (index: number) => {
       const e = engine.current;
+      const now = performance.now();
       e.index = Math.min(Math.max(0, index), Math.max(0, measureCount - 1));
       e.sub = 0;
-      if (e.status === 'finished') e.status = 'paused';
-      if (e.status === 'countIn') e.countInSub = 0;
+      e.interrupted = false;
+      e.anchorMs = now;
+      if (e.status === 'paused') e.pausedAtMs = now;
+      if (e.status === 'finished') {
+        e.status = 'paused';
+        e.pausedAtMs = now;
+      }
+      if (e.status === 'countIn') {
+        // Skip the rest of the count-in and play from the chosen measure now.
+        e.countInSub = 0;
+        e.status = 'playing';
+        e.runStartedAt = new Date();
+      }
       publish();
     },
     [measureCount, publish],

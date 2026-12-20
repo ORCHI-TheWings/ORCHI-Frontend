@@ -1,0 +1,144 @@
+import type {PitchFrame} from '@/audio/frames';
+import {createFramer, HOP} from '@/audio/framer';
+import {pitchToFrequency} from '@/audio/pitch';
+import {judgeMeasureFromFrames} from '@/score/live-analyzer';
+import type {Measure, MusicElement} from '@/score/notation';
+
+/*
+ * End to end without a microphone: synthesize a performance as audio, frame it the way the
+ * web microphone does, and judge one measure against the written notes.
+ */
+const RATE = 24_000;
+const BPM = 120;
+const BEAT_MS = 60_000 / BPM;
+/** The measure starts one second into the recording (a quiet lead-in). */
+const MEASURE_START_MS = 1000;
+
+const measure = {measureId: 'm1', playOrder: 1} as Measure;
+
+function note(id: string, beat: number, pitch: string): MusicElement {
+  return {
+    elementId: id,
+    elementType: 'NOTE',
+    beatOffset: beat,
+    duration: 1,
+    valuePayload: {pitch},
+  } as unknown as MusicElement;
+}
+
+const written = [
+  note('n1', 0, 'C5'),
+  note('n2', 1, 'D5'),
+  note('n3', 2, 'E5'),
+  note('n4', 3, 'G5'),
+];
+
+type Played = {pitch: string; atMs: number; lengthMs: number; cents?: number};
+
+/** Quarter notes as written, each released a little early (tonguing). */
+function asWritten(): Played[] {
+  return written.map(n => ({
+    pitch: (n.valuePayload as {pitch: string}).pitch,
+    atMs: MEASURE_START_MS + n.beatOffset * BEAT_MS,
+    lengthMs: BEAT_MS * 0.85,
+  }));
+}
+
+function framesOf(played: Played[]): PitchFrame[] {
+  const totalMs = MEASURE_START_MS + 4 * BEAT_MS + 600;
+  const samples = new Float32Array(Math.ceil((totalMs / 1000) * RATE));
+  let seed = 3;
+  for (let i = 0; i < samples.length; i++) {
+    seed = (seed * 16807) % 2147483647;
+    samples[i] = (seed / 2147483647 - 0.5) * 0.002; // room noise
+  }
+  for (const p of played) {
+    const hz = pitchToFrequency(p.pitch)! * Math.pow(2, (p.cents ?? 0) / 1200);
+    const from = Math.floor((p.atMs / 1000) * RATE);
+    const to = Math.floor(((p.atMs + p.lengthMs) / 1000) * RATE);
+    for (let i = from; i < to && i < samples.length; i++) {
+      const k = i - from;
+      const envelope = Math.min(1, k / (0.01 * RATE), (to - i) / (0.01 * RATE));
+      const phase = (2 * Math.PI * hz * k) / RATE;
+      samples[i] +=
+        envelope * 0.3 * (Math.sin(phase) + 0.4 * Math.sin(2 * phase));
+    }
+  }
+  const framer = createFramer(RATE);
+  const frames: PitchFrame[] = [];
+  const hopMs = (HOP / RATE) * 1000;
+  for (let start = 0; start + HOP <= samples.length; start += HOP) {
+    frames.push(
+      framer(
+        samples.subarray(start, start + HOP),
+        (start / RATE) * 1000 + hopMs / 2,
+      ),
+    );
+  }
+  return frames;
+}
+
+function judge(played: Played[], previousWasRest = false) {
+  const frames = framesOf(played);
+  return judgeMeasureFromFrames({
+    measure,
+    elements: written,
+    frames,
+    timing: {startMs: MEASURE_START_MS, beatMs: BEAT_MS},
+    previousWasRest,
+    noiseFloor: 0.0006,
+  });
+}
+
+const statusOf = (
+  results: ReturnType<typeof judge>,
+  elementId: string,
+  metric: string,
+) => results.find(r => r.elementId === elementId && r.metricType === metric);
+
+describe('judgeMeasureFromFrames', () => {
+  it('passes a performance played as written', () => {
+    const results = judge(asWritten());
+    expect(results).toHaveLength(8);
+    expect(results.every(r => r.judgmentStatus === 'WITHIN')).toBe(true);
+  });
+
+  it('marks a note played a semitone sharp as high', () => {
+    const played = asWritten();
+    played[1] = {...played[1], cents: 100};
+    const result = statusOf(judge(played), 'n2', 'PITCH');
+    expect(result?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(result?.observationPayload).toMatchObject({direction: 'HIGH'});
+  });
+
+  it('accepts a slightly out-of-tune note', () => {
+    const played = asWritten();
+    played[2] = {...played[2], cents: -25};
+    expect(statusOf(judge(played), 'n3', 'PITCH')?.judgmentStatus).toBe(
+      'WITHIN',
+    );
+  });
+
+  it('marks a late start', () => {
+    const played = asWritten();
+    played[2] = {...played[2], atMs: played[2].atMs + 200, lengthMs: 220};
+    const result = statusOf(judge(played), 'n3', 'RHYTHM');
+    expect(result?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(result?.observationPayload).toMatchObject({direction: 'LATE'});
+  });
+
+  it('marks an early entry after a rest', () => {
+    const played = asWritten();
+    played[0] = {...played[0], atMs: played[0].atMs - 200, lengthMs: 600};
+    const result = statusOf(judge(played, true), 'n1', 'ENTRY');
+    expect(result?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(result?.observationPayload).toMatchObject({direction: 'EARLY'});
+  });
+
+  it('marks a note that was not played as missed', () => {
+    const played = asWritten().filter((_, i) => i !== 3);
+    expect(statusOf(judge(played), 'n4', 'PITCH')?.judgmentStatus).toBe(
+      'MISSED',
+    );
+  });
+});

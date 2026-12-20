@@ -1,26 +1,46 @@
 import type {Schemas} from '@/api/client';
+import type {PitchFrame} from '@/audio/frames';
 import {USE_MOCKS} from '@/config';
+import type {MeasureSpan} from '@/hooks/use-practice-clock';
 import {judgeMeasure} from '@/mocks/simulated-analyzer';
+import {judgeMeasureFromFrames} from '@/score/live-analyzer';
 import type {Measure, MusicElement} from '@/score/notation';
 
 type FeedbackRequest = Schemas['ComprehensiveFeedbackCreateRequest'];
 
 /**
- * Judges one finished measure. With EXPO_PUBLIC_USE_MOCKS=true a scripted analyzer stands in
- * so the screens can be checked without a microphone.
- * TODO(needs confirmation: plan.md bundle 0): real-time judgment needs microphone input and
- * pitch detection, whose library/model is not chosen yet. Until then no judgments are made
- * against the real server.
+ * Judges one finished measure.
+ * - Microphone frames given (the input is open): the on-device analyzer judges the playing.
+ * - No microphone and EXPO_PUBLIC_USE_MOCKS=true: a scripted analyzer stands in so the
+ *   screens can be checked without playing.
+ * - Otherwise: no judgment; the run is still saved for practice time.
  */
-export function analyzeMeasure(
-  measure: Measure,
-  elements: MusicElement[],
-  runNumber: number,
-  afterRest: boolean,
-): FeedbackRequest[] {
+export function analyzeMeasure(args: {
+  measure: Measure;
+  elements: MusicElement[];
+  runNumber: number;
+  previousWasRest: boolean;
+  span: MeasureSpan;
+  beatMs: number;
+  microphone: {frames: PitchFrame[]; noiseFloor: number} | null;
+}): FeedbackRequest[] {
+  const {measure, elements, runNumber, previousWasRest, span, microphone} =
+    args;
+  if (microphone) {
+    // A pause inside the measure moved the notes off their expected times.
+    if (span.interrupted) return [];
+    return judgeMeasureFromFrames({
+      measure,
+      elements,
+      frames: microphone.frames,
+      timing: {startMs: span.startMs, beatMs: args.beatMs},
+      previousWasRest,
+      noiseFloor: microphone.noiseFloor,
+    });
+  }
   if (!USE_MOCKS) return [];
-  return judgeMeasure(measure, elements, runNumber, afterRest);
+  return judgeMeasure(measure, elements, runNumber, previousWasRest);
 }
 
-/** Whether judgments are made at all (false until the microphone analyzer exists). */
-export const ANALYZER_AVAILABLE = USE_MOCKS;
+/** Judgments are made with the scripted stand-in even without a microphone. */
+export const SIMULATED_ANALYZER = USE_MOCKS;
