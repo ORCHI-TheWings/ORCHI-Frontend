@@ -3,6 +3,7 @@ import {StyleSheet, View} from 'react-native';
 
 import {
   StaffSystem,
+  systemHeight,
   type MeasureBadge,
   type MeasureMarks,
   type MeasureView,
@@ -64,8 +65,16 @@ export function tempoText(elements: MusicElement[]): string | null {
   return null;
 }
 
+/** Portrait sheet (A4, 1 : √2). */
+export const PAPER_RATIO = Math.SQRT2;
+
 type Props = {
   tempo?: string | null;
+  /**
+   * Draw a real sheet: height = width × PAPER_RATIO, with the systems spread over it as on
+   * a printed page sized for `paper.systemsPerPage` systems.
+   */
+  paper?: {systemsPerPage: number};
   systems: MeasureView[][];
   width: number;
   gap?: number;
@@ -94,13 +103,27 @@ export function ScorePage({
   gap = 7,
   pageNumber,
   onMeasurePress,
+  paper,
   ...systemProps
 }: Props) {
   const padding = Math.max(12, width * 0.05);
   const innerWidth = width - padding * 2;
   const systemTops = useRef(new Map<string, number>());
+  const height = paper ? width * PAPER_RATIO : undefined;
+  // Spare height of a full page shared between its systems; a short last page keeps the
+  // same spacing and leaves the bottom empty, like print.
+  const systemSpacing = paper
+    ? Math.max(
+        0,
+        (width * PAPER_RATIO -
+          padding * 2 -
+          PAPER_CHROME -
+          paper.systemsPerPage * systemHeight(gap)) /
+          paper.systemsPerPage,
+      )
+    : 0;
   return (
-    <View style={[styles.page, {width, padding}]}>
+    <View style={[styles.page, {width, height, padding}]}>
       {tempo ? (
         <AppText variant="caption" style={styles.tempo}>
           {tempo}
@@ -111,6 +134,7 @@ export function ScorePage({
         return (
           <View
             key={key}
+            style={systemSpacing ? {marginBottom: systemSpacing} : undefined}
             onLayout={event =>
               systemTops.current.set(key, event.nativeEvent.layout.y)
             }
@@ -133,6 +157,7 @@ export function ScorePage({
           </View>
         );
       })}
+      {paper ? <View style={styles.fill} /> : null}
       {pageNumber ? (
         <AppText variant="caption" style={styles.pageNumber}>
           {pageNumber}
@@ -155,4 +180,8 @@ const styles = StyleSheet.create({
   },
   tempo: {color: Colors.text, marginTop: 4},
   pageNumber: {textAlign: 'center', marginTop: 8},
+  fill: {flex: 1},
 });
+
+/** Tempo line and page number on a sheet, besides its padding and systems. */
+const PAPER_CHROME = 56;
