@@ -6,7 +6,7 @@ import {
   listPracticeRuns,
 } from '@/data/practice';
 import {ApiError} from '@/api/errors';
-import {buildReportView, parseReport} from '@/data/report-format';
+import {buildReportView, readServerReport} from '@/data/report-format';
 import {
   getActiveVersion,
   getScore,
@@ -41,14 +41,12 @@ export async function loadSessionSummary(sessionId: string) {
     ? `${number(range.startMeasureId) ?? '?'}–${number(range.endMeasureId) ?? '?'}마디`
     : null;
   const measures = new Map(notation.measures.map(m => [m.measureId, m]));
-  // The server report when it is in the shape the app reads; otherwise the same view
-  // computed from the feedback the app saved with each run.
+  // The server report (schemaVersion 1) with details from the saved feedback; when there is
+  // no report (404) or it is in another shape, the view computed from the feedback alone.
+  const feedbacks = runs.flatMap(r => r.feedbacks);
   const view =
-    (report ? parseReport(report) : null) ??
-    buildReportView(
-      runs.flatMap(r => r.feedbacks),
-      measures,
-    );
+    (report ? readServerReport(report, feedbacks, measures) : null) ??
+    buildReportView(feedbacks, measures);
   return {
     session,
     report,
