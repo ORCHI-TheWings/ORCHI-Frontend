@@ -129,21 +129,29 @@ export function judgeMeasureFromFrames(args: {
     } else {
       const detectedHz = median(voiced.map(f => f.f0!));
       const raw = centsBetween(detectedHz, expectedHz);
-      // Detectors slip by an octave on breathy or overblown tones; fold to the nearest octave.
-      // TODO(needs confirmation: flow-11-evaluation EVAL-005): whether a wrong octave should
-      // count as a pitch error. Folded until the analyzer can tell the two apart.
       const octaves = Math.round(raw / 1200);
       const offCents = raw - octaves * 1200;
       const confidence = median(voiced.map(f => f.clarity));
       const within = Math.abs(offCents) <= PITCH_TOLERANCE_CENTS;
-      result.push(
-        feedback('PITCH', within ? 'WITHIN' : 'OUT_OF_RANGE', confidence, {
-          detectedHz: Math.round(detectedHz * 10) / 10,
-          cents: Math.round(offCents),
-          octaveShift: octaves,
-          ...(within ? {} : {direction: offCents > 0 ? 'HIGH' : 'LOW'}),
-        }),
-      );
+      // An octave away is either a detector slip (breathy or overblown tone) or a real wrong
+      // octave; the analyzer cannot tell which, so it is deferred, never passed (EVAL-009/010).
+      if (octaves !== 0) {
+        result.push(
+          feedback('PITCH', 'DEFERRED', confidence, {
+            reason: 'OCTAVE_UNCERTAIN',
+            detectedHz: Math.round(detectedHz * 10) / 10,
+            octaveShift: octaves,
+          }),
+        );
+      } else {
+        result.push(
+          feedback('PITCH', within ? 'WITHIN' : 'OUT_OF_RANGE', confidence, {
+            detectedHz: Math.round(detectedHz * 10) / 10,
+            cents: Math.round(offCents),
+            ...(within ? {} : {direction: offCents > 0 ? 'HIGH' : 'LOW'}),
+          }),
+        );
+      }
     }
 
     // Timing: the detected note start nearest to where the note should begin.

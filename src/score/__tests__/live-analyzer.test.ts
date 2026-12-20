@@ -119,6 +119,17 @@ describe('judgeMeasureFromFrames', () => {
     );
   });
 
+  it('defers a note heard an octave away instead of passing it', () => {
+    const played = asWritten();
+    played[1] = {...played[1], pitch: 'D4'};
+    const result = statusOf(judge(played), 'n2', 'PITCH');
+    expect(result?.judgmentStatus).toBe('DEFERRED');
+    expect(result?.observationPayload).toMatchObject({
+      reason: 'OCTAVE_UNCERTAIN',
+      octaveShift: -1,
+    });
+  });
+
   it('marks a late start', () => {
     const played = asWritten();
     played[2] = {...played[2], atMs: played[2].atMs + 200, lengthMs: 220};
