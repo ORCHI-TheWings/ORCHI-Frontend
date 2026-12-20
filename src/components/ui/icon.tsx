@@ -96,6 +96,12 @@ const SHAPES = {
       <Path d="M19 5 9 12l10 7z" />
     </>
   ),
+  end: (
+    <>
+      <Path d="M18 5v14" />
+      <Path d="M5 5l10 7-10 7z" />
+    </>
+  ),
   play: null,
   pause: null,
   grip: null,
@@ -165,7 +171,15 @@ const SHAPES = {
     </>
   ),
   text: <Path d="M5 6V4h14v2M12 4v16M9 20h6" />,
+  file: <Path d="M6 3h8l4 4v14H6zM14 3v4h4" />,
   trash: <Path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
+  /** A measure box with a slash: leave a measure out of practice and judgment. */
+  exclude: (
+    <>
+      <Rect x={4} y={6} width={16} height={12} rx={1.5} />
+      <Path d="M6 16 18 8" />
+    </>
+  ),
   eye: (
     <>
       <Path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" />

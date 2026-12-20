@@ -1,5 +1,21 @@
 import type {Href} from 'expo-router';
 
+/**
+ * Practice setup can open pre-filled, e.g. from a past practice. Measure numbers are
+ * display numbers; `acc` is a comma-separated list of accompaniment ids.
+ */
+export type PracticeSetupParams = {
+  scoreId?: string;
+  partId?: string;
+  mode?: 'ALL' | 'MEASURES' | 'LETTER';
+  start?: string;
+  end?: string;
+  letter?: string;
+  loop?: '1' | '0';
+  bpm?: string;
+  acc?: string;
+};
+
 /** Every route the app navigates to. Screens use only these, never string literals. */
 export const Routes = {
   login: '/login',
@@ -7,15 +23,19 @@ export const Routes = {
   loginAfterSignUp: {pathname: '/login', params: {signedUp: '1'}} as Href,
   home: '/',
   scores: '/scores',
+  scoreUpload: '/scores/upload',
   practice: '/practice',
   history: '/history',
   groups: '/groups',
   settings: '/settings',
-  practiceSetup: (params: {
-    scoreId?: string;
-    start?: string;
-    end?: string;
-  }): Href => ({pathname: '/practice', params}),
+  announcements: '/announcements',
+  practiceSetup: (params: PracticeSetupParams): Href => ({
+    pathname: '/practice/setup',
+    // Leave out empty values so they don't arrive as the text "undefined".
+    params: Object.fromEntries(
+      Object.entries(params).filter(([, value]) => value !== undefined),
+    ),
+  }),
   practiceRun: (sessionId: string): Href => ({
     pathname: '/practice/run',
     params: {sessionId},
@@ -28,9 +48,17 @@ export const Routes = {
     pathname: '/history/[sessionId]/problems',
     params: {sessionId},
   }),
+  scoreViewer: (scoreId: string): Href => ({
+    pathname: '/scores/[scoreId]',
+    params: {scoreId},
+  }),
   scoreEditor: (scoreId: string): Href => ({
     pathname: '/scores/[scoreId]/edit',
     params: {scoreId},
+  }),
+  announcement: (announcementId: string): Href => ({
+    pathname: '/announcements/[announcementId]',
+    params: {announcementId},
   }),
   groupManage: (groupId: string): Href => ({
     pathname: '/groups/[groupId]',

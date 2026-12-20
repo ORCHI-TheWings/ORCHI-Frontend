@@ -9,7 +9,8 @@ import {
 import {AppText} from '@/components/ui/text';
 import {Colors, Radius} from '@/constants/theme';
 
-type Variant = 'primary' | 'secondary' | 'muted';
+/** `danger` is for deleting: outlined, red text. */
+type Variant = 'primary' | 'secondary' | 'muted' | 'danger';
 type Size = 'sm' | 'md' | 'lg';
 
 export type ButtonProps = {
@@ -56,9 +57,10 @@ export function Button({
         />
       ) : (
         <AppText
-          variant={size === 'sm' ? 'label' : 'bodyBold'}
           style={[
+            styles.text,
             variant === 'primary' && styles.primaryText,
+            variant === 'danger' && styles.dangerText,
             size === 'sm' && styles.smallText,
           ]}
           numberOfLines={1}
@@ -74,17 +76,20 @@ const styles = StyleSheet.create({
   base: {
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: Radius.sm,
-    borderWidth: 1,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
   },
-  sm: {minHeight: 32, paddingHorizontal: 12},
-  md: {minHeight: 40, paddingHorizontal: 16},
-  lg: {minHeight: 48, paddingHorizontal: 20},
-  primary: {backgroundColor: Colors.primary, borderColor: Colors.primary},
-  secondary: {backgroundColor: Colors.background, borderColor: Colors.border},
-  muted: {backgroundColor: Colors.surfaceStrong, borderColor: Colors.border},
+  sm: {minHeight: 36, paddingHorizontal: 12},
+  md: {minHeight: 44, paddingHorizontal: 16},
+  lg: {minHeight: 54, paddingHorizontal: 20},
+  primary: {backgroundColor: Colors.text, borderColor: Colors.text},
+  secondary: {backgroundColor: Colors.background, borderColor: Colors.line},
+  muted: {backgroundColor: Colors.fieldFill, borderColor: Colors.fieldFill},
+  danger: {backgroundColor: Colors.background, borderColor: Colors.line},
+  text: {fontSize: 15, lineHeight: 20, fontWeight: '700', color: Colors.text},
   primaryText: {color: Colors.onPrimary},
-  smallText: {fontWeight: '500', fontSize: 13},
+  dangerText: {color: Colors.danger},
+  smallText: {fontSize: 13},
   inactive: {opacity: 0.45},
   pressed: {opacity: 0.75},
 });

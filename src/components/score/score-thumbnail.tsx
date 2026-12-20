@@ -1,7 +1,6 @@
 import {StyleSheet, View} from 'react-native';
 
 import {StaffSystem} from '@/components/score/staff-system';
-import {AppText} from '@/components/ui/text';
 import {Colors} from '@/constants/theme';
 import {useAsync} from '@/hooks/use-async';
 import {loadPartNotation} from '@/data/scores';
@@ -13,12 +12,10 @@ import {layoutScore} from '@/components/score/score-page';
  * own measures (N+1 calls against the real API).
  */
 export function ScoreThumbnail({
-  title,
   versionId,
   scorePartId,
   width,
 }: {
-  title: string;
   versionId: string | undefined;
   scorePartId: string | undefined;
   width: number;
@@ -41,9 +38,6 @@ export function ScoreThumbnail({
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
-      <AppText style={[styles.title, {fontSize: Math.max(6, width * 0.055)}]}>
-        {title}
-      </AppText>
       {systems.map(system => (
         <StaffSystem
           key={system[0]?.measure.measureId}
@@ -64,5 +58,4 @@ const styles = StyleSheet.create({
     borderColor: Colors.borderStrong,
     overflow: 'hidden',
   },
-  title: {fontWeight: '700', textAlign: 'center'},
 });

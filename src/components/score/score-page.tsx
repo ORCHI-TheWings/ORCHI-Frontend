@@ -6,6 +6,7 @@ import {
   type MeasureBadge,
   type MeasureMarks,
   type MeasureView,
+  type NoteMark,
 } from '@/components/score/staff-system';
 import {AppText} from '@/components/ui/text';
 import {Colors} from '@/constants/theme';
@@ -64,8 +65,6 @@ export function tempoText(elements: MusicElement[]): string | null {
 }
 
 type Props = {
-  title: string;
-  partName: string;
   tempo?: string | null;
   systems: MeasureView[][];
   width: number;
@@ -74,6 +73,7 @@ type Props = {
   highlightMeasureId?: string | null;
   playhead?: number | null;
   badges?: Record<string, MeasureBadge | undefined>;
+  noteMarks?: Record<string, NoteMark | undefined>;
   marks?: Record<string, MeasureMarks | undefined>;
   selectedMeasureId?: string | null;
   /** Location is relative to the page sheet. */
@@ -83,10 +83,11 @@ type Props = {
   ) => void;
 };
 
-/** One printed page: title block and systems, drawn on a white sheet. */
+/**
+ * One page of recognized measures, drawn on a white sheet. The score's title is list
+ * metadata, not page content, so it is not drawn here; the original page carries its own.
+ */
 export function ScorePage({
-  title,
-  partName,
   tempo,
   systems,
   width,
@@ -100,10 +101,6 @@ export function ScorePage({
   const systemTops = useRef(new Map<string, number>());
   return (
     <View style={[styles.page, {width, padding}]}>
-      <AppText style={styles.title}>{title}</AppText>
-      <View style={styles.meta}>
-        <AppText variant="caption">{partName}</AppText>
-      </View>
       {tempo ? (
         <AppText variant="caption" style={styles.tempo}>
           {tempo}
@@ -148,12 +145,14 @@ export function ScorePage({
 const styles = StyleSheet.create({
   page: {
     backgroundColor: Colors.background,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    borderRadius: 4,
     alignSelf: 'center',
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 3,
+    shadowOffset: {width: 0, height: 1},
+    elevation: 2,
   },
-  title: {fontSize: 20, fontWeight: '700', textAlign: 'center'},
-  meta: {flexDirection: 'row', justifyContent: 'space-between', marginTop: 4},
   tempo: {color: Colors.text, marginTop: 4},
   pageNumber: {textAlign: 'center', marginTop: 8},
 });

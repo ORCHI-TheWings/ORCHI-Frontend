@@ -19,6 +19,22 @@ export const Colors = {
   fieldFill: '#F2F2F4',
   /** Secondary text on login/sign-up (passes 4.5:1 on white). */
   textSecondary: '#5F5F63',
+  /** Hairlines and outlined cards/buttons (mockup canvas). */
+  line: '#E4E4E7',
+  /** Sidebar and score backdrop. */
+  sidebar: '#F7F7F8',
+  /** Selected menu item background. */
+  navSelected: '#E6E6EA',
+} as const;
+
+/**
+ * Judgment marks on the score: wrong notes only, by kind. Muted so the score stays calm;
+ * every mark also has a symbol, so color is never the only signal.
+ */
+export const JudgmentColors = {
+  pitch: '#B8432F',
+  rhythm: '#2E5E9E',
+  entry: '#8A6400',
 } as const;
 
 export const Spacing = {
@@ -33,6 +49,11 @@ export const Spacing = {
 export const Radius = {
   sm: 4,
   md: 6,
+  /** Buttons, inputs, segmented controls (same as login/sign-up). */
+  lg: 12,
+  /** Cards and dialogs. */
+  xl: 16,
+  pill: 999,
 } as const;
 
 /** Width below which the sidebar becomes a bottom bar (phones). */

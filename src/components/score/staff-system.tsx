@@ -1,5 +1,11 @@
-import {memo, type ReactElement} from 'react';
-import {Pressable, type GestureResponderEvent} from 'react-native';
+import {
+  memo,
+  useRef,
+  type ComponentRef,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
+import {Pressable, type GestureResponderEvent, type View} from 'react-native';
 import Svg, {
   ClipPath,
   Defs,
@@ -19,12 +25,27 @@ import {
   type Measure,
   type MusicElement,
 } from '@/score/notation';
+import {JudgmentColors} from '@/constants/theme';
 
 export type MeasureView = {measure: Measure; elements: MusicElement[]};
 
 /** One mark above a measure during practice or in results. */
 export type MeasureBadge =
   'within' | 'pitch' | 'rhythm' | 'deferred' | 'unsupported';
+
+/** A wrong note during practice: thin colored ring plus a direction symbol. */
+export type NoteMark = {
+  kind: keyof typeof JudgmentColors;
+  /** HIGH/LOW for pitch, EARLY/LATE for rhythm. */
+  direction?: 'HIGH' | 'LOW' | 'EARLY' | 'LATE';
+};
+
+const NOTE_MARK_SYMBOL = {
+  HIGH: '↑',
+  LOW: '↓',
+  EARLY: '←',
+  LATE: '→',
+} as const;
 
 export type MeasureMarks = {
   symbols?: DynamicSymbol[];
@@ -42,6 +63,8 @@ type Props = {
   /** 0–1 position of the playhead inside the highlighted measure. */
   playhead?: number | null;
   badges?: Record<string, MeasureBadge | undefined>;
+  /** Wrong notes by elementId. */
+  noteMarks?: Record<string, NoteMark | undefined>;
   marks?: Record<string, MeasureMarks | undefined>;
   selectedMeasureId?: string | null;
   /** Location is relative to this system. */
@@ -71,6 +94,7 @@ function StaffSystemImpl({
   highlightMeasureId,
   playhead,
   badges,
+  noteMarks,
   marks,
   selectedMeasureId,
   onMeasurePress,
@@ -98,7 +122,7 @@ function StaffSystemImpl({
           y={staffTop - gap * 1.5}
           width={measureWidth}
           height={gap * 7}
-          fill="#dcdcdc"
+          fill="rgba(17,17,17,0.07)"
         />,
       );
     }
@@ -284,6 +308,43 @@ function StaffSystemImpl({
         />,
       );
 
+      const mark = noteMarks?.[element.elementId];
+      if (mark) {
+        const color = JudgmentColors[mark.kind];
+        const symbol =
+          mark.kind === 'entry'
+            ? '✕'
+            : mark.direction
+              ? NOTE_MARK_SYMBOL[mark.direction]
+              : null;
+        nodes.push(
+          <Ellipse
+            key={`${element.elementId}-mark`}
+            cx={cx}
+            cy={cy}
+            rx={gap * 1.35}
+            ry={gap * 1.35}
+            fill="none"
+            stroke={color}
+            strokeWidth={1.8}
+          />,
+        );
+        if (symbol) {
+          nodes.push(
+            <SvgText
+              key={`${element.elementId}-mark-symbol`}
+              x={cx + gap * 1.6}
+              y={cy - gap * 0.8}
+              fontSize={gap * 1.9}
+              fontWeight="bold"
+              fill={color}
+            >
+              {symbol}
+            </SvgText>,
+          );
+        }
+      }
+
       if (element.duration >= 4) return; // whole note: no stem
 
       // Eighth pairs share a beam; the first note of the pair draws it.
@@ -396,9 +457,10 @@ function StaffSystemImpl({
         <SvgText
           key={`${measure.measureId}-memo-${i}`}
           x={x + gap * 0.8}
-          y={staffTop - gap * 1.6 - i * gap * 1.7}
-          fontSize={gap * 1.45}
-          fill="#333333"
+          y={staffTop - gap * 1.6 - i * gap * 2.2}
+          fontSize={gap * 1.9}
+          fontWeight="600"
+          fill="#222222"
         >
           {memo}
         </SvgText>,
@@ -486,25 +548,51 @@ function StaffSystemImpl({
   );
 
   if (!onMeasurePress) return svg;
-  const handlePress = (event: GestureResponderEvent) => {
-    const index = Math.floor(
-      (event.nativeEvent.locationX - left - clefWidth) / measureWidth,
-    );
+  const handlePress = (x: number, y: number) => {
+    const index = Math.floor((x - left - clefWidth) / measureWidth);
     const target = measures[Math.min(measures.length - 1, Math.max(0, index))];
-    if (target) {
-      onMeasurePress(target.measure.measureId, {
-        x: event.nativeEvent.locationX,
-        y: event.nativeEvent.locationY,
-      });
+    if (target) onMeasurePress(target.measure.measureId, {x, y});
+  };
+  return (
+    <SystemPressArea
+      onPress={handlePress}
+      label={`${measures[0]?.measure.displayNumber ?? ''}마디부터 ${measures.length}마디`}
+    >
+      {svg}
+    </SystemPressArea>
+  );
+}
+
+/**
+ * Reports where a tap landed inside the system. React Native Web leaves `locationX` empty
+ * for presses, so the position is then taken from the page position minus the system's.
+ */
+function SystemPressArea({
+  onPress,
+  label,
+  children,
+}: {
+  onPress: (x: number, y: number) => void;
+  label: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<ComponentRef<typeof View>>(null);
+  const handlePress = (event: GestureResponderEvent) => {
+    const {locationX, locationY, pageX, pageY} = event.nativeEvent;
+    if (Number.isFinite(locationX) && Number.isFinite(locationY)) {
+      onPress(locationX, locationY);
+      return;
     }
+    ref.current?.measureInWindow((x, y) => onPress(pageX - x, pageY - y));
   };
   return (
     <Pressable
+      ref={ref}
       onPress={handlePress}
       accessibilityRole="button"
-      accessibilityLabel={`${measures[0]?.measure.displayNumber ?? ''}마디부터 ${measures.length}마디`}
+      accessibilityLabel={label}
     >
-      {svg}
+      {children}
     </Pressable>
   );
 }

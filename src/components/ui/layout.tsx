@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 
 import {Button} from '@/components/ui/button';
+import {Icon} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Colors, CONTENT_MAX_WIDTH, Radius, Spacing} from '@/constants/theme';
 
@@ -34,9 +35,10 @@ export function ScreenHeader({
             accessibilityRole="button"
             accessibilityLabel="뒤로"
             onPress={onBack}
-            hitSlop={10}
+            hitSlop={6}
+            style={styles.iconButton}
           >
-            <AppText variant="title">←</AppText>
+            <Icon name="back" />
           </Pressable>
         ) : null}
         <AppText variant="title" numberOfLines={1} style={styles.headerTitle}>
@@ -119,11 +121,20 @@ export function ErrorView({
   );
 }
 
-export function EmptyView({title, body}: {title: string; body?: string}) {
+export function EmptyView({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body?: string;
+  action?: ReactNode;
+}) {
   return (
     <View style={styles.empty}>
       <AppText variant="heading">{title}</AppText>
       {body ? <AppText variant="caption">{body}</AppText> : null}
+      {action}
     </View>
   );
 }
@@ -159,9 +170,10 @@ export function Dialog({
               accessibilityRole="button"
               accessibilityLabel="닫기"
               onPress={onClose}
-              hitSlop={10}
+              hitSlop={6}
+              style={styles.iconButton}
             >
-              <AppText variant="title">×</AppText>
+              <Icon name="close" />
             </Pressable>
           </View>
           <ScrollView
@@ -180,21 +192,28 @@ export function Dialog({
 
 const styles = StyleSheet.create({
   header: {
-    minHeight: 56,
-    paddingHorizontal: Spacing.xl,
+    minHeight: 64,
+    paddingHorizontal: Spacing.lg,
     paddingVertical: Spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
     backgroundColor: Colors.background,
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.xs,
     flexShrink: 1,
   },
   headerTitle: {flexShrink: 1},
@@ -235,28 +254,28 @@ const styles = StyleSheet.create({
     width: '100%',
     maxHeight: '90%',
     backgroundColor: Colors.background,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    borderColor: Colors.border,
+    borderRadius: Radius.xl,
   },
   dialogHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
+    paddingTop: Spacing.xl,
+    paddingBottom: Spacing.sm,
   },
   dialogBody: {flexGrow: 0},
-  dialogBodyContent: {padding: Spacing.xl, gap: Spacing.lg},
+  dialogBodyContent: {
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.md,
+    gap: Spacing.lg,
+  },
   dialogFooter: {
     flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: Spacing.sm,
     paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.lg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.xl,
   },
 });

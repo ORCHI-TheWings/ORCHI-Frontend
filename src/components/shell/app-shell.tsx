@@ -1,5 +1,4 @@
 import {router, usePathname} from 'expo-router';
-import {SymbolView, type SFSymbol} from 'expo-symbols';
 import {
   createContext,
   useContext,
@@ -10,18 +9,10 @@ import {
 import {Pressable, StyleSheet, useWindowDimensions, View} from 'react-native';
 import {SafeAreaView} from 'react-native-safe-area-context';
 
+import {NavIcon} from '@/components/shell/nav-icon';
 import {AppText} from '@/components/ui/text';
-import {NAV_ITEMS, navKeyForPath, type NavItemKey} from '@/constants/routes';
+import {NAV_ITEMS, navKeyForPath} from '@/constants/routes';
 import {Colors, WIDE_LAYOUT_MIN_WIDTH} from '@/constants/theme';
-
-const ICONS: Record<NavItemKey, SFSymbol> = {
-  home: 'house',
-  scores: 'music.note.list',
-  practice: 'music.mic',
-  history: 'clock.arrow.circlepath',
-  groups: 'person.3',
-  settings: 'gearshape',
-};
 
 type ShellContextValue = {
   /** Hides the sidebar/bottom bar (practice "전체화면"). */
@@ -38,25 +29,6 @@ const ShellContext = createContext<ShellContextValue>({
 
 export function useShell() {
   return useContext(ShellContext);
-}
-
-function NavIcon({name, selected}: {name: NavItemKey; selected: boolean}) {
-  const color = selected ? Colors.text : Colors.textMuted;
-  return (
-    <SymbolView
-      name={ICONS[name]}
-      tintColor={color}
-      size={22}
-      fallback={
-        <View
-          style={[
-            styles.fallbackIcon,
-            {backgroundColor: selected ? Colors.text : Colors.surfaceStrong},
-          ]}
-        />
-      }
-    />
-  );
 }
 
 function NavButton({
@@ -79,7 +51,7 @@ function NavButton({
         selected && styles.itemSelected,
       ]}
     >
-      <NavIcon name={item.key} selected={selected} />
+      <NavIcon name={item.key} color={Colors.text} />
       <AppText
         variant="label"
         style={[styles.itemLabel, selected && styles.itemLabelSelected]}
@@ -154,41 +126,44 @@ export function AppShell({children}: {children: ReactNode}) {
 }
 
 const styles = StyleSheet.create({
-  root: {flex: 1, backgroundColor: Colors.surface},
+  root: {flex: 1, backgroundColor: Colors.background},
   rootWide: {flexDirection: 'row'},
   flex: {flex: 1},
   sidebar: {
-    width: 72,
-    paddingVertical: 12,
+    width: 76,
+    paddingVertical: 16,
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.surface,
-    borderRightWidth: StyleSheet.hairlineWidth,
-    borderRightColor: Colors.border,
+    gap: 6,
+    backgroundColor: Colors.sidebar,
+    borderRightWidth: 1,
+    borderRightColor: Colors.line,
   },
   sideItem: {
-    width: 56,
-    height: 60,
-    borderRadius: 4,
+    width: 60,
+    height: 58,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 4,
   },
-  itemSelected: {backgroundColor: Colors.surfaceStrong},
-  itemLabel: {color: Colors.textMuted},
+  itemSelected: {backgroundColor: Colors.navSelected},
+  itemLabel: {color: Colors.text, fontSize: 11},
   itemLabelSelected: {color: Colors.text, fontWeight: '700'},
   content: {flex: 1, backgroundColor: Colors.background},
   bottomBar: {
     flexDirection: 'row',
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
-    backgroundColor: Colors.surface,
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+    backgroundColor: Colors.background,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
   },
   barItem: {
     flex: 1,
-    paddingVertical: 6,
+    height: 58,
+    borderRadius: 14,
     alignItems: 'center',
-    gap: 2,
+    justifyContent: 'center',
+    gap: 3,
   },
-  fallbackIcon: {width: 18, height: 18, borderRadius: 9},
 });
