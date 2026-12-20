@@ -15,7 +15,7 @@ const STYLE: Record<
   {color: string; width: number; opacity: number}
 > = {
   pen: {color: '#111111', width: 2, opacity: 1},
-  highlighter: {color: '#9a9a9a', width: 12, opacity: 0.35},
+  highlighter: {color: '#FFD60A', width: 14, opacity: 0.45},
 };
 
 /**

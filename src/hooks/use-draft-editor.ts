@@ -51,6 +51,8 @@ export function useDraftEditor(initial: {
   const [redoStack, setRedoStack] = useState<Op[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** When the last change reached the server (every change saves on its own). */
+  const [savedAt, setSavedAt] = useState<Date | null>(null);
   const busyRef = useRef(false);
 
   const setExcludedLocal = (measureId: string, excluded: boolean) =>
@@ -169,6 +171,7 @@ export function useDraftEditor(initial: {
     setError(null);
     try {
       await task();
+      setSavedAt(new Date());
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -220,6 +223,7 @@ export function useDraftEditor(initial: {
     canRedo: redoStack.length > 0,
     busy,
     error,
+    savedAt,
     undo,
     redo,
     addAnnotation: (label: string, body: AnnotationBody) =>
