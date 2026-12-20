@@ -3,23 +3,23 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState} from 'react-native';
 
 /**
- * Demo playback clock for the practice screen. Moves the current measure on a timer at the
- * session BPM and reports each finished measure, so judgments can appear measure by measure
- * without a microphone. Stops when the app goes to the background or the screen loses focus.
+ * Playback clock for the practice screen. Moves the current measure at the session BPM
+ * (count-in, loop, jumps) and reports each finished measure to the analyzer. Stops when the
+ * app goes to the background or the screen loses focus.
  *
- * TODO(needs confirmation: plan.md bundle 0): replace with the real microphone + pitch
- * detection hook once the library/model is chosen.
+ * TODO(needs confirmation: plan.md bundle 0): drive accompaniment playback from this clock
+ * once the audio library is chosen.
  */
 
 export const BEATS_PER_MEASURE = 4; // TODO(needs confirmation: DEC-04): time signatures.
 export const COUNT_IN_MEASURES = 2;
 const SUBDIVISIONS = 8; // playhead steps per beat
 
-export type SimulationStatus =
+export type ClockStatus =
   'ready' | 'countIn' | 'playing' | 'paused' | 'finished';
 
-export type SimulationState = {
-  status: SimulationStatus;
+export type ClockState = {
+  status: ClockStatus;
   index: number;
   /** 0–1 inside the current measure. */
   progress: number;
@@ -36,7 +36,7 @@ type Callbacks = {
   onRunRestarted: (runNumber: number) => void;
 };
 
-export function usePracticeSimulation(options: {
+export function usePracticeClock(options: {
   measureCount: number;
   bpm: number;
   loop: boolean;
@@ -49,16 +49,16 @@ export function usePracticeSimulation(options: {
   });
 
   const engine = useRef({
-    status: 'ready' as SimulationStatus,
+    status: 'ready' as ClockStatus,
     index: 0,
     sub: 0,
     countInSub: COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS,
     runNumber: 1,
     runStartedAt: new Date(),
   });
-  const [state, setState] = useState<SimulationState>(() => toState());
+  const [state, setState] = useState<ClockState>(() => toState());
 
-  function toState(): SimulationState {
+  function toState(): ClockState {
     const e = engine.current;
     const counting = e.status === 'countIn';
     const totalCountIn = COUNT_IN_MEASURES * BEATS_PER_MEASURE * SUBDIVISIONS;
@@ -80,7 +80,7 @@ export function usePracticeSimulation(options: {
   const publish = useCallback(() => setState(toState()), []);
 
   const setStatus = useCallback(
-    (status: SimulationStatus) => {
+    (status: ClockStatus) => {
       engine.current.status = status;
       publish();
     },

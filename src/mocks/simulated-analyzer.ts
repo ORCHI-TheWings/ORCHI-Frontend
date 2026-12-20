@@ -21,19 +21,23 @@ type Scripted = {
   pitch?: Schemas['JudgmentStatus'];
   rhythm?: Schemas['JudgmentStatus'];
   direction?: 'LATE' | 'EARLY';
+  pitchDirection?: 'HIGH' | 'LOW';
+  /** Entry after a rest (flute parts rest 25–32 and come in at 33). */
+  entry?: Schemas['JudgmentStatus'];
   /** Only on these runs (1-based). Default: every run. */
   runs?: number[];
 };
 
 const SCRIPT: Record<number, Scripted> = {
   6: {pitch: 'DEFERRED', rhythm: 'DEFERRED'},
-  12: {pitch: 'OUT_OF_RANGE'},
+  12: {pitch: 'OUT_OF_RANGE', pitchDirection: 'HIGH'},
   14: {rhythm: 'OUT_OF_RANGE', direction: 'LATE'},
-  20: {pitch: 'OUT_OF_RANGE', runs: [1]},
+  20: {pitch: 'OUT_OF_RANGE', pitchDirection: 'LOW', runs: [1]},
   23: {pitch: 'DEFERRED'},
+  33: {entry: 'OUT_OF_RANGE', direction: 'LATE', runs: [1]},
   37: {pitch: 'UNSUPPORTED', rhythm: 'UNSUPPORTED'},
   41: {rhythm: 'OUT_OF_RANGE', direction: 'EARLY'},
-  45: {pitch: 'OUT_OF_RANGE'},
+  45: {pitch: 'OUT_OF_RANGE', pitchDirection: 'HIGH'},
   52: {pitch: 'DEFERRED', rhythm: 'DEFERRED'},
   56: {rhythm: 'OUT_OF_RANGE', direction: 'LATE'},
   60: {pitch: 'UNSUPPORTED'},
@@ -71,13 +75,25 @@ export function judgeMeasure(
   });
 
   const result: FeedbackRequest[] = [
-    feedback('PITCH', active?.pitch ?? 'WITHIN'),
+    feedback(
+      'PITCH',
+      active?.pitch ?? 'WITHIN',
+      active?.pitchDirection ? {direction: active.pitchDirection} : {},
+    ),
     feedback(
       'RHYTHM',
       active?.rhythm ?? 'WITHIN',
       active?.direction ? {direction: active.direction} : {},
     ),
   ];
-  if (previousWasRest) result.push(feedback('ENTRY', 'WITHIN'));
+  if (previousWasRest) {
+    result.push(
+      feedback(
+        'ENTRY',
+        active?.entry ?? 'WITHIN',
+        active?.entry && active.direction ? {direction: active.direction} : {},
+      ),
+    );
+  }
   return result;
 }

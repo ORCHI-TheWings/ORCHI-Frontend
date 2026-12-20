@@ -2,11 +2,16 @@ import {router, useLocalSearchParams} from 'expo-router';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {
   type LayoutChangeEvent,
-  ScrollView,
+  Pressable,
   StyleSheet,
-  Switch,
   View,
 } from 'react-native';
+import {
+  GestureDetector,
+  useExclusiveGestures,
+  usePanGesture,
+  useTapGesture,
+} from 'react-native-gesture-handler';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
@@ -16,14 +21,30 @@ import {
   ScorePage,
   tempoText,
 } from '@/components/score/score-page';
-import type {MeasureBadge} from '@/components/score/staff-system';
+import {
+  systemHeight,
+  type MeasureBadge,
+  type NoteMark,
+} from '@/components/score/staff-system';
 import {useShell} from '@/components/shell/app-shell';
 import {Button} from '@/components/ui/button';
-import {Chip, ErrorText, Segmented, TextField} from '@/components/ui/controls';
+import {
+  ErrorText,
+  Segmented,
+  TextField,
+  ToggleChip,
+} from '@/components/ui/controls';
+import {Icon, type IconName} from '@/components/ui/icon';
 import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {Colors, Spacing, WIDE_LAYOUT_MIN_WIDTH} from '@/constants/theme';
+import {
+  Colors,
+  JudgmentColors,
+  Radius,
+  Spacing,
+  WIDE_LAYOUT_MIN_WIDTH,
+} from '@/constants/theme';
 import {
   createPracticeRun,
   endPracticeSession,
@@ -39,13 +60,10 @@ import {
 } from '@/data/scores';
 import {parseRangeSnapshot, toRangeSnapshot} from '@/data/snapshots';
 import {useAsync} from '@/hooks/use-async';
-import {
-  BEATS_PER_MEASURE,
-  usePracticeSimulation,
-} from '@/hooks/use-practice-simulation';
+import {usePracticeClock} from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
-import {judgeMeasure} from '@/mocks/simulated-analyzer';
-import {badgeFor} from '@/score/judgment';
+import {ANALYZER_AVAILABLE, analyzeMeasure} from '@/score/analyzer';
+import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
   elementsByMeasure,
   isRestMeasure,
@@ -97,11 +115,11 @@ function PracticeRun({
   accompaniments,
 }: Awaited<ReturnType<typeof loadPractice>>) {
   const {wide, fullscreen, setFullscreen} = useShell();
-  const [containerWidth, setContainerWidth] = useState(0);
+  const [area, setArea] = useState({width: 0, height: 0});
   // Leave fullscreen when the practice screen goes away.
   useEffect(() => () => setFullscreen(false), [setFullscreen]);
-  // TODO(needs confirmation: api-spec E-12): leaving without "종료" keeps the session
-  // IN_PROGRESS; sending end(ABORTED) on the next launch is not implemented yet.
+  // TODO(needs confirmation: api-spec E-12): if the app is killed, the session stays
+  // IN_PROGRESS until the server closes it; end(ABORTED) on the next launch is not sent yet.
 
   const byMeasure = useMemo(
     () => elementsByMeasure(notation.elements),
@@ -130,16 +148,27 @@ function PracticeRun({
     );
   }, [notation.measures, range?.startMeasureId, range?.endMeasureId]);
 
+  // The page is sized to the screen so it never scrolls: a sideways swipe turns it.
+  const gap = wide ? 7 : 5;
+  const pageWidth = Math.min(Math.max(area.width - Spacing.xl * 2, 280), 760);
+  const systemsPerPage = Math.max(
+    2,
+    Math.floor(
+      (area.height - PAGER_HEIGHT - Spacing.lg * 2 - pageChrome(pageWidth)) /
+        systemHeight(gap),
+    ),
+  );
   const layout = useMemo(
     () =>
       layoutScore(notation.measures, notation.elements, {
-        perSystem: containerWidth >= WIDE_LAYOUT_MIN_WIDTH - 120 ? 4 : 2,
-        systemsPerPage: 8,
+        perSystem: area.width >= WIDE_LAYOUT_MIN_WIDTH - 120 ? 4 : 2,
+        systemsPerPage,
       }),
-    [notation.measures, notation.elements, containerWidth],
+    [notation.measures, notation.elements, area.width, systemsPerPage],
   );
 
   const [badges, setBadges] = useState<Record<string, MeasureBadge>>({});
+  const [noteMarks, setNoteMarks] = useState<Record<string, NoteMark>>({});
   const [lastStatus, setLastStatus] = useState<string | null>(null);
   const currentRunFeedbacks = useRef<FeedbackRequest[]>([]);
   const runStartedAt = useRef<Date | null>(null);
@@ -153,7 +182,8 @@ function PracticeRun({
     startedAt: Date,
     endedAt: Date,
   ) => {
-    if (savedRuns.current.has(runNumber) || feedbacks.length === 0) return;
+    // A run counts even without judgments: practice time is recorded (HIST).
+    if (savedRuns.current.has(runNumber)) return;
     savedRuns.current.add(runNumber);
     const promise = createPracticeRun(session.sessionId, {
       runNumber,
@@ -175,7 +205,7 @@ function PracticeRun({
     pendingSaves.current.push(promise);
   };
 
-  const simulation = usePracticeSimulation({
+  const clock = usePracticeClock({
     measureCount: playList.length,
     bpm: session.bpm,
     loop: range?.loop ?? false,
@@ -185,7 +215,7 @@ function PracticeRun({
         if (!measure) return;
         if (!runStartedAt.current) runStartedAt.current = new Date();
         const previous = playList[index - 1];
-        const results = judgeMeasure(
+        const results = analyzeMeasure(
           measure,
           byMeasure.get(measure.measureId) ?? [],
           runNumber,
@@ -194,10 +224,16 @@ function PracticeRun({
             : false,
         );
         currentRunFeedbacks.current.push(...results);
-        const badge = badgeFor(results);
-        if (badge) {
-          setBadges(prev => ({...prev, [measure.measureId]: badge}));
-        }
+        // A new loop starts clean; marks of the finished run stay until then.
+        const fresh = index === 0;
+        const marks = noteMarksFor(results);
+        setNoteMarks(prev => ({...(fresh ? {} : prev), ...marks}));
+        const badge = statusBadgeFor(results);
+        setBadges(prev => {
+          const next = fresh ? {} : {...prev};
+          if (badge) next[measure.measureId] = badge;
+          return next;
+        });
         setLastStatus(
           results.some(r => r.judgmentStatus === 'DEFERRED')
             ? '잡음이 많아 일부 판정 보류 중'
@@ -215,10 +251,11 @@ function PracticeRun({
         currentRunFeedbacks.current = [];
         runStartedAt.current = null;
         setBadges({});
+        setNoteMarks({});
       },
     },
   });
-  const {state} = simulation;
+  const {state} = clock;
 
   const current = playList[state.index];
   const currentLetter = current ? sectionLetterAt(current, sections) : null;
@@ -233,25 +270,37 @@ function PracticeRun({
     while (first > 0 && isRest(first - 1)) first -= 1;
     let last = state.index;
     while (last < playList.length - 1 && isRest(last + 1)) last += 1;
-    return {total: last - first + 1, left: last - state.index + 1};
+    return {
+      total: last - first + 1,
+      left: last - state.index + 1,
+      entryMeasureId: playList[last + 1]?.measureId ?? null,
+    };
   }, [current, byMeasure, playList, state.index]);
 
+  const running = state.status === 'playing' || state.status === 'countIn';
+  // Short status under the page; the entry countdown has its own card on the score.
   const headline = (() => {
     switch (state.status) {
       case 'ready':
-        return '재생을 누르면 2마디 예비박 후 시작해요';
+        return '화면이나 재생 버튼을 누르면 2마디 예비박 후 시작해요';
       case 'countIn':
-        return `${state.countInMeasuresLeft}마디 후 진입`;
+        return null;
       case 'paused':
-        return '일시정지';
+        return null;
       case 'finished':
         return '끝까지 연주했어요';
       case 'playing':
-        if (rest && rest.left <= 2) return `${rest.left}마디 후 진입`;
-        if (rest) return '쉬는 중';
-        return `${state.runNumber}회차 연주 중`;
+        return state.runNumber > 1 ? `${state.runNumber}회차` : null;
     }
   })();
+  // Fixed card on the score that counts down only close to an entry, and goes away once
+  // the entry measure starts. No card when the range ends inside the rest.
+  const entryIn =
+    (state.status === 'playing' || state.status === 'paused') &&
+    rest?.entryMeasureId &&
+    rest.left <= ENTRY_CUE_MEASURES
+      ? rest.left
+      : null;
 
   const autoPage = current ? pageOfMeasure(layout, current.measureId) : 0;
   const [manualPage, setManualPage] = useState<{
@@ -267,30 +316,55 @@ function PracticeRun({
   const [ending, setEnding] = useState(false);
   const [endError, setEndError] = useState<string | null>(null);
 
-  const finish = async () => {
-    if (ending) return;
-    simulation.pause();
-    setEnding(true);
-    setEndError(null);
+  const ended = useRef(false);
+  // Saves the run in progress (even partly played), then closes the session.
+  const closeSession = async () => {
+    if (runStartedAt.current) {
+      saveRun(
+        state.runNumber,
+        currentRunFeedbacks.current,
+        runStartedAt.current,
+        new Date(),
+      );
+      runStartedAt.current = null;
+    }
+    await Promise.all(pendingSaves.current);
+    const ranAny = savedRuns.current.size > 0;
+    ended.current = true;
     try {
-      if (runStartedAt.current && currentRunFeedbacks.current.length > 0) {
-        saveRun(
-          state.runNumber,
-          currentRunFeedbacks.current,
-          runStartedAt.current,
-          new Date(),
-        );
-      }
-      await Promise.all(pendingSaves.current);
-      const ranAny = savedRuns.current.size > 0;
-      const result = await endPracticeSession(session.sessionId, {
+      return await endPracticeSession(session.sessionId, {
         status: ranAny ? 'ENDED' : 'ABORTED',
         endedAt: nowIso(),
       });
+    } catch (e) {
+      ended.current = false;
+      throw e;
+    }
+  };
+  const closeRef = useRef(closeSession);
+  useEffect(() => {
+    closeRef.current = closeSession;
+  });
+  // Leaving the screen without "종료" (back, another tab) still closes the session.
+  useEffect(
+    () => () => {
+      if (!ended.current) closeRef.current().catch(() => {});
+    },
+    [],
+  );
+
+  const finish = async () => {
+    if (ending) return;
+    clock.pause();
+    setEnding(true);
+    setEndError(null);
+    try {
+      const result = await closeSession();
+      // A session with at least one run has a report: open that practice's result.
       if (result.report) {
         router.replace(Routes.practiceResult(session.sessionId));
       } else {
-        router.replace(Routes.practiceSetup({scoreId: score.scoreId}));
+        router.replace(Routes.practice);
       }
     } catch (e) {
       setEndError(errorMessage(e));
@@ -298,152 +372,262 @@ function PracticeRun({
     }
   };
 
-  const pageWidth = Math.min(
-    Math.max(containerWidth - Spacing.xl * 2, 280),
-    760,
-  );
+  const togglePlay = () => {
+    if (running) clock.pause();
+    else clock.play();
+  };
+  const turnPage = (delta: number) => {
+    const target = page + delta;
+    if (target < 0 || target >= pageCount) return;
+    setManualPage({page: target, anchor: autoPage});
+  };
+  const jumpToIndex = (index: number) => {
+    if (index < 0 || index >= playList.length) return;
+    clock.jumpTo(index);
+    setManualPage(null);
+  };
+
+  // Gestures run on the JS thread and read the latest handlers through a ref.
+  const handlers = useRef({togglePlay, turnPage});
+  useEffect(() => {
+    handlers.current = {togglePlay, turnPage};
+  });
+  const tap = useTapGesture({
+    runOnJS: true,
+    maxDistance: 12,
+    onActivate: () => handlers.current.togglePlay(),
+  });
+  const swipe = usePanGesture({
+    runOnJS: true,
+    activeOffsetX: [-24, 24],
+    failOffsetY: [-24, 24],
+    onDeactivate: event => {
+      if (event.canceled) return;
+      if (
+        event.translationX < -SWIPE_DISTANCE ||
+        event.velocityX < -SWIPE_VELOCITY
+      ) {
+        handlers.current.turnPage(1);
+      } else if (
+        event.translationX > SWIPE_DISTANCE ||
+        event.velocityX > SWIPE_VELOCITY
+      ) {
+        handlers.current.turnPage(-1);
+      }
+    },
+  });
+  const scoreGesture = useExclusiveGestures(swipe, tap);
+
+  const first = playList[0];
+  const last = playList[playList.length - 1];
+  const rangeText =
+    first && last ? `${first.displayNumber}–${last.displayNumber}마디` : '';
+  const notice = saveError ?? lastStatus ?? headline;
 
   return (
     <View style={styles.root}>
-      <View style={styles.topBar}>
-        <View style={styles.row}>
-          <View style={styles.beats} accessibilityLabel={`${state.beat + 1}박`}>
-            {Array.from({length: BEATS_PER_MEASURE}, (_, i) => (
-              <View
-                key={i}
-                style={[
-                  styles.beatDot,
-                  (state.status === 'playing' || state.status === 'countIn') &&
-                    i === state.beat &&
-                    styles.beatDotOn,
-                ]}
-              />
-            ))}
-          </View>
-          <AppText variant="bodyBold">BPM {session.bpm}</AppText>
-          <AppText>
+      <View style={styles.header}>
+        <View style={styles.titleBlock}>
+          <AppText style={styles.title} numberOfLines={1}>
+            {score.title}
+          </AppText>
+          <AppText variant="caption" numberOfLines={1}>
+            {[part.partName, rangeText, range?.loop ? '반복' : null]
+              .filter(Boolean)
+              .join(' · ')}
+          </AppText>
+        </View>
+        <View style={styles.headerRight}>
+          {wide && ANALYZER_AVAILABLE ? <Legend /> : null}
+          <AppText style={styles.position}>
             {current ? `${current.displayNumber}마디` : ''}
             {currentLetter ? ` · ${currentLetter}` : ''}
           </AppText>
-        </View>
-        {/* TODO(needs confirmation: plan.md 5.1 #13 #14): "자동 다음 악장", "무음 감지 시 멈춤",
-            and "새 버전 있음" chips are not in the requirements/API, so they are omitted. */}
-        <Chip label="시연 모드" />
-      </View>
-
-      <View style={styles.statusBar}>
-        <View style={styles.statusRow}>
-          <AppText variant="bodyBold">{headline}</AppText>
-          <AppText variant="caption" numberOfLines={1} style={styles.shrink}>
-            {score.title} · {part.partName}
-          </AppText>
-        </View>
-        <View style={styles.statusRow}>
-          <AppText variant="caption">
-            페이지 {page + 1} / {pageCount}
-          </AppText>
-          <View style={styles.row}>
-            <Button
-              label="이전 페이지"
-              size="sm"
-              disabled={page <= 0}
-              onPress={() => setManualPage({page: page - 1, anchor: autoPage})}
-            />
-            <Button
-              label="다음 페이지"
-              size="sm"
-              disabled={page >= pageCount - 1}
-              onPress={() => setManualPage({page: page + 1, anchor: autoPage})}
-            />
-            <Button
-              label={fullscreen ? '전체화면 끄기' : '전체화면'}
-              size="sm"
-              onPress={() => setFullscreen(!fullscreen)}
-            />
-          </View>
+          {/* TODO(needs confirmation: plan.md 5.1 #13 #14): "자동 다음 악장", "무음 감지 시
+              멈춤", and "새 버전 있음" chips are not in the requirements/API, so they are
+              omitted. */}
+          <IconButton
+            name={fullscreen ? 'shrink' : 'expand'}
+            label={fullscreen ? '전체화면 끄기' : '전체화면'}
+            onPress={() => setFullscreen(!fullscreen)}
+          />
         </View>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+      <View
+        style={styles.scoreArea}
         onLayout={(event: LayoutChangeEvent) =>
-          setContainerWidth(event.nativeEvent.layout.width)
+          setArea({
+            width: event.nativeEvent.layout.width,
+            height: event.nativeEvent.layout.height,
+          })
         }
       >
-        {containerWidth > 0 && layout.pages[page] ? (
-          <View>
-            <ScorePage
-              title={score.title}
-              partName={part.partName}
-              tempo={tempoText(notation.elements)}
-              systems={layout.pages[page]}
-              width={pageWidth}
-              gap={wide ? 7 : 5}
-              pageNumber={page + 1}
-              highlightMeasureId={
-                state.status === 'ready' ? null : (current?.measureId ?? null)
-              }
-              playhead={state.status === 'countIn' ? null : state.progress}
-              badges={badges}
-            />
-            {rest ? (
-              <View style={styles.restBox}>
-                <AppText variant="bodyBold">
-                  쉼 {rest.total}마디 중 {rest.left}마디 남음
-                </AppText>
-              </View>
+        <GestureDetector gesture={scoreGesture}>
+          <View
+            style={styles.gestureArea}
+            accessibilityHint="화면을 누르면 재생하거나 멈추고, 옆으로 밀면 쪽을 넘겨요"
+          >
+            {area.width > 0 && layout.pages[page] ? (
+              <ScorePage
+                tempo={tempoText(notation.elements)}
+                systems={layout.pages[page]}
+                width={pageWidth}
+                gap={gap}
+                highlightMeasureId={
+                  state.status === 'ready' ? null : (current?.measureId ?? null)
+                }
+                playhead={state.status === 'countIn' ? null : state.progress}
+                badges={badges}
+                noteMarks={noteMarks}
+              />
             ) : null}
           </View>
+        </GestureDetector>
+        {state.status === 'countIn' ? (
+          <View
+            style={[styles.entryCard, styles.countInCard]}
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+            accessibilityLabel={`예비박 ${state.beat + 1}박, ${state.countInMeasuresLeft}마디 후 시작`}
+          >
+            <AppText style={styles.countInLabel}>예비박</AppText>
+            <AppText style={styles.countInCount}>{state.beat + 1}</AppText>
+            <AppText style={styles.countInLabel}>
+              {state.countInMeasuresLeft}마디 후 시작
+            </AppText>
+          </View>
+        ) : entryIn !== null ? (
+          <View
+            style={styles.entryCard}
+            pointerEvents="none"
+            accessibilityLiveRegion="polite"
+            accessibilityLabel={`입장까지 ${entryIn}마디`}
+          >
+            <AppText style={styles.entryLabel}>입장까지</AppText>
+            <AppText style={styles.entryCount}>{entryIn}</AppText>
+            <AppText style={styles.entryLabel}>마디</AppText>
+          </View>
         ) : null}
-      </ScrollView>
-
-      <View style={styles.noticeBar}>
-        <AppText variant="caption">{saveError ?? lastStatus ?? ' '}</AppText>
-        <ErrorText message={endError} />
+        <View style={styles.pager}>
+          <IconButton
+            name="prev"
+            label="이전 쪽"
+            disabled={page <= 0}
+            onPress={() => turnPage(-1)}
+          />
+          <View style={styles.pageDots}>
+            {layout.pages.map((_, i) => (
+              <View
+                key={i}
+                style={[styles.pageDot, i === page && styles.pageDotOn]}
+              />
+            ))}
+            <AppText style={styles.pageText}>
+              {page + 1} / {pageCount}쪽
+            </AppText>
+          </View>
+          <IconButton
+            name="next"
+            label="다음 쪽"
+            disabled={page >= pageCount - 1}
+            onPress={() => turnPage(1)}
+          />
+        </View>
+        <View style={styles.notice}>
+          {notice ? (
+            <AppText variant="caption" accessibilityLiveRegion="polite">
+              {notice}
+            </AppText>
+          ) : null}
+          <ErrorText message={endError} />
+        </View>
       </View>
 
-      <View style={[styles.controls, !wide && styles.controlsNarrow]}>
-        {state.status === 'playing' || state.status === 'countIn' ? (
+      <View style={[styles.footer, !wide && styles.footerNarrow]}>
+        <View style={[styles.footerSide, !wide && styles.footerSideNarrow]}>
+          <View
+            style={styles.tempo}
+            accessibilityLabel={`빠르기 ${session.bpm}`}
+          >
+            <AppText style={styles.tempoNote}>♩ =</AppText>
+            <AppText style={styles.tempoValue}>{session.bpm}</AppText>
+          </View>
           <Button
-            label="일시정지"
-            variant="muted"
-            onPress={simulation.pause}
-            style={styles.control}
+            label="이동"
+            onPress={() => {
+              clock.pause();
+              setJumpOpen(true);
+            }}
+            accessibilityLabel="마디·레터 이동"
           />
-        ) : (
-          <Button
-            label={state.status === 'finished' ? '다시 재생' : '재생'}
-            variant="muted"
-            onPress={simulation.play}
-            style={styles.control}
+        </View>
+        <View style={styles.transport}>
+          <IconButton
+            name="start"
+            label="처음으로"
+            outlined
+            size={52}
+            onPress={clock.restart}
           />
-        )}
-        <Button
-          label="처음으로"
-          onPress={simulation.restart}
-          style={styles.control}
-        />
-        <Button
-          label="마디·레터 이동"
-          onPress={() => {
-            simulation.pause();
-            setJumpOpen(true);
-          }}
-          style={styles.control}
-        />
-        <Button
-          label="반주 믹서"
-          onPress={() => setMixerOpen(true)}
-          style={styles.control}
-        />
-        <Button
-          label="종료"
-          variant="primary"
-          onPress={finish}
-          loading={ending}
-          style={styles.control}
-        />
+          <IconButton
+            name="prev"
+            label="이전 마디"
+            outlined
+            size={52}
+            disabled={state.index <= 0}
+            onPress={() => jumpToIndex(state.index - 1)}
+          />
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              running
+                ? '일시정지'
+                : state.status === 'finished'
+                  ? '다시 재생'
+                  : '재생'
+            }
+            onPress={togglePlay}
+            style={({pressed}) => [styles.play, pressed && styles.pressed]}
+          >
+            <Icon
+              name={running ? 'pause' : 'play'}
+              size={30}
+              color={Colors.onPrimary}
+            />
+          </Pressable>
+          <IconButton
+            name="next"
+            label="다음 마디"
+            outlined
+            size={52}
+            disabled={state.index >= playList.length - 1}
+            onPress={() => jumpToIndex(state.index + 1)}
+          />
+          <IconButton
+            name="end"
+            label="마지막 마디로"
+            outlined
+            size={52}
+            disabled={state.index >= playList.length - 1}
+            onPress={() => jumpToIndex(playList.length - 1)}
+          />
+        </View>
+        <View
+          style={[
+            styles.footerSide,
+            styles.footerRight,
+            !wide && styles.footerSideNarrow,
+          ]}
+        >
+          <IconButton
+            name="phones"
+            label="반주 믹서"
+            outlined
+            onPress={() => setMixerOpen(true)}
+          />
+          <Button label="종료" onPress={finish} loading={ending} />
+        </View>
       </View>
 
       <JumpDialog
@@ -454,9 +638,7 @@ function PracticeRun({
           .map(s => ({letter: s.letter, measureId: s.measure.measureId}))}
         measures={playList}
         onJump={measureId => {
-          const index = playList.findIndex(m => m.measureId === measureId);
-          if (index >= 0) simulation.jumpTo(index);
-          setManualPage(null);
+          jumpToIndex(playList.findIndex(m => m.measureId === measureId));
           setJumpOpen(false);
         }}
       />
@@ -472,6 +654,79 @@ function PracticeRun({
         }
       />
     </View>
+  );
+}
+
+/** Pixels a swipe must travel (or its speed) to turn the page. */
+// The entry card shows up this many measures before an entry.
+// TODO(needs confirmation: flow-12-live): how early to show the entry countdown.
+const ENTRY_CUE_MEASURES = 4;
+const SWIPE_DISTANCE = 60;
+const SWIPE_VELOCITY = 600;
+/** Height of the page indicator row under the score. */
+const PAGER_HEIGHT = 84;
+
+/** Title block, padding, and page number of a ScorePage, around its systems. */
+function pageChrome(pageWidth: number): number {
+  return Math.max(12, pageWidth * 0.05) * 2 + 90;
+}
+
+function Legend() {
+  return (
+    <View style={styles.legend}>
+      {(
+        [
+          ['pitch', '음정'],
+          ['rhythm', '박자'],
+          ['entry', '입장'],
+        ] as const
+      ).map(([kind, label]) => (
+        <View key={kind} style={styles.legendItem}>
+          <View
+            style={[
+              styles.legendSwatch,
+              {backgroundColor: JudgmentColors[kind]},
+            ]}
+          />
+          <AppText style={styles.legendText}>{label}</AppText>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+function IconButton({
+  name,
+  label,
+  onPress,
+  disabled = false,
+  outlined = false,
+  size = 44,
+}: {
+  name: IconName;
+  label: string;
+  onPress: () => void;
+  disabled?: boolean;
+  outlined?: boolean;
+  size?: number;
+}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{disabled}}
+      disabled={disabled}
+      onPress={onPress}
+      style={({pressed}) => [
+        styles.iconButton,
+        {width: size, height: size},
+        outlined && styles.iconButtonOutlined,
+        disabled && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      <Icon name={name} />
+    </Pressable>
   );
 }
 
@@ -557,32 +812,33 @@ function MixerDialog({
   const [muted, setMuted] = useState<Set<string>>(new Set());
   return (
     <Dialog visible={visible} title="반주 믹서" onClose={onClose}>
-      <AppText variant="caption">
-        시연 모드에서는 반주 소리가 나지 않아요. 연습 설정에서 고른 반주만 켤 수
-        있어요.
-      </AppText>
-      {accompaniments.map(a => {
-        const selectable = selectedIds.includes(a.accompanimentId);
-        return (
-          <View key={a.accompanimentId} style={styles.mixerRow}>
-            <AppText muted={!selectable}>{partName(a.scorePartId)}</AppText>
-            <Switch
-              value={selectable && !muted.has(a.accompanimentId)}
+      {/* TODO(needs confirmation: plan.md bundle 0): accompaniment audio playback is not
+          built yet; these toggles only keep the choice. */}
+      <View style={styles.chips}>
+        {accompaniments.map(a => {
+          const selectable = selectedIds.includes(a.accompanimentId);
+          return (
+            <ToggleChip
+              key={a.accompanimentId}
+              accessibilityRole="checkbox"
+              label={partName(a.scorePartId)}
+              selected={selectable && !muted.has(a.accompanimentId)}
               disabled={!selectable}
-              onValueChange={on =>
+              onPress={() =>
                 setMuted(prev => {
                   const next = new Set(prev);
-                  if (on) next.delete(a.accompanimentId);
-                  else next.add(a.accompanimentId);
+                  if (next.has(a.accompanimentId)) {
+                    next.delete(a.accompanimentId);
+                  } else {
+                    next.add(a.accompanimentId);
+                  }
                   return next;
                 })
               }
-              trackColor={{true: Colors.primary}}
-              accessibilityLabel={`${partName(a.scorePartId)} 반주`}
             />
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
     </Dialog>
   );
 }
@@ -595,71 +851,147 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
     flexWrap: 'wrap',
   },
-  topBar: {
-    minHeight: 56,
+  header: {
+    minHeight: 64,
     paddingHorizontal: Spacing.xl,
     paddingVertical: Spacing.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.border,
-  },
-  beats: {flexDirection: 'row', gap: 6},
-  beatDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderColor: Colors.text,
-  },
-  beatDotOn: {backgroundColor: Colors.text},
-  statusBar: {
-    backgroundColor: Colors.surfaceStrong,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.sm,
-    gap: Spacing.sm,
-  },
-  statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.md,
-    flexWrap: 'wrap',
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
   },
-  shrink: {flexShrink: 1},
-  scroll: {flex: 1, backgroundColor: Colors.surface},
-  scrollContent: {padding: Spacing.xl, alignItems: 'center'},
-  restBox: {
-    position: 'absolute',
-    top: 72,
-    right: 16,
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.borderStrong,
+  titleBlock: {flexShrink: 1, minWidth: 0},
+  title: {fontSize: 17, lineHeight: 24, fontWeight: '700'},
+  headerRight: {flexDirection: 'row', alignItems: 'center', gap: Spacing.md},
+  position: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    fontVariant: ['tabular-nums'],
   },
-  noticeBar: {
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.sm,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
+  legend: {flexDirection: 'row', gap: Spacing.md},
+  legendItem: {flexDirection: 'row', alignItems: 'center', gap: 5},
+  legendSwatch: {width: 10, height: 10, borderRadius: 3},
+  legendText: {fontSize: 12, color: Colors.textSecondary},
+  scoreArea: {flex: 1, backgroundColor: Colors.sidebar},
+  gestureArea: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: Spacing.lg,
   },
-  controls: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    padding: Spacing.lg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
-  },
-  controlsNarrow: {flexWrap: 'wrap'},
-  control: {flexGrow: 1, flexBasis: 110},
-  dialogSection: {gap: Spacing.sm},
-  jumpField: {width: 100},
-  mixerRow: {
+  pager: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'center',
+    gap: Spacing.sm,
   },
+  pageDots: {flexDirection: 'row', alignItems: 'center', gap: 6},
+  pageDot: {width: 6, height: 6, borderRadius: 3, backgroundColor: '#C8C8CC'},
+  pageDotOn: {width: 18, backgroundColor: Colors.text},
+  pageText: {
+    marginLeft: 6,
+    fontSize: 12,
+    color: Colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  notice: {
+    minHeight: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.xl,
+    paddingBottom: Spacing.sm,
+  },
+  footer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.xl,
+    paddingTop: 14,
+    paddingBottom: Spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+    backgroundColor: Colors.background,
+  },
+  footerNarrow: {flexWrap: 'wrap', justifyContent: 'center'},
+  footerSide: {
+    width: 190,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+  },
+  footerSideNarrow: {width: 'auto'},
+  footerRight: {justifyContent: 'flex-end'},
+  transport: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Spacing.md,
+  },
+  tempo: {
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    borderColor: Colors.line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  tempoNote: {fontSize: 13, color: Colors.textSecondary},
+  tempoValue: {fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums']},
+  play: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: Colors.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  entryCard: {
+    position: 'absolute',
+    top: Spacing.lg,
+    right: Spacing.lg,
+    minWidth: 96,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.xl,
+    backgroundColor: Colors.text,
+    alignItems: 'center',
+  },
+  entryLabel: {fontSize: 13, fontWeight: '600', color: Colors.onPrimary},
+  // Count-in uses the same spot as the entry countdown, in white so the two never mix up.
+  countInCard: {
+    backgroundColor: Colors.background,
+    borderWidth: 2,
+    borderColor: Colors.text,
+  },
+  countInLabel: {fontSize: 13, fontWeight: '600', color: Colors.text},
+  countInCount: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '800',
+    color: Colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  entryCount: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '800',
+    color: Colors.onPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  iconButton: {
+    borderRadius: Radius.lg,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconButtonOutlined: {borderWidth: 1.5, borderColor: Colors.line},
+  disabled: {opacity: 0.35},
+  pressed: {opacity: 0.7},
+  dialogSection: {gap: Spacing.sm},
+  jumpField: {width: 100},
+  chips: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm},
 });
