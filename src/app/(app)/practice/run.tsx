@@ -124,6 +124,9 @@ async function loadPractice(sessionId: string) {
   };
 }
 
+/** How long a count-in click rings in the microphone after its beat. */
+const CLICK_RING_MS = 150;
+
 export default function PracticeRunScreen() {
   const {sessionId} = useLocalSearchParams<{sessionId: string}>();
   const {data, error, loading, reload} = useAsync(
@@ -328,8 +331,14 @@ function PracticeRun({
         // The run starts with its first measure, so stopping early still saves it.
         runStartedAt.current = new Date();
         // The player waits during the count-in: its quietest frames are the room's level.
+        // The clicks come out of the speaker too, so the moments right after each beat are
+        // left out.
         if (mic.status === 'listening') {
-          noiseFloor.current = noiseFloorOf(mic.framesBetween(startMs, endMs));
+          const beatMs = 60_000 / Math.max(1, session.bpm);
+          const quiet = mic
+            .framesBetween(startMs, endMs)
+            .filter(f => (f.t - startMs) % beatMs > CLICK_RING_MS);
+          noiseFloor.current = noiseFloorOf(quiet);
         }
       },
       onMeasureDone: (index, runNumber, span) => {
@@ -352,7 +361,8 @@ function PracticeRun({
   });
   const {state} = clock;
 
-  // Accompaniment follows the clock; the mixer mutes parts without moving the time.
+  // Accompaniment follows the clock; the mixer turns parts on and off without moving the time.
+  // Off at first: through a speaker it reaches the microphone and can pass for the player.
   const tracks = useMemo(
     () =>
       accompanimentNotation.map(a =>
@@ -360,10 +370,10 @@ function PracticeRun({
       ),
     [accompanimentNotation, playList],
   );
-  const [muted, setMuted] = useState<ReadonlySet<string>>(new Set());
+  const [playing, setPlaying] = useState<ReadonlySet<string>>(new Set());
   const enabledIds = useMemo(
-    () => new Set(tracks.map(t => t.id).filter(id => !muted.has(id))),
-    [tracks, muted],
+    () => new Set(tracks.map(t => t.id).filter(id => playing.has(id))),
+    [tracks, playing],
   );
   const accompaniment = useAccompaniment({
     timeline: clock.timeline,
@@ -628,6 +638,14 @@ function PracticeRun({
           </View>
         ) : null}
         <PageIndicator page={page} pageCount={pageCount} onTurn={turnPage} />
+        {judging && enabledIds.size > 0 && accompaniment.supported ? (
+          <View style={styles.earphone} accessibilityRole="alert">
+            <AppText style={styles.earphoneText}>
+              반주가 켜져 있어요. 이어폰을 써 주세요. 스피커로 들으면 반주
+              소리가 내 연주로 판정될 수 있어요.
+            </AppText>
+          </View>
+        ) : null}
         <View style={styles.notice}>
           {notice ? (
             <AppText variant="caption" accessibilityLiveRegion="polite">
@@ -743,9 +761,9 @@ function PracticeRun({
           a => a.scorePartId !== session.scorePartId,
         )}
         selectedIds={readAccompanimentIds(session.accompanimentSnapshot)}
-        muted={muted}
+        playing={playing}
         onToggle={id =>
-          setMuted(prev => {
+          setPlaying(prev => {
             const next = new Set(prev);
             if (next.has(id)) next.delete(id);
             else next.add(id);
@@ -915,7 +933,7 @@ function MixerDialog({
   accompaniments,
   selectedIds,
   partName,
-  muted,
+  playing,
   onToggle,
   playable,
 }: {
@@ -924,7 +942,7 @@ function MixerDialog({
   accompaniments: Schemas['AccompanimentPart'][];
   selectedIds: string[];
   partName: (scorePartId: string) => string;
-  muted: ReadonlySet<string>;
+  playing: ReadonlySet<string>;
   onToggle: (accompanimentId: string) => void;
   playable: boolean;
 }) {
@@ -935,7 +953,7 @@ function MixerDialog({
           ? '이 기기에서는 아직 반주를 재생할 수 없어요. 웹에서 연습해 주세요.'
           : selectedIds.length === 0
             ? '연습 설정에서 고른 반주가 없어요.'
-            : '켜고 끄면 바로 반영돼요. 스피커로 들으면 마이크에 반주가 섞이니 이어폰을 쓰세요.'}
+            : '반주는 꺼진 채로 시작해요. 켜고 끄면 바로 반영돼요. 스피커로 들으면 마이크에 반주가 섞여 판정이 틀릴 수 있으니 이어폰을 쓰세요.'}
       </AppText>
       <View style={styles.chips}>
         {accompaniments.map(a => {
@@ -945,7 +963,7 @@ function MixerDialog({
               key={a.accompanimentId}
               accessibilityRole="checkbox"
               label={partName(a.scorePartId)}
-              selected={selectable && !muted.has(a.accompanimentId)}
+              selected={selectable && playing.has(a.accompanimentId)}
               disabled={!selectable}
               onPress={() => onToggle(a.accompanimentId)}
             />
@@ -994,6 +1012,17 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     paddingVertical: Spacing.lg,
   },
+  earphone: {
+    marginHorizontal: Spacing.xl,
+    marginBottom: Spacing.sm,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: Colors.text,
+    backgroundColor: Colors.background,
+  },
+  earphoneText: {fontSize: 15, fontWeight: '700', textAlign: 'center'},
   notice: {
     minHeight: 32,
     alignItems: 'center',
