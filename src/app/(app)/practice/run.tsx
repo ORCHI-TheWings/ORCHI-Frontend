@@ -42,7 +42,9 @@ import {
 import {Icon, type IconName} from '@/components/ui/icon';
 import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
+import {buildTrack} from '@/audio/accompaniment';
 import {noiseFloorOf} from '@/audio/frames';
+import {useAccompaniment} from '@/audio/use-accompaniment';
 import {useMicrophone, type MicStatus} from '@/audio/use-microphone';
 import {Routes} from '@/constants/routes';
 import {
@@ -77,6 +79,7 @@ import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
   elementsByMeasure,
+  dynamicBefore,
   isRestMeasure,
   letterSections,
   sectionLetterAt,
@@ -95,7 +98,30 @@ async function loadPractice(sessionId: string) {
     loadPartNotation(session.versionId, session.scorePartId),
     listAccompanimentParts(session.versionId),
   ]);
-  return {session, version, score, part, parts, notation, accompaniments};
+  // Notes of the chosen accompaniment parts, played by the app (see audio/accompaniment.ts).
+  const chosen = readAccompanimentIds(session.accompanimentSnapshot);
+  const accompanimentNotation = await Promise.all(
+    accompaniments
+      .filter(
+        a =>
+          chosen.includes(a.accompanimentId) &&
+          a.scorePartId !== session.scorePartId,
+      )
+      .map(async a => ({
+        accompanimentId: a.accompanimentId,
+        ...(await loadPartNotation(session.versionId, a.scorePartId)),
+      })),
+  );
+  return {
+    session,
+    version,
+    score,
+    part,
+    parts,
+    notation,
+    accompaniments,
+    accompanimentNotation,
+  };
 }
 
 export default function PracticeRunScreen() {
@@ -124,6 +150,7 @@ function PracticeRun({
   parts,
   notation,
   accompaniments,
+  accompanimentNotation,
 }: Awaited<ReturnType<typeof loadPractice>>) {
   const {wide, fullscreen, setFullscreen} = useShell();
   const [area, setArea] = useState({width: 0, height: 0});
@@ -244,20 +271,29 @@ function PracticeRun({
       : all;
     if (partial && !elements.some(e => e.elementType === 'NOTE')) return;
     const previous = playList[index - 1];
+    const previousElements = previous
+      ? (byMeasure.get(previous.measureId) ?? [])
+      : [];
     const results = analyzeMeasure({
       measure,
       elements,
       runNumber,
-      previousWasRest: previous
-        ? isRestMeasure(byMeasure.get(previous.measureId) ?? [])
-        : false,
+      previousWasRest: previous ? isRestMeasure(previousElements) : false,
+      previous: previous
+        ? {measure: previous, elements: previousElements}
+        : null,
+      dynamicBefore: dynamicBefore(playList, byMeasure, index),
       span,
       beatMs,
-      // Frames around the measure: early and late starts land just outside it.
+      // Frames around the measure: early and late starts land just outside it, and the
+      // measure before is needed for the end of its last note and the level before a mark.
       microphone:
         mic.status === 'listening'
           ? {
-              frames: mic.framesBetween(span.startMs - 400, span.endMs + 400),
+              frames: mic.framesBetween(
+                span.startMs - beatMs * BEATS_PER_MEASURE,
+                span.endMs + 400,
+              ),
               noiseFloor: noiseFloor.current,
             }
           : null,
@@ -315,6 +351,25 @@ function PracticeRun({
     },
   });
   const {state} = clock;
+
+  // Accompaniment follows the clock; the mixer mutes parts without moving the time.
+  const tracks = useMemo(
+    () =>
+      accompanimentNotation.map(a =>
+        buildTrack(a.accompanimentId, playList, a.measures, a.elements),
+      ),
+    [accompanimentNotation, playList],
+  );
+  const [muted, setMuted] = useState<ReadonlySet<string>>(new Set());
+  const enabledIds = useMemo(
+    () => new Set(tracks.map(t => t.id).filter(id => !muted.has(id))),
+    [tracks, muted],
+  );
+  const accompaniment = useAccompaniment({
+    timeline: clock.timeline,
+    tracks,
+    enabledIds,
+  });
 
   const current = playList[state.index];
   const currentLetter = current ? sectionLetterAt(current, sections) : null;
@@ -444,6 +499,8 @@ function PracticeRun({
   // The microphone opens on the first tap (browsers allow audio only from a gesture). The
   // count-in waits for the permission answer so it is not spent on the prompt.
   const withMicrophone = async (begin: () => void) => {
+    // Sound must also be unlocked inside the tap, before anything is awaited.
+    accompaniment.start();
     if (mic.status === 'idle' || mic.status === 'error') await mic.start();
     begin();
   };
@@ -686,6 +743,16 @@ function PracticeRun({
           a => a.scorePartId !== session.scorePartId,
         )}
         selectedIds={readAccompanimentIds(session.accompanimentSnapshot)}
+        muted={muted}
+        onToggle={id =>
+          setMuted(prev => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
+        }
+        playable={accompaniment.supported}
         partName={id =>
           parts.find(p => p.scorePartId === id)?.partName ?? '파트'
         }
@@ -848,18 +915,28 @@ function MixerDialog({
   accompaniments,
   selectedIds,
   partName,
+  muted,
+  onToggle,
+  playable,
 }: {
   visible: boolean;
   onClose: () => void;
   accompaniments: Schemas['AccompanimentPart'][];
   selectedIds: string[];
   partName: (scorePartId: string) => string;
+  muted: ReadonlySet<string>;
+  onToggle: (accompanimentId: string) => void;
+  playable: boolean;
 }) {
-  const [muted, setMuted] = useState<Set<string>>(new Set());
   return (
     <Dialog visible={visible} title="반주 믹서" onClose={onClose}>
-      {/* TODO(needs confirmation: plan.md bundle 0): accompaniment audio playback is not
-          built yet; these toggles only keep the choice. */}
+      <AppText variant="caption">
+        {!playable
+          ? '이 기기에서는 아직 반주를 재생할 수 없어요. 웹에서 연습해 주세요.'
+          : selectedIds.length === 0
+            ? '연습 설정에서 고른 반주가 없어요.'
+            : '켜고 끄면 바로 반영돼요. 스피커로 들으면 마이크에 반주가 섞이니 이어폰을 쓰세요.'}
+      </AppText>
       <View style={styles.chips}>
         {accompaniments.map(a => {
           const selectable = selectedIds.includes(a.accompanimentId);
@@ -870,17 +947,7 @@ function MixerDialog({
               label={partName(a.scorePartId)}
               selected={selectable && !muted.has(a.accompanimentId)}
               disabled={!selectable}
-              onPress={() =>
-                setMuted(prev => {
-                  const next = new Set(prev);
-                  if (next.has(a.accompanimentId)) {
-                    next.delete(a.accompanimentId);
-                  } else {
-                    next.add(a.accompanimentId);
-                  }
-                  return next;
-                })
-              }
+              onPress={() => onToggle(a.accompanimentId)}
             />
           );
         })}

@@ -28,6 +28,7 @@ import {retryProblem} from '@/components/practice/retry';
 import {deletePracticeSession} from '@/data/practice';
 import {
   METRIC_LABELS,
+  metricOfProblem,
   problemLabel,
   type MetricKey,
   type ProblemItem,
@@ -91,6 +92,7 @@ export default function PracticeResultScreen() {
 const METRIC_COLORS: Record<MetricKey, string> = {
   PITCH: JudgmentColors.pitch,
   RHYTHM: JudgmentColors.rhythm,
+  DYNAMICS: JudgmentColors.dynamics,
 };
 
 function Result({summary}: {summary: SessionSummary}) {
@@ -112,7 +114,7 @@ function Result({summary}: {summary: SessionSummary}) {
   }
   const worst = (metric: MetricKey) =>
     view.problems
-      .filter(p => p.metricType === metric)
+      .filter(p => metricOfProblem(p.metricType) === metric)
       .sort((a, b) => b.count - a.count)[0];
 
   return (
@@ -124,35 +126,43 @@ function Result({summary}: {summary: SessionSummary}) {
       </View>
 
       <View style={styles.cards}>
-        {(['PITCH', 'RHYTHM'] as MetricKey[]).map(metric => {
-          const summaryOfMetric = view.metrics[metric];
-          const problem = worst(metric);
-          return (
-            <View key={metric} style={styles.card}>
-              <View style={styles.cardLabel}>
-                <View
-                  style={[styles.dot, {backgroundColor: METRIC_COLORS[metric]}]}
-                />
-                <AppText style={styles.cardLabelText}>
-                  {METRIC_LABELS[metric]}
+        {(['PITCH', 'RHYTHM', 'DYNAMICS'] as MetricKey[])
+          // Dynamics only when the part has marks that were judged.
+          .filter(metric => metric !== 'DYNAMICS' || view.metrics.DYNAMICS)
+          .map(metric => {
+            const summaryOfMetric = view.metrics[metric];
+            const problem = worst(metric);
+            return (
+              <View key={metric} style={styles.card}>
+                <View style={styles.cardLabel}>
+                  <View
+                    style={[
+                      styles.dot,
+                      {backgroundColor: METRIC_COLORS[metric]},
+                    ]}
+                  />
+                  <AppText style={styles.cardLabelText}>
+                    {METRIC_LABELS[metric]}
+                  </AppText>
+                </View>
+                <AppText style={styles.cardValue}>
+                  {summaryOfMetric ? percent(summaryOfMetric.withinRatio) : '–'}
                 </AppText>
-              </View>
-              <AppText style={styles.cardValue}>
-                {summaryOfMetric ? percent(summaryOfMetric.withinRatio) : '–'}
-              </AppText>
-              <AppText variant="caption">
-                {summaryOfMetric ? '기준 안에 들었어요' : '판정한 음이 없어요'}
-              </AppText>
-              <View style={styles.cardFooter}>
                 <AppText variant="caption">
-                  {problem
-                    ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
-                    : '기록된 문제 없음'}
+                  {summaryOfMetric
+                    ? '기준 안에 들었어요'
+                    : '판정한 음이 없어요'}
                 </AppText>
+                <View style={styles.cardFooter}>
+                  <AppText variant="caption">
+                    {problem
+                      ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
+                      : '기록된 문제 없음'}
+                  </AppText>
+                </View>
               </View>
-            </View>
-          );
-        })}
+            );
+          })}
       </View>
 
       <View style={styles.coverage}>
@@ -254,7 +264,10 @@ function ProblemList({
                   <View
                     style={[
                       styles.dot,
-                      {backgroundColor: METRIC_COLORS[problem.metricType]},
+                      {
+                        backgroundColor:
+                          METRIC_COLORS[metricOfProblem(problem.metricType)],
+                      },
                     ]}
                   />
                   <AppText style={styles.problemText}>

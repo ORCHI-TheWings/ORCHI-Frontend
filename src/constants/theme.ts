@@ -35,6 +35,9 @@ export const JudgmentColors = {
   pitch: '#B8432F',
   rhythm: '#2E5E9E',
   entry: '#8A6400',
+  dynamics: '#6B4C9A',
+  /** A note the recognizer was unsure of (editor). */
+  uncertain: '#8A6400',
 } as const;
 
 export const Spacing = {

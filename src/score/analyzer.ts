@@ -23,6 +23,10 @@ export function analyzeMeasure(args: {
   span: MeasureSpan;
   beatMs: number;
   microphone: {frames: PitchFrame[]; noiseFloor: number} | null;
+  /** The measure before, for judging the end of its last note (EXIT). */
+  previous?: {measure: Measure; elements: MusicElement[]} | null;
+  /** p or f in effect before this measure (DYNAMICS). */
+  dynamicBefore?: 'p' | 'f' | null;
 }): FeedbackRequest[] {
   const {measure, elements, runNumber, previousWasRest, span, microphone} =
     args;
@@ -36,6 +40,8 @@ export function analyzeMeasure(args: {
       timing: {startMs: span.startMs, beatMs: args.beatMs},
       previousWasRest,
       noiseFloor: microphone.noiseFloor,
+      previous: args.previous,
+      dynamicBefore: args.dynamicBefore,
     });
   }
   if (!USE_MOCKS) return [];

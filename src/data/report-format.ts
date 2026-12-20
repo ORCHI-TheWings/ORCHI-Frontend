@@ -9,7 +9,25 @@ import type {Schemas} from '@/api/client';
 
 type PracticeReport = Schemas['PracticeReport'];
 
-export type MetricKey = 'PITCH' | 'RHYTHM';
+/** Result cards. RHYTHM covers when notes start (RHYTHM, ENTRY) and end (EXIT). */
+export type MetricKey = 'PITCH' | 'RHYTHM' | 'DYNAMICS';
+/** Problem rows: the end of a note is listed apart from its start. */
+export type ProblemKind = 'PITCH' | 'RHYTHM' | 'EXIT' | 'DYNAMICS';
+const PROBLEM_KINDS: ProblemKind[] = ['PITCH', 'RHYTHM', 'EXIT', 'DYNAMICS'];
+const DIRECTIONS = [
+  'LATE',
+  'EARLY',
+  'LONG',
+  'SHORT',
+  'TOO_SOFT',
+  'TOO_LOUD',
+  'NO_CHANGE',
+] as const;
+export type ProblemDirection = (typeof DIRECTIONS)[number];
+
+function directionOf(value: unknown): ProblemDirection | undefined {
+  return DIRECTIONS.find(d => d === value);
+}
 
 export type MetricSummary = {
   /** WITHIN / (WITHIN + OUT_OF_RANGE + MISSED) of this metric. */
@@ -20,10 +38,10 @@ export type MetricSummary = {
 export type ProblemItem = {
   measureId: string;
   displayNumber: string;
-  metricType: MetricKey;
+  metricType: ProblemKind;
   /** How many runs had the problem. */
   count: number;
-  direction?: 'LATE' | 'EARLY';
+  direction?: ProblemDirection;
 };
 
 export type CoverageView = {
@@ -57,7 +75,7 @@ function parseProblem(value: unknown): ProblemItem | null {
   if (
     typeof v.measureId !== 'string' ||
     typeof v.displayNumber !== 'string' ||
-    (v.metricType !== 'PITCH' && v.metricType !== 'RHYTHM') ||
+    !PROBLEM_KINDS.includes(v.metricType as ProblemKind) ||
     num(v.count) === null
   ) {
     return null;
@@ -65,12 +83,9 @@ function parseProblem(value: unknown): ProblemItem | null {
   return {
     measureId: v.measureId,
     displayNumber: v.displayNumber,
-    metricType: v.metricType,
+    metricType: v.metricType as ProblemKind,
     count: v.count as number,
-    direction:
-      v.direction === 'LATE' || v.direction === 'EARLY'
-        ? v.direction
-        : undefined,
+    direction: directionOf(v.direction),
   };
 }
 
@@ -88,6 +103,7 @@ export function parseReport(report: PracticeReport): ReportView | null {
     const m = metricsRaw as Record<string, unknown>;
     metrics.PITCH = parseMetric(m.PITCH);
     metrics.RHYTHM = parseMetric(m.RHYTHM);
+    metrics.DYNAMICS = parseMetric(m.DYNAMICS);
   }
 
   const items = report.problemRanges.items;
@@ -103,11 +119,24 @@ type Feedback = Pick<
   'runId' | 'measureId' | 'metricType' | 'judgmentStatus' | 'observationPayload'
 >;
 
-/** Entry timing is shown with rhythm (both are "when the note started"). */
+/** Entry and exit timing count toward rhythm. */
 function metricKeyOf(metricType: string): MetricKey | null {
   if (metricType === 'PITCH') return 'PITCH';
-  if (metricType === 'RHYTHM' || metricType === 'ENTRY') return 'RHYTHM';
+  if (
+    metricType === 'RHYTHM' ||
+    metricType === 'ENTRY' ||
+    metricType === 'EXIT'
+  ) {
+    return 'RHYTHM';
+  }
+  if (metricType === 'DYNAMICS') return 'DYNAMICS';
   return null;
+}
+
+/** Entry is listed as a late/early start, like any other note start. */
+function problemKindOf(metricType: string): ProblemKind | null {
+  if (metricType === 'ENTRY') return 'RHYTHM';
+  return PROBLEM_KINDS.find(k => k === metricType) ?? null;
 }
 
 /**
@@ -129,7 +158,7 @@ export function buildReportView(
     evaluated.filter(f => f.judgmentStatus === status).length;
 
   const metrics: ReportView['metrics'] = {};
-  for (const metric of ['PITCH', 'RHYTHM'] as MetricKey[]) {
+  for (const metric of ['PITCH', 'RHYTHM', 'DYNAMICS'] as MetricKey[]) {
     const list = evaluated.filter(
       f => metricKeyOf(f.metricType) === metric && isJudged(f),
     );
@@ -149,7 +178,7 @@ export function buildReportView(
     if (f.judgmentStatus !== 'OUT_OF_RANGE' && f.judgmentStatus !== 'MISSED') {
       continue;
     }
-    const metricType = metricKeyOf(f.metricType);
+    const metricType = problemKindOf(f.metricType);
     const measure = measures.get(f.measureId);
     if (!metricType || !measure) continue;
     const key = `${f.measureId}|${metricType}`;
@@ -161,8 +190,7 @@ export function buildReportView(
         displayNumber: measure.displayNumber,
         metricType,
         count: 0,
-        direction:
-          direction === 'LATE' || direction === 'EARLY' ? direction : undefined,
+        direction: directionOf(direction),
         order: measure.playOrder,
         runs: new Set<string>(),
       } satisfies ProblemItem & {order: number; runs: Set<string>});
@@ -187,18 +215,48 @@ export function buildReportView(
 export const METRIC_LABELS: Record<MetricKey, string> = {
   PITCH: '음정',
   RHYTHM: '박자',
+  DYNAMICS: '셈여림',
 };
 
-/** "박자 늦음 2회", "음정 오류" */
+/** "박자 늦음 2회", "음정 오류", "끝음 김", "셈여림 약함" */
 export function problemLabel(problem: ProblemItem): string {
-  if (problem.metricType === 'RHYTHM') {
-    const dir =
-      problem.direction === 'LATE'
-        ? ' 늦음'
-        : problem.direction === 'EARLY'
-          ? ' 빠름'
-          : ' 어긋남';
-    return `박자${dir}${problem.count > 1 ? ` ${problem.count}회` : ''}`;
+  const times = problem.count > 1 ? ` ${problem.count}회` : '';
+  switch (problem.metricType) {
+    case 'RHYTHM': {
+      const dir =
+        problem.direction === 'LATE'
+          ? ' 늦음'
+          : problem.direction === 'EARLY'
+            ? ' 빠름'
+            : ' 어긋남';
+      return `박자${dir}${times}`;
+    }
+    case 'EXIT': {
+      const dir =
+        problem.direction === 'LONG'
+          ? ' 김'
+          : problem.direction === 'SHORT'
+            ? ' 짧음'
+            : ' 어긋남';
+      return `끝음${dir}${times}`;
+    }
+    case 'DYNAMICS': {
+      const dir =
+        problem.direction === 'TOO_SOFT'
+          ? ' 약함'
+          : problem.direction === 'TOO_LOUD'
+            ? ' 강함'
+            : problem.direction === 'NO_CHANGE'
+              ? ' 변화 없음'
+              : ' 어긋남';
+      return `셈여림${dir}${times}`;
+    }
+    case 'PITCH':
+      return `음정 오류${times}`;
   }
-  return `음정 오류${problem.count > 1 ? ` ${problem.count}회` : ''}`;
+}
+
+/** The result card a problem row belongs to. */
+export function metricOfProblem(kind: ProblemKind): MetricKey {
+  return kind === 'EXIT' ? 'RHYTHM' : kind;
 }

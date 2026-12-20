@@ -3,8 +3,10 @@
  * the app's analyzer records judgments; the server stores what it receives).
  *
  * Each note gets a PITCH and a RHYTHM result (ENTRY instead of RHYTHM for the first note after
- * a rest measure). Notes that cannot be judged get DEFERRED, never a forced verdict
- * (flow-11-evaluation, EVAL-009~010).
+ * a rest measure). A note followed by a rest also gets EXIT, when the sound stopped (EVAL-002).
+ * Dynamic marks get DYNAMICS, judged on the change in level the mark asks for (EVAL-005).
+ * Notes that cannot be judged get DEFERRED, never a forced verdict (flow-11-evaluation,
+ * EVAL-009~010).
  */
 import type {Schemas} from '@/api/client';
 import {
@@ -18,6 +20,8 @@ import {centsBetween, pitchToFrequency} from '@/audio/pitch';
 import {
   isRestMeasure,
   notePitch,
+  symbolOf,
+  type DynamicSymbol,
   type Measure,
   type MusicElement,
 } from '@/score/notation';
@@ -33,6 +37,18 @@ export const LIVE_ANALYZER_VERSION = 'web-yin-1';
  */
 export const PITCH_TOLERANCE_CENTS = 50;
 export const ONSET_TOLERANCE_MS = 120;
+/*
+ * TODO(needs confirmation: DEC-05, DEC-12, EVAL-002·005): which rests end a phrase, the exit
+ * tolerance, and how much louder/softer p, f and hairpins must be are not decided. These
+ * values are provisional. Dynamics are judged as a change in level, never as an absolute
+ * level: the microphone distance and the instrument set the absolute level.
+ */
+export const EXIT_TOLERANCE_MS = 150;
+/** A rest at least this long (beats) after a note makes its end an exit. */
+export const EXIT_MIN_REST_BEATS = 1;
+/** Level change a p↔f mark needs, and a crescendo/decrescendo needs over its span. */
+export const DYNAMIC_CHANGE_DB = 4;
+export const HAIRPIN_CHANGE_DB = 2;
 /** Share of the note's middle that must sound / be pitched to judge it. */
 const MIN_SOUND_SHARE = 0.3;
 const MIN_VOICED_SHARE = 0.4;
@@ -54,17 +70,60 @@ export function judgeMeasureFromFrames(args: {
   previousWasRest: boolean;
   /** Room level measured during the count-in (noiseFloorOf). */
   noiseFloor: number;
+  /**
+   * The previous measure, when its last note runs to the barline: if this measure starts
+   * with a rest, that note's end is judged here, where the audio after it is available.
+   */
+  previous?: {measure: Measure; elements: MusicElement[]} | null;
+  /** p or f in effect before this measure, for judging the next p/f mark as a change. */
+  dynamicBefore?: 'p' | 'f' | null;
 }): FeedbackRequest[] {
   const {measure, elements, frames, timing, previousWasRest, noiseFloor} = args;
-  if (isRestMeasure(elements)) return [];
+  const threshold = soundThreshold(noiseFloor);
+  const result: FeedbackRequest[] = [];
+
+  // The previous measure's last note, ended by this measure's opening rest.
+  const opening = playOrder(elements)[0];
+  if (args.previous && (!opening || opening.elementType === 'REST')) {
+    const last = playOrder(args.previous.elements).at(-1);
+    const restBeats = opening ? leadingRestBeats(elements) : BEATS_IN_MEASURE;
+    if (last?.elementType === 'NOTE' && restBeats >= EXIT_MIN_REST_BEATS) {
+      const startMs =
+        timing.startMs - (BEATS_IN_MEASURE - last.beatOffset) * timing.beatMs;
+      result.push(
+        judgeExit({
+          measure: args.previous.measure,
+          note: last,
+          startMs,
+          endMs: startMs + last.duration * timing.beatMs,
+          nextSoundMs: timing.startMs + restBeats * timing.beatMs,
+          frames,
+          threshold,
+          timing,
+        }),
+      );
+    }
+  }
+
+  result.push(
+    ...judgeDynamics({
+      measure,
+      elements,
+      frames,
+      timing,
+      threshold,
+      dynamicBefore: args.dynamicBefore ?? null,
+    }),
+  );
+
+  if (isRestMeasure(elements)) return result;
   const notes = elements
     .filter(e => e.elementType === 'NOTE')
     .sort((a, b) => a.beatOffset - b.beatOffset);
-  if (notes.length === 0) return [];
+  if (notes.length === 0) return result;
 
-  const threshold = soundThreshold(noiseFloor);
   const onsets = detectOnsets(frames, threshold);
-  const result: FeedbackRequest[] = [];
+  const ordered = playOrder(elements);
 
   notes.forEach((note, index) => {
     const startMs = timing.startMs + note.beatOffset * timing.beatMs;
@@ -112,6 +171,27 @@ export function judgeMeasureFromFrames(args: {
       result.push(feedback('PITCH', 'MISSED', 0.8, {soundShare}));
       result.push(feedback(timeMetric, 'MISSED', 0.8, {soundShare}));
       return;
+    }
+
+    // A rest after the note inside this measure: the note's end is an exit.
+    const next = ordered[ordered.indexOf(note) + 1];
+    if (next?.elementType === 'REST') {
+      const restBeats = restRunBeats(ordered, ordered.indexOf(note) + 1);
+      if (restBeats >= EXIT_MIN_REST_BEATS) {
+        result.push(
+          judgeExit({
+            measure,
+            note,
+            startMs,
+            endMs: startMs + note.duration * timing.beatMs,
+            nextSoundMs:
+              timing.startMs + (next.beatOffset + restBeats) * timing.beatMs,
+            frames,
+            threshold,
+            timing,
+          }),
+        );
+      }
     }
 
     // Pitch: median of the clearly pitched frames in the middle of the note.
@@ -177,5 +257,265 @@ export function judgeMeasureFromFrames(args: {
       }),
     );
   });
+  return result;
+}
+
+const BEATS_IN_MEASURE = 4; // TODO(needs confirmation: DEC-04): time signatures.
+
+/** Notes and rests in time order (marks and letters left out). */
+function playOrder(elements: MusicElement[]): MusicElement[] {
+  return elements
+    .filter(e => e.elementType === 'NOTE' || e.elementType === 'REST')
+    .sort((a, b) => a.beatOffset - b.beatOffset);
+}
+
+/** Beats of rest from ordered[from] until the next note. */
+function restRunBeats(ordered: MusicElement[], from: number): number {
+  let beats = 0;
+  for (let i = from; i < ordered.length; i += 1) {
+    if (ordered[i].elementType !== 'REST') break;
+    beats += ordered[i].duration;
+  }
+  // Rest to the end of the measure continues into the next one: count it as long enough.
+  return from < ordered.length &&
+    ordered.slice(from).every(e => e.elementType === 'REST')
+    ? Math.max(beats, EXIT_MIN_REST_BEATS)
+    : beats;
+}
+
+function leadingRestBeats(elements: MusicElement[]): number {
+  return restRunBeats(playOrder(elements), 0);
+}
+
+function round(value: number, digits = 2): number {
+  const f = 10 ** digits;
+  return Math.round(value * f) / f;
+}
+
+function db(ratio: number): number {
+  return 20 * Math.log10(ratio);
+}
+
+/**
+ * When the note stopped sounding: the first moment of steady quiet (three quiet frames) after
+ * the middle of the note, looked for until a little past where it should end.
+ */
+export function judgeExit(args: {
+  measure: Measure;
+  note: MusicElement;
+  startMs: number;
+  endMs: number;
+  /** Where the next note starts; the search never runs into it. */
+  nextSoundMs: number;
+  frames: PitchFrame[];
+  threshold: number;
+  timing: MeasureTiming;
+}): FeedbackRequest {
+  const {measure, note, startMs, endMs, frames, threshold} = args;
+  const lengthMs = endMs - startMs;
+  const searchTo = Math.min(endMs + 300, args.nextSoundMs);
+  const make = (
+    judgmentStatus: Status,
+    confidence: number,
+    observationPayload: Observation,
+  ): FeedbackRequest => ({
+    measureId: measure.measureId,
+    elementId: note.elementId,
+    metricType: 'EXIT',
+    basisSnapshot: {
+      beatOffset: note.beatOffset,
+      duration: note.duration,
+      beatMs: args.timing.beatMs,
+      exitToleranceMs: EXIT_TOLERANCE_MS,
+    },
+    observationPayload,
+    judgmentStatus,
+    confidence,
+    analyzerVersion: LIVE_ANALYZER_VERSION,
+  });
+
+  const window = frames.filter(
+    f => f.t >= startMs + lengthMs * 0.3 && f.t <= searchTo,
+  );
+  const sounded = window.filter(f => f.t <= endMs - lengthMs * 0.1);
+  if (
+    sounded.length < 2 ||
+    sounded.filter(f => f.rms >= threshold).length / sounded.length <
+      MIN_SOUND_SHARE
+  ) {
+    // The note itself was not heard; its start/pitch results already say so.
+    return make('DEFERRED', 0, {reason: 'NOT_PLAYED'});
+  }
+  let release: number | null = null;
+  for (let i = 0; i + 2 < window.length; i += 1) {
+    if (
+      window[i].rms < threshold &&
+      window[i + 1].rms < threshold &&
+      window[i + 2].rms < threshold
+    ) {
+      release = window[i].t;
+      break;
+    }
+  }
+  const lastFrame = frames.at(-1)?.t ?? 0;
+  if (release === null) {
+    if (lastFrame < searchTo - 40) {
+      return make('DEFERRED', 0.2, {reason: 'NOT_ENOUGH_AUDIO'});
+    }
+    return make('OUT_OF_RANGE', 0.6, {
+      deltaMs: Math.round(searchTo - endMs),
+      direction: 'LONG',
+    });
+  }
+  const deltaMs = Math.round(release - endMs);
+  const within = Math.abs(deltaMs) <= EXIT_TOLERANCE_MS;
+  return make(within ? 'WITHIN' : 'OUT_OF_RANGE', 0.7, {
+    deltaMs,
+    ...(within ? {} : {direction: deltaMs > 0 ? 'LONG' : 'SHORT'}),
+  });
+}
+
+const DYNAMIC_KINDS: DynamicSymbol[] = [
+  'p',
+  'f',
+  'crescendo',
+  'decrescendo',
+  'accent',
+  'staccato',
+];
+
+/** Median level (dB re full scale) of the sounding frames in [fromMs, toMs]. */
+function levelBetween(
+  frames: PitchFrame[],
+  fromMs: number,
+  toMs: number,
+  threshold: number,
+): number | null {
+  const sounding = frames.filter(
+    f => f.t >= fromMs && f.t <= toMs && f.rms >= threshold,
+  );
+  if (sounding.length < 3) return null;
+  return db(median(sounding.map(f => f.rms)));
+}
+
+/**
+ * DYNAMICS for the marks in the measure. p and f are judged as the change from the level just
+ * before the mark (in the direction the mark asks, when it differs from the dynamic in effect);
+ * a hairpin as the change from its first to its last third. Accent and staccato are not
+ * supported yet and say so.
+ */
+export function judgeDynamics(args: {
+  measure: Measure;
+  elements: MusicElement[];
+  frames: PitchFrame[];
+  timing: MeasureTiming;
+  threshold: number;
+  dynamicBefore: 'p' | 'f' | null;
+}): FeedbackRequest[] {
+  const {measure, elements, frames, timing, threshold} = args;
+  const {beatMs} = timing;
+  const lastFrame = frames.at(-1)?.t ?? 0;
+  const marks = elements
+    .map(e => ({element: e, symbol: symbolOf(e)}))
+    .filter(
+      (m): m is {element: MusicElement; symbol: DynamicSymbol} =>
+        m.symbol !== null && DYNAMIC_KINDS.includes(m.symbol),
+    )
+    .sort((a, b) => a.element.beatOffset - b.element.beatOffset);
+
+  let inEffect = args.dynamicBefore;
+  const result: FeedbackRequest[] = [];
+  for (const {element, symbol} of marks) {
+    const atMs = timing.startMs + element.beatOffset * beatMs;
+    const make = (
+      judgmentStatus: Status,
+      confidence: number,
+      observationPayload: Observation,
+    ): FeedbackRequest => ({
+      measureId: measure.measureId,
+      elementId: element.elementId,
+      metricType: 'DYNAMICS',
+      basisSnapshot: {
+        symbol,
+        beatOffset: element.beatOffset,
+        duration: element.duration,
+        dynamicBefore: inEffect,
+        changeDb:
+          symbol === 'p' || symbol === 'f'
+            ? DYNAMIC_CHANGE_DB
+            : HAIRPIN_CHANGE_DB,
+      },
+      observationPayload,
+      judgmentStatus,
+      confidence,
+      analyzerVersion: LIVE_ANALYZER_VERSION,
+    });
+
+    if (symbol === 'accent' || symbol === 'staccato') {
+      result.push(make('UNSUPPORTED', 0, {reason: 'NOT_SUPPORTED_YET'}));
+      continue;
+    }
+
+    if (symbol === 'p' || symbol === 'f') {
+      const before = inEffect;
+      inEffect = symbol;
+      if (before === symbol) continue; // No change asked for.
+      if (before === null) {
+        // Nothing to compare with: the level alone says nothing about p or f.
+        result.push(make('UNSUPPORTED', 0, {reason: 'NO_REFERENCE'}));
+        continue;
+      }
+      const levelBefore = levelBetween(
+        frames,
+        atMs - 2 * beatMs,
+        atMs - 0.05 * beatMs,
+        threshold,
+      );
+      const levelAfter = levelBetween(
+        frames,
+        atMs + 0.1 * beatMs,
+        Math.min(atMs + 2 * beatMs, lastFrame),
+        threshold,
+      );
+      if (levelBefore === null || levelAfter === null) {
+        result.push(make('DEFERRED', 0.2, {reason: 'NOT_ENOUGH_SOUND'}));
+        continue;
+      }
+      const changeDb = levelAfter - levelBefore;
+      const wanted = symbol === 'f' ? changeDb : -changeDb;
+      const within = wanted >= DYNAMIC_CHANGE_DB;
+      result.push(
+        make(within ? 'WITHIN' : 'OUT_OF_RANGE', 0.6, {
+          changeDb: round(changeDb, 1),
+          ...(within
+            ? {}
+            : {direction: symbol === 'f' ? 'TOO_SOFT' : 'TOO_LOUD'}),
+        }),
+      );
+      continue;
+    }
+
+    // Crescendo / decrescendo over the mark's span.
+    const spanMs = Math.max(1, element.duration) * beatMs;
+    const endMs = Math.min(atMs + spanMs, lastFrame);
+    const third = (endMs - atMs) / 3;
+    const first =
+      third > 0 ? levelBetween(frames, atMs, atMs + third, threshold) : null;
+    const last =
+      third > 0 ? levelBetween(frames, endMs - third, endMs, threshold) : null;
+    if (first === null || last === null || endMs - atMs < beatMs * 0.75) {
+      result.push(make('DEFERRED', 0.2, {reason: 'NOT_ENOUGH_SOUND'}));
+      continue;
+    }
+    const changeDb = last - first;
+    const wanted = symbol === 'crescendo' ? changeDb : -changeDb;
+    const within = wanted >= HAIRPIN_CHANGE_DB;
+    result.push(
+      make(within ? 'WITHIN' : 'OUT_OF_RANGE', 0.5, {
+        changeDb: round(changeDb, 1),
+        ...(within ? {} : {direction: 'NO_CHANGE'}),
+      }),
+    );
+  }
   return result;
 }

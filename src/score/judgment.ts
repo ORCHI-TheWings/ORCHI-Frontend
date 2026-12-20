@@ -51,6 +51,8 @@ const MARK_KIND: Record<string, NoteMark['kind'] | undefined> = {
   PITCH: 'pitch',
   RHYTHM: 'rhythm',
   ENTRY: 'entry',
+  // The end of a note is timing too; its arrow (⇥ ⇤) tells it from the start.
+  EXIT: 'rhythm',
 };
 
 /**
@@ -80,7 +82,9 @@ export function noteMarksFor(
         direction === 'HIGH' ||
         direction === 'LOW' ||
         direction === 'EARLY' ||
-        direction === 'LATE'
+        direction === 'LATE' ||
+        direction === 'LONG' ||
+        direction === 'SHORT'
           ? direction
           : undefined,
     };
