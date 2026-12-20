@@ -3,6 +3,7 @@ import {useCallback, useRef, useState} from 'react';
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {
+  correctMusicElement,
   createAnnotation,
   createSymbolElement,
   deleteAnnotation,
@@ -15,6 +16,7 @@ type Annotation = Schemas['Annotation'];
 type AnnotationBody = Schemas['AnnotationCreateRequest'];
 type Element = Schemas['MusicElement'];
 type ElementBody = Schemas['MusicElementCreateRequest'];
+type ElementPatch = Schemas['MusicElementUpdateRequest'];
 type Measure = Schemas['Measure'];
 
 /*
@@ -35,6 +37,13 @@ type Op =
   | {kind: 'setExcluded'; label: string; measureId: string; excluded: boolean}
   | {kind: 'removeAnnotation'; label: string; annotation: Annotation}
   | {kind: 'removeElement'; label: string; element: Element}
+  | {
+      kind: 'correctElement';
+      label: string;
+      /** The element before the correction, for undo. */
+      before: Element;
+      patch: ElementPatch;
+    }
   | {kind: 'batch'; label: string; ops: Op[]};
 
 export function useDraftEditor(initial: {
@@ -54,6 +63,11 @@ export function useDraftEditor(initial: {
   /** When the last change reached the server (every change saves on its own). */
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const busyRef = useRef(false);
+
+  const replaceElement = (element: Element) =>
+    setElements(list =>
+      list.map(e => (e.elementId === element.elementId ? element : e)),
+    );
 
   const setExcludedLocal = (measureId: string, excluded: boolean) =>
     setMeasures(list =>
@@ -94,6 +108,12 @@ export function useDraftEditor(initial: {
             await deleteMusicElement(op.element.elementId);
             setElements(list =>
               list.filter(e => e.elementId !== op.element.elementId),
+            );
+            return op;
+          }
+          case 'correctElement': {
+            replaceElement(
+              await correctMusicElement(op.before.elementId, op.patch),
             );
             return op;
           }
@@ -150,6 +170,17 @@ export function useDraftEditor(initial: {
             });
             setElements(list => [...list, created]);
             return {...op, element: created};
+          }
+          case 'correctElement': {
+            const {before} = op;
+            replaceElement(
+              await correctMusicElement(before.elementId, {
+                valuePayload: before.valuePayload,
+                beatOffset: before.beatOffset,
+                duration: before.duration,
+              }),
+            );
+            return op;
           }
           case 'batch': {
             const undone: Op[] = [];
@@ -230,6 +261,8 @@ export function useDraftEditor(initial: {
       apply({kind: 'addAnnotation', label, body, id: ''}),
     addElement: (label: string, measureId: string, body: ElementBody) =>
       apply({kind: 'addElement', label, measureId, body, id: ''}),
+    correctElement: (label: string, before: Element, patch: ElementPatch) =>
+      apply({kind: 'correctElement', label, before, patch}),
     setExcluded: (label: string, measureId: string, excluded: boolean) =>
       apply({kind: 'setExcluded', label, measureId, excluded}),
     removeMany: (

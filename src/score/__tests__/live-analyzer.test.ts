@@ -33,7 +33,14 @@ const written = [
   note('n4', 3, 'G5'),
 ];
 
-type Played = {pitch: string; atMs: number; lengthMs: number; cents?: number};
+type Played = {
+  pitch: string;
+  atMs: number;
+  lengthMs: number;
+  cents?: number;
+  /** Amplitude, 0.3 by default. */
+  amp?: number;
+};
 
 /** Quarter notes as written, each released a little early (tonguing). */
 function asWritten(): Played[] {
@@ -61,7 +68,9 @@ function framesOf(played: Played[]): PitchFrame[] {
       const envelope = Math.min(1, k / (0.01 * RATE), (to - i) / (0.01 * RATE));
       const phase = (2 * Math.PI * hz * k) / RATE;
       samples[i] +=
-        envelope * 0.3 * (Math.sin(phase) + 0.4 * Math.sin(2 * phase));
+        envelope *
+        (p.amp ?? 0.3) *
+        (Math.sin(phase) + 0.4 * Math.sin(2 * phase));
     }
   }
   const framer = createFramer(RATE);
@@ -151,5 +160,78 @@ describe('judgeMeasureFromFrames', () => {
     expect(statusOf(judge(played), 'n4', 'PITCH')?.judgmentStatus).toBe(
       'MISSED',
     );
+  });
+});
+
+describe('exit (EVAL-002)', () => {
+  const held = {...note('h1', 0, 'A4'), duration: 2} as MusicElement;
+  const rest = {
+    elementId: 'r1',
+    elementType: 'REST',
+    beatOffset: 2,
+    duration: 2,
+    valuePayload: {},
+  } as unknown as MusicElement;
+
+  const judgeHeld = (lengthMs: number) =>
+    judgeMeasureFromFrames({
+      measure,
+      elements: [held, rest],
+      frames: framesOf([{pitch: 'A4', atMs: MEASURE_START_MS, lengthMs}]),
+      timing: {startMs: MEASURE_START_MS, beatMs: BEAT_MS},
+      previousWasRest: false,
+      noiseFloor: 0.0006,
+    }).find(r => r.metricType === 'EXIT');
+
+  it('passes a note released on time before a rest', () => {
+    expect(judgeHeld(BEAT_MS * 2 - 40)?.judgmentStatus).toBe('WITHIN');
+  });
+
+  it('marks a note held into the rest as long', () => {
+    const result = judgeHeld(BEAT_MS * 2.6);
+    expect(result?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(result?.observationPayload).toMatchObject({direction: 'LONG'});
+  });
+
+  it('marks a note cut short as short', () => {
+    const result = judgeHeld(BEAT_MS * 1.2);
+    expect(result?.observationPayload).toMatchObject({direction: 'SHORT'});
+  });
+});
+
+describe('dynamics (EVAL-005)', () => {
+  const forte = {
+    elementId: 's1',
+    elementType: 'SYMBOL',
+    beatOffset: 2,
+    duration: 0,
+    valuePayload: {symbol: 'f'},
+  } as unknown as MusicElement;
+
+  const judgeForte = (afterAmp: number, dynamicBefore: 'p' | 'f' | null) =>
+    judgeMeasureFromFrames({
+      measure,
+      elements: [...written, forte],
+      frames: framesOf(
+        asWritten().map((p, i) => ({...p, amp: i < 2 ? 0.06 : afterAmp})),
+      ),
+      timing: {startMs: MEASURE_START_MS, beatMs: BEAT_MS},
+      previousWasRest: false,
+      noiseFloor: 0.0006,
+      dynamicBefore,
+    }).find(r => r.metricType === 'DYNAMICS');
+
+  it('passes an f played clearly louder than the p before it', () => {
+    expect(judgeForte(0.3, 'p')?.judgmentStatus).toBe('WITHIN');
+  });
+
+  it('marks an f that did not get louder as too soft', () => {
+    const result = judgeForte(0.06, 'p');
+    expect(result?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(result?.observationPayload).toMatchObject({direction: 'TOO_SOFT'});
+  });
+
+  it('does not judge the first mark without a level to compare with', () => {
+    expect(judgeForte(0.3, null)?.judgmentStatus).toBe('UNSUPPORTED');
   });
 });

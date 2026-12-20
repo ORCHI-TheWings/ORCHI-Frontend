@@ -102,6 +102,22 @@ export function practiceBlockedReason(
 export const VERSION_NOT_READY_MESSAGE =
   '악보 준비가 끝나지 않아 진행할 수 없어요. 인식이 끝난 뒤 다시 시도해 주세요.';
 
+/**
+ * Asks for the version as a PDF (SHARE-003). The server returns the job already running or
+ * finished for the version when there is one (J2, E-19); poll it with getProcessingJob.
+ */
+export function requestPdfExport(
+  versionId: string,
+): Promise<S['ProcessingJob']> {
+  if (USE_MOCKS) return mock.requestPdfExport(versionId);
+  return unwrap(
+    api.POST('/score-versions/{versionId}/processing-jobs', {
+      params: {path: {versionId}},
+      body: {jobType: 'PDF_EXPORT'},
+    }),
+  );
+}
+
 export function getVersion(versionId: string): Promise<S['ScoreVersion']> {
   if (USE_MOCKS) return mock.getVersion(versionId);
   return unwrap(

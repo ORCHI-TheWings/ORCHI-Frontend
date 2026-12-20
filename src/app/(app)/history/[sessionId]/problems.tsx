@@ -4,9 +4,13 @@ import {type LayoutChangeEvent, StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {SessionChips} from '@/components/practice/summary-parts';
-import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
-import {Button} from '@/components/ui/button';
-import {PartTabs} from '@/components/ui/controls';
+import {PageIndicator, SwipePages} from '@/components/score/page-pager';
+import {
+  layoutScore,
+  PAPER_RATIO,
+  ScorePage,
+  tempoText,
+} from '@/components/score/score-page';
 import {
   ErrorView,
   LoadingView,
@@ -15,19 +19,14 @@ import {
 } from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {
-  Colors,
-  JudgmentColors,
-  Spacing,
-  WIDE_LAYOUT_MIN_WIDTH,
-} from '@/constants/theme';
+import {JudgmentColors, Spacing} from '@/constants/theme';
 import {loadSessionSummary, type SessionSummary} from '@/data/session-summary';
 import {useAsync} from '@/hooks/use-async';
 import {sessionMarks} from '@/score/judgment';
 
 /**
  * "악보에서 모아보기": the whole part with every wrong note marked the same way as during
- * practice, so the player can page through and see where it went wrong.
+ * practice. Pages turn sideways like the practice screen (swipe or ‹ ›).
  */
 export default function ProblemMeasuresScreen() {
   const {sessionId} = useLocalSearchParams<{sessionId: string}>();
@@ -54,107 +53,91 @@ export default function ProblemMeasuresScreen() {
   );
 }
 
-const ALL_RUNS = 'all';
-
 function MarkedScore({summary}: {summary: SessionSummary}) {
   const {score, part, notation, runs, view} = summary;
-  const [width, setWidth] = useState(0);
-  const [runFilter, setRunFilter] = useState(ALL_RUNS);
+  const [area, setArea] = useState({width: 0, height: 0});
+  const [page, setPage] = useState(0);
 
-  const wide = width >= WIDE_LAYOUT_MIN_WIDTH - 120;
+  // A real sheet: fixed 4 measures a line and 8 lines a page (as in the score viewer), on
+  // portrait paper scaled so the whole page is on screen. Pages turn sideways.
+  const pageWidth = Math.max(
+    240,
+    Math.min(
+      760,
+      area.width - Spacing.md * 2,
+      (area.height - Spacing.md * 2) / PAPER_RATIO,
+    ),
+  );
+  const gap = (pageWidth * 7) / 760;
   const layout = useMemo(
     () =>
       layoutScore(notation.measures, notation.elements, {
-        perSystem: wide ? 4 : 2,
-        systemsPerPage: 8,
+        perSystem: MEASURES_PER_LINE,
+        systemsPerPage: LINES_PER_PAGE,
       }),
-    [notation.measures, notation.elements, wide],
+    [notation.measures, notation.elements],
   );
-  const shownRuns = useMemo(
-    () =>
-      runFilter === ALL_RUNS
-        ? runs
-        : runs.filter(r => r.run.runId === runFilter),
-    [runs, runFilter],
-  );
-  const {noteMarks, badges} = useMemo(
-    () => sessionMarks(shownRuns),
-    [shownRuns],
-  );
+  const pageCount = layout.pages.length;
+  const shown = Math.min(page, Math.max(0, pageCount - 1));
+  const turnPage = (delta: number) =>
+    setPage(Math.min(Math.max(0, shown + delta), Math.max(0, pageCount - 1)));
+
+  // Every run together, like the result screen: a note shows its latest miss.
+  const {noteMarks, badges} = useMemo(() => sessionMarks(runs), [runs]);
   const markedCount = Object.keys(noteMarks).length;
-  const pageWidth = Math.min(Math.max(width - Spacing.xl, 280), 760);
 
   return (
-    <ScreenBody>
+    <ScreenBody scroll={false} style={styles.fill}>
+      <View style={styles.top}>
+        <View style={styles.titleBlock}>
+          <AppText variant="heading" numberOfLines={1}>
+            {score.title} · {part.partName}
+          </AppText>
+          <SessionChips summary={summary} />
+        </View>
+        <View style={styles.legend}>
+          <Legend color={JudgmentColors.pitch} label="음정" />
+          <Legend color={JudgmentColors.rhythm} label="박자" />
+          <Legend color={JudgmentColors.entry} label="들어가기" />
+          <AppText variant="caption" style={styles.legendNote}>
+            {markedCount > 0
+              ? `틀린 음 ${markedCount}개 · 문제 마디 ${view?.problems.length ?? 0}개 · 기준 안에 든 음은 표시하지 않아요`
+              : '틀린 음이 없어요'}
+          </AppText>
+        </View>
+      </View>
+
       <View
-        style={styles.gap}
-        onLayout={(event: LayoutChangeEvent) =>
-          setWidth(event.nativeEvent.layout.width)
-        }
+        style={styles.area}
+        onLayout={(event: LayoutChangeEvent) => {
+          const {width, height} = event.nativeEvent.layout;
+          setArea({width, height});
+        }}
       >
-        <AppText variant="heading">
-          {score.title} · {part.partName}
-        </AppText>
-        <SessionChips summary={summary} />
+        {area.width > 0 && layout.pages[shown] ? (
+          <SwipePages turnPage={turnPage}>
+            <ScorePage
+              tempo={shown === 0 ? tempoText(notation.elements) : null}
+              systems={layout.pages[shown]}
+              width={pageWidth}
+              gap={gap}
+              pageNumber={shown + 1}
+              paper={{systemsPerPage: LINES_PER_PAGE}}
+              badges={badges}
+              noteMarks={noteMarks}
+            />
+          </SwipePages>
+        ) : null}
       </View>
-
-      {runs.length > 1 ? (
-        <PartTabs
-          accessibilityLabel="회차"
-          options={[
-            {value: ALL_RUNS, label: '모든 회차'},
-            ...runs.map(r => ({
-              value: r.run.runId,
-              label: `${r.run.runNumber}회차`,
-            })),
-          ]}
-          value={runFilter}
-          onChange={setRunFilter}
-        />
+      {pageCount > 0 ? (
+        <PageIndicator page={shown} pageCount={pageCount} onTurn={turnPage} />
       ) : null}
-
-      <View style={styles.legend}>
-        <Legend color={JudgmentColors.pitch} label="음정" />
-        <Legend color={JudgmentColors.rhythm} label="박자" />
-        <Legend color={JudgmentColors.entry} label="들어가기" />
-        <AppText variant="caption" style={styles.legendNote}>
-          {markedCount > 0
-            ? `틀린 음 ${markedCount}개 · 문제 마디 ${view?.problems.length ?? 0}개 · 기준 안에 든 음은 표시하지 않아요`
-            : '틀린 음이 없어요'}
-        </AppText>
-      </View>
-
-      {width > 0
-        ? layout.pages.map((systems, index) => (
-            <View key={index} style={styles.page}>
-              <ScorePage
-                tempo={index === 0 ? tempoText(notation.elements) : null}
-                systems={systems}
-                width={pageWidth}
-                gap={wide ? 7 : 5}
-                pageNumber={index + 1}
-                badges={badges}
-                noteMarks={noteMarks}
-              />
-            </View>
-          ))
-        : null}
-
-      <View style={styles.footer}>
-        <Button
-          label="← 연습 결과"
-          onPress={() =>
-            router.canGoBack()
-              ? router.back()
-              : router.navigate(
-                  Routes.practiceResult(summary.session.sessionId),
-                )
-          }
-        />
-      </View>
     </ScreenBody>
   );
 }
+
+const MEASURES_PER_LINE = 4;
+const LINES_PER_PAGE = 8;
 
 function Legend({color, label}: {color: string; label: string}) {
   return (
@@ -166,7 +149,10 @@ function Legend({color, label}: {color: string; label: string}) {
 }
 
 const styles = StyleSheet.create({
-  gap: {gap: Spacing.sm},
+  fill: {flex: 1},
+  top: {gap: Spacing.md},
+  titleBlock: {gap: Spacing.xs},
+  area: {flex: 1, minHeight: 240},
   legend: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -176,11 +162,4 @@ const styles = StyleSheet.create({
   legendItem: {flexDirection: 'row', alignItems: 'center', gap: 6},
   legendNote: {flexShrink: 1},
   ring: {width: 12, height: 12, borderRadius: 6, borderWidth: 2},
-  page: {
-    alignItems: 'center',
-    paddingVertical: Spacing.md,
-    backgroundColor: Colors.sidebar,
-    borderRadius: 12,
-  },
-  footer: {flexDirection: 'row'},
 });

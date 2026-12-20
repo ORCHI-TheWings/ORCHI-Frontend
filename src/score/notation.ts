@@ -126,3 +126,65 @@ export function sectionLetterAt(
   }
   return current;
 }
+
+/** The last p or f marked in the measures before `index` of the play list. */
+export function dynamicBefore(
+  playList: Measure[],
+  byMeasure: Map<string, MusicElement[]>,
+  index: number,
+): 'p' | 'f' | null {
+  for (let i = index - 1; i >= 0; i -= 1) {
+    const marks = (byMeasure.get(playList[i].measureId) ?? [])
+      .filter(e => {
+        const symbol = symbolOf(e);
+        return symbol === 'p' || symbol === 'f';
+      })
+      .sort((a, b) => b.beatOffset - a.beatOffset);
+    const symbol = marks[0] ? symbolOf(marks[0]) : null;
+    if (symbol === 'p' || symbol === 'f') return symbol;
+  }
+  return null;
+}
+
+const CHROMATIC = [
+  'C',
+  'C#',
+  'D',
+  'D#',
+  'E',
+  'F',
+  'F#',
+  'G',
+  'G#',
+  'A',
+  'A#',
+  'B',
+] as const;
+const NATURAL_SEMITONE: Record<string, number> = {
+  C: 0,
+  D: 2,
+  E: 4,
+  F: 5,
+  G: 7,
+  A: 9,
+  B: 11,
+};
+
+/**
+ * The pitch `semitones` away ("C5" + 1 → "C#5"). Accidentals come out as sharps.
+ * TODO(needs confirmation: api-spec §5.12 valuePayload.pitch): sharp or flat spelling after
+ * a correction is not specified.
+ */
+export function shiftPitch(pitch: string, semitones: number): string | null {
+  const match = /^([A-G])(#|b)?(\d)$/.exec(pitch);
+  if (!match) return null;
+  const accidental = match[2] === '#' ? 1 : match[2] === 'b' ? -1 : 0;
+  const midi =
+    (Number(match[3]) + 1) * 12 +
+    NATURAL_SEMITONE[match[1]] +
+    accidental +
+    semitones;
+  const octave = Math.floor(midi / 12) - 1;
+  if (octave < 0 || octave > 9) return null;
+  return `${CHROMATIC[midi % 12]}${octave}`;
+}

@@ -5,7 +5,8 @@ import {
   listComprehensiveFeedbacks,
   listPracticeRuns,
 } from '@/data/practice';
-import {parseReport} from '@/data/report-format';
+import {ApiError} from '@/api/errors';
+import {buildReportView, readServerReport} from '@/data/report-format';
 import {
   getActiveVersion,
   getScore,
@@ -19,7 +20,11 @@ import {parseRangeSnapshot} from '@/data/snapshots';
 export async function loadSessionSummary(sessionId: string) {
   const [session, report] = await Promise.all([
     getPracticeSession(sessionId),
-    getPracticeReport(sessionId),
+    // No report when no run was saved (ended during the count-in): 404 (api-spec §5.18).
+    getPracticeReport(sessionId).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
   ]);
   const version = await getVersion(session.versionId);
   const [score, part, activeVersion, notation, runs] = await Promise.all([
@@ -35,10 +40,17 @@ export async function loadSessionSummary(sessionId: string) {
   const rangeLabel = range
     ? `${number(range.startMeasureId) ?? '?'}–${number(range.endMeasureId) ?? '?'}마디`
     : null;
+  const measures = new Map(notation.measures.map(m => [m.measureId, m]));
+  // The server report (schemaVersion 1) with details from the saved feedback; when there is
+  // no report (404) or it is in another shape, the view computed from the feedback alone.
+  const feedbacks = runs.flatMap(r => r.feedbacks);
+  const view =
+    (report ? readServerReport(report, feedbacks, measures) : null) ??
+    buildReportView(feedbacks, measures);
   return {
     session,
     report,
-    view: parseReport(report),
+    view,
     version,
     // Decision #2: show "최신" / "업데이트됨" instead of version numbers.
     isLatest: activeVersion?.versionId === session.versionId,
@@ -55,14 +67,17 @@ export type RunFeedbacks = {
   feedbacks: Schemas['ComprehensiveFeedback'][];
 };
 
-/** Every run of the session with its per-note feedback, oldest first. */
+/**
+ * Every run of the session with its per-note feedback, oldest first. A failed request is
+ * thrown, not read as "no runs": an empty result would show as a session with 0 judgments.
+ */
 async function loadRuns(sessionId: string): Promise<RunFeedbacks[]> {
-  const runs = await listPracticeRuns(sessionId).catch(() => []);
+  const runs = await listPracticeRuns(sessionId);
   const sorted = [...runs].sort((a, b) => a.runNumber - b.runNumber);
   return Promise.all(
     sorted.map(async run => ({
       run,
-      feedbacks: await listComprehensiveFeedbacks(run.runId).catch(() => []),
+      feedbacks: await listComprehensiveFeedbacks(run.runId),
     })),
   );
 }

@@ -14,6 +14,7 @@ import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Icon} from '@/components/ui/icon';
 import {
+  EmptyView,
   ErrorView,
   LoadingView,
   ScreenBody,
@@ -27,6 +28,7 @@ import {retryProblem} from '@/components/practice/retry';
 import {deletePracticeSession} from '@/data/practice';
 import {
   METRIC_LABELS,
+  metricOfProblem,
   problemLabel,
   type MetricKey,
   type ProblemItem,
@@ -90,18 +92,29 @@ export default function PracticeResultScreen() {
 const METRIC_COLORS: Record<MetricKey, string> = {
   PITCH: JudgmentColors.pitch,
   RHYTHM: JudgmentColors.rhythm,
+  DYNAMICS: JudgmentColors.dynamics,
 };
 
 function Result({summary}: {summary: SessionSummary}) {
-  const {view, score, part, session} = summary;
-  if (!view) {
+  const {view, score, part, session, runs} = summary;
+  if (runs.length === 0) {
     return (
-      <ErrorView message="리포트 형식을 읽을 수 없어요. (리포트 payload 형식 확인 필요)" />
+      <ScreenBody>
+        <View style={styles.titleBlock}>
+          <AppText style={styles.title}>{score.title}</AppText>
+          <AppText style={styles.part}>{part.partName}</AppText>
+          <SessionChips summary={summary} />
+        </View>
+        <EmptyView
+          title="기록된 연주가 없어요"
+          body="예비박이 끝나기 전에 종료해서 판정할 연주가 없어요. 연습시간은 기록에 남아요."
+        />
+      </ScreenBody>
     );
   }
   const worst = (metric: MetricKey) =>
     view.problems
-      .filter(p => p.metricType === metric)
+      .filter(p => metricOfProblem(p.metricType) === metric)
       .sort((a, b) => b.count - a.count)[0];
 
   return (
@@ -113,35 +126,43 @@ function Result({summary}: {summary: SessionSummary}) {
       </View>
 
       <View style={styles.cards}>
-        {(['PITCH', 'RHYTHM'] as MetricKey[]).map(metric => {
-          const summaryOfMetric = view.metrics[metric];
-          const problem = worst(metric);
-          return (
-            <View key={metric} style={styles.card}>
-              <View style={styles.cardLabel}>
-                <View
-                  style={[styles.dot, {backgroundColor: METRIC_COLORS[metric]}]}
-                />
-                <AppText style={styles.cardLabelText}>
-                  {METRIC_LABELS[metric]}
+        {(['PITCH', 'RHYTHM', 'DYNAMICS'] as MetricKey[])
+          // Dynamics only when the part has marks that were judged.
+          .filter(metric => metric !== 'DYNAMICS' || view.metrics.DYNAMICS)
+          .map(metric => {
+            const summaryOfMetric = view.metrics[metric];
+            const problem = worst(metric);
+            return (
+              <View key={metric} style={styles.card}>
+                <View style={styles.cardLabel}>
+                  <View
+                    style={[
+                      styles.dot,
+                      {backgroundColor: METRIC_COLORS[metric]},
+                    ]}
+                  />
+                  <AppText style={styles.cardLabelText}>
+                    {METRIC_LABELS[metric]}
+                  </AppText>
+                </View>
+                <AppText style={styles.cardValue}>
+                  {summaryOfMetric ? percent(summaryOfMetric.withinRatio) : '–'}
                 </AppText>
-              </View>
-              <AppText style={styles.cardValue}>
-                {summaryOfMetric ? percent(summaryOfMetric.withinRatio) : '–'}
-              </AppText>
-              <AppText variant="caption">
-                {summaryOfMetric ? '기준 안에 들었어요' : '판정한 음이 없어요'}
-              </AppText>
-              <View style={styles.cardFooter}>
                 <AppText variant="caption">
-                  {problem
-                    ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
-                    : '기록된 문제 없음'}
+                  {summaryOfMetric
+                    ? '기준 안에 들었어요'
+                    : '판정한 음이 없어요'}
                 </AppText>
+                <View style={styles.cardFooter}>
+                  <AppText variant="caption">
+                    {problem
+                      ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
+                      : '기록된 문제 없음'}
+                  </AppText>
+                </View>
               </View>
-            </View>
-          );
-        })}
+            );
+          })}
       </View>
 
       <View style={styles.coverage}>
@@ -152,7 +173,8 @@ function Result({summary}: {summary: SessionSummary}) {
       <Section
         title={`문제 마디 ${view.problems.length}`}
         right={
-          view.problems.length > 0 ? (
+          // The whole part with the wrong notes marked, even when nothing went wrong.
+          runs.length > 0 ? (
             <Pressable
               accessibilityRole="link"
               onPress={() =>
@@ -242,7 +264,10 @@ function ProblemList({
                   <View
                     style={[
                       styles.dot,
-                      {backgroundColor: METRIC_COLORS[problem.metricType]},
+                      {
+                        backgroundColor:
+                          METRIC_COLORS[metricOfProblem(problem.metricType)],
+                      },
                     ]}
                   />
                   <AppText style={styles.problemText}>

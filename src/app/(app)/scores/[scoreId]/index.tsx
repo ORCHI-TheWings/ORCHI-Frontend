@@ -15,6 +15,7 @@ import {ApiError, errorMessage} from '@/api/errors';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {OriginalPages} from '@/components/score/original-pages';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
+import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
 import {PartTabs, SwitchToggle} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
@@ -166,6 +167,7 @@ function Viewer({
   onReloadFiles: () => void;
 }) {
   const [showNotes, setShowNotes] = useState(true);
+  const [pdfOpen, setPdfOpen] = useState(false);
   // Without recognized measures (still reading, or reading failed) the originals are all
   // there is to show.
   const [mode, setMode] = useState<'score' | 'original'>(
@@ -263,6 +265,7 @@ function Viewer({
           <View style={styles.actions}>
             {/* TODO(needs confirmation: api-spec §1.4 MANAGER): no permission field on the
                 score, so 편집 is shown to everyone and the server decides. */}
+            <Button label="PDF" onPress={() => setPdfOpen(true)} />
             <Button
               label="편집"
               onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
@@ -402,6 +405,12 @@ function Viewer({
           />
         ) : null}
       </View>
+      <PdfExportDialog
+        visible={pdfOpen}
+        onClose={() => setPdfOpen(false)}
+        scoreTitle={score.title}
+        version={version}
+      />
     </View>
   );
 }

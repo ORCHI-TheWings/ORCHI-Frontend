@@ -1,9 +1,14 @@
-/** What the mock server does on `POST /practice-sessions/{id}/end`: build the report. */
+/**
+ * What the mock server does on `POST /practice-sessions/{id}/end`: build the report in the
+ * backend's schemaVersion 1 shape (see src/data/report-format.ts).
+ */
 import type {Schemas} from '@/api/client';
-import type {MetricKey, ProblemItem} from '@/data/report-format';
 
 type Feedback = Schemas['ComprehensiveFeedback'];
 type Measure = Schemas['Measure'];
+
+const isProblem = (status: Schemas['JudgmentStatus']) =>
+  status === 'OUT_OF_RANGE' || status === 'MISSED';
 
 export function buildReportPayloads(
   feedbacks: Feedback[],
@@ -12,68 +17,60 @@ export function buildReportPayloads(
   Schemas['PracticeReport'],
   'coveragePayload' | 'summaryPayload' | 'problemRanges'
 > {
-  const evaluated = feedbacks.filter(f => f.judgmentStatus !== 'NOT_EVALUATED');
-  const total = evaluated.length || 1;
-  const isJudged = (f: Feedback) =>
-    f.judgmentStatus === 'WITHIN' ||
-    f.judgmentStatus === 'OUT_OF_RANGE' ||
-    f.judgmentStatus === 'MISSED';
-  const judged = evaluated.filter(isJudged).length;
-  const deferred = evaluated.filter(
-    f => f.judgmentStatus === 'DEFERRED',
-  ).length;
-  const unsupported = evaluated.filter(
-    f => f.judgmentStatus === 'UNSUPPORTED',
-  ).length;
-
-  const metrics: Record<string, {withinRatio: number; judgedCount: number}> =
-    {};
-  for (const metric of ['PITCH', 'RHYTHM'] as MetricKey[]) {
-    const list = evaluated.filter(f => f.metricType === metric && isJudged(f));
-    if (list.length === 0) continue;
-    const within = list.filter(f => f.judgmentStatus === 'WITHIN').length;
-    metrics[metric] = {
-      withinRatio: within / list.length,
-      judgedCount: list.length,
-    };
+  const byMetricType: Record<string, Record<string, number>> = {};
+  for (const f of feedbacks) {
+    const counts = (byMetricType[f.metricType] ??= {});
+    counts[f.judgmentStatus] = (counts[f.judgmentStatus] ?? 0) + 1;
   }
+  const confidences = feedbacks
+    .filter(f => f.judgmentStatus !== 'NOT_EVALUATED')
+    .map(f => f.confidence);
 
-  const problems = new Map<string, ProblemItem & {order: number}>();
-  for (const f of evaluated) {
-    if (f.judgmentStatus !== 'OUT_OF_RANGE' && f.judgmentStatus !== 'MISSED') {
-      continue;
-    }
-    if (f.metricType !== 'PITCH' && f.metricType !== 'RHYTHM') continue;
-    const measure = measures.get(f.measureId);
-    if (!measure) continue;
-    const key = `${f.measureId}|${f.metricType}`;
-    const direction = f.observationPayload.direction;
-    const existing = problems.get(key);
-    if (existing) {
-      existing.count += 1;
+  const ordered = [...measures.values()].sort(
+    (a, b) => a.playOrder - b.playOrder,
+  );
+  const evaluated = new Set(
+    feedbacks
+      .filter(f => f.judgmentStatus !== 'NOT_EVALUATED')
+      .map(f => f.measureId),
+  );
+  const problem = new Set(
+    feedbacks.filter(f => isProblem(f.judgmentStatus)).map(f => f.measureId),
+  );
+
+  // Neighbouring problem measures make one range.
+  const ranges: {fromMeasureId: string; toMeasureId: string}[] = [];
+  let open: {fromMeasureId: string; toMeasureId: string} | null = null;
+  for (const m of ordered) {
+    if (problem.has(m.measureId)) {
+      if (open) open.toMeasureId = m.measureId;
+      else {
+        open = {fromMeasureId: m.measureId, toMeasureId: m.measureId};
+        ranges.push(open);
+      }
     } else {
-      problems.set(key, {
-        measureId: f.measureId,
-        displayNumber: measure.displayNumber,
-        metricType: f.metricType,
-        count: 1,
-        direction:
-          direction === 'LATE' || direction === 'EARLY' ? direction : undefined,
-        order: measure.playOrder,
-      });
+      open = null;
     }
   }
-  const items = [...problems.values()]
-    .sort((a, b) => a.order - b.order)
-    .map(({order: _order, ...item}) => item);
 
   return {
     coveragePayload: {
-      judged: judged / total,
-      deferred: deferred / total,
-      unsupported: unsupported / total,
+      schemaVersion: 1,
+      evaluatedMeasureIds: ordered
+        .filter(m => evaluated.has(m.measureId))
+        .map(m => m.measureId),
+      unevaluatedMeasureIds: ordered
+        .filter(m => !evaluated.has(m.measureId))
+        .map(m => m.measureId),
     },
-    summaryPayload: {metrics},
-    problemRanges: {items},
+    summaryPayload: {
+      schemaVersion: 1,
+      byMetricType,
+      averageConfidence:
+        confidences.length > 0
+          ? confidences.reduce((a, b) => a + b, 0) / confidences.length
+          : null,
+    },
+    problemRanges: {schemaVersion: 1, ranges},
   };
 }

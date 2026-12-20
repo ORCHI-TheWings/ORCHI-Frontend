@@ -36,8 +36,8 @@ export type MeasureBadge =
 /** A wrong note during practice: thin colored ring plus a direction symbol. */
 export type NoteMark = {
   kind: keyof typeof JudgmentColors;
-  /** HIGH/LOW for pitch, EARLY/LATE for rhythm. */
-  direction?: 'HIGH' | 'LOW' | 'EARLY' | 'LATE';
+  /** HIGH/LOW for pitch, EARLY/LATE for the start, LONG/SHORT for the end. */
+  direction?: 'HIGH' | 'LOW' | 'EARLY' | 'LATE' | 'LONG' | 'SHORT';
 };
 
 const NOTE_MARK_SYMBOL = {
@@ -45,6 +45,8 @@ const NOTE_MARK_SYMBOL = {
   LOW: '↓',
   EARLY: '←',
   LATE: '→',
+  LONG: '⇥',
+  SHORT: '⇤',
 } as const;
 
 export type MeasureMarks = {
@@ -314,9 +316,11 @@ function StaffSystemImpl({
         const symbol =
           mark.kind === 'entry'
             ? '✕'
-            : mark.direction
-              ? NOTE_MARK_SYMBOL[mark.direction]
-              : null;
+            : mark.kind === 'uncertain'
+              ? '?'
+              : mark.direction
+                ? NOTE_MARK_SYMBOL[mark.direction]
+                : null;
         nodes.push(
           <Ellipse
             key={`${element.elementId}-mark`}

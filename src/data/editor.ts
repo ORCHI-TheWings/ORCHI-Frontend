@@ -126,6 +126,20 @@ export function createSymbolElement(
   );
 }
 
+/** Corrects a recognized note or rest (READ-008). The server marks it CORRECTED. */
+export function correctMusicElement(
+  elementId: string,
+  body: S['MusicElementUpdateRequest'],
+): Promise<S['MusicElement']> {
+  if (USE_MOCKS) return mock.correctMusicElement(elementId, body);
+  return unwrap(
+    api.PATCH('/music-elements/{elementId}', {
+      params: {path: {elementId}},
+      body,
+    }),
+  );
+}
+
 export async function deleteMusicElement(elementId: string): Promise<void> {
   if (USE_MOCKS) return mock.deleteMusicElement(elementId);
   await unwrap(

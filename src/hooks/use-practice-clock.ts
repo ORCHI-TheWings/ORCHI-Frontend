@@ -6,10 +6,8 @@ import {AppState} from 'react-native';
  * Playback clock for the practice screen. Moves the current measure at the session BPM
  * (count-in, loop, jumps) and reports each finished measure, with when it ran, to the
  * analyzer. Stops when the
- * app goes to the background or the screen loses focus.
- *
- * TODO(needs confirmation: plan.md bundle 0): drive accompaniment playback from this clock
- * once the audio library is chosen.
+ * app goes to the background or the screen loses focus. The accompaniment reads timeline()
+ * to schedule its notes on the same time base.
  */
 
 export const BEATS_PER_MEASURE = 4; // TODO(needs confirmation: DEC-04): time signatures.
@@ -37,6 +35,21 @@ export type MeasureSpan = {
   endMs: number;
   /** Paused partway: the notes did not sound at their expected times. */
   interrupted: boolean;
+};
+
+/**
+ * Where the clock stands, for scheduling sound ahead of time. `epoch` changes whenever the
+ * timing jumps (play, pause, jump, restart); sound planned under an older epoch is dropped.
+ */
+export type ClockTimeline = {
+  status: ClockStatus;
+  epoch: number;
+  index: number;
+  /** performance.now() at the start of the count-in (countIn) or of measure `index`. */
+  anchorMs: number;
+  measureMs: number;
+  measureCount: number;
+  loop: boolean;
 };
 
 type Callbacks = {
@@ -70,6 +83,7 @@ export function usePracticeClock(options: {
     anchorMs: 0,
     pausedAtMs: null as number | null,
     interrupted: false,
+    epoch: 0,
   });
   const [state, setState] = useState<ClockState>(() => toState());
 
@@ -97,6 +111,7 @@ export function usePracticeClock(options: {
   const setStatus = useCallback(
     (status: ClockStatus) => {
       engine.current.status = status;
+      engine.current.epoch += 1;
       publish();
     },
     [publish],
@@ -245,10 +260,53 @@ export function usePracticeClock(options: {
         e.status = 'playing';
         e.runStartedAt = new Date();
       }
+      e.epoch += 1;
       publish();
     },
     [measureCount, publish],
   );
 
-  return {state, play, pause, restart, jumpTo};
+  const timeline = useCallback(
+    (): ClockTimeline => ({
+      status: engine.current.status,
+      epoch: engine.current.epoch,
+      index: engine.current.index,
+      anchorMs: engine.current.anchorMs,
+      measureMs: (60_000 / Math.max(1, bpm)) * BEATS_PER_MEASURE,
+      measureCount,
+      loop,
+    }),
+    [bpm, measureCount, loop],
+  );
+
+  /**
+   * The measure being played right now and how far into it, for judging the notes already
+   * played when the practice ends midway. Null unless playing or paused in a measure.
+   */
+  const currentMeasure = useCallback((): {
+    index: number;
+    runNumber: number;
+    span: MeasureSpan;
+  } | null => {
+    const e = engine.current;
+    if (e.status !== 'playing' && e.status !== 'paused') return null;
+    if (e.countInSub > 0) return null;
+    const until =
+      e.status === 'paused'
+        ? (e.pausedAtMs ?? performance.now())
+        : performance.now();
+    if (until <= e.anchorMs) return null;
+    return {
+      index: e.index,
+      runNumber: e.runNumber,
+      // A pause right before ending is the stop itself, not a break inside the measure.
+      span: {
+        startMs: e.anchorMs,
+        endMs: until,
+        interrupted: e.status === 'playing' && e.interrupted,
+      },
+    };
+  }, []);
+
+  return {state, play, pause, restart, jumpTo, currentMeasure, timeline};
 }
