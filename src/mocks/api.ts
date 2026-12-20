@@ -16,6 +16,7 @@ import {
   mockScores,
   mockVersions,
 } from '@/mocks/fixtures';
+import * as groupMocks from '@/mocks/groups';
 import {buildReportPayloads} from '@/mocks/report-builder';
 import {judgeMeasure} from '@/mocks/simulated-analyzer';
 import {toRangeSnapshot} from '@/data/snapshots';
@@ -301,6 +302,15 @@ export function listUserPracticeSessions(): Promise<S['PracticeSessionPage']> {
   });
 }
 
+export function deletePracticeSession(sessionId: string): Promise<void> {
+  if (!sessions.has(sessionId)) return notFound();
+  sessions.delete(sessionId);
+  for (const run of runs.get(sessionId) ?? []) feedbacks.delete(run.runId);
+  runs.delete(sessionId);
+  reports.delete(sessionId);
+  return delay(undefined);
+}
+
 export function getPracticeReport(
   sessionId: string,
 ): Promise<S['PracticeReport']> {
@@ -348,6 +358,16 @@ export function createScoreVersion(
     uncertainElementCount: 0,
   };
   mockVersions.push(draft);
+  // A derived version copies the base version's file rows (api-spec §5.8 E-13).
+  const baseFiles = body.baseVersionId
+    ? scoreFiles.get(body.baseVersionId)
+    : undefined;
+  if (baseFiles) {
+    scoreFiles.set(
+      draft.versionId,
+      baseFiles.map(f => ({...f, versionId: draft.versionId})),
+    );
+  }
   return delay(draft);
 }
 
@@ -489,6 +509,22 @@ export function createAnnouncement(
   return delay(announcement);
 }
 
+export function getAnnouncement(
+  announcementId: string,
+): Promise<S['Announcement']> {
+  const found = announcements.find(a => a.announcementId === announcementId);
+  return found ? delay(found) : notFound();
+}
+
+export function deleteAnnouncement(announcementId: string): Promise<void> {
+  const index = announcements.findIndex(
+    a => a.announcementId === announcementId,
+  );
+  if (index < 0) return notFound();
+  announcements.splice(index, 1);
+  return delay(undefined);
+}
+
 export function groupMemberCount(groupId: string): Promise<number> {
   return delay(mockGroupMemberCount[groupId] ?? 0);
 }
@@ -594,3 +630,169 @@ seedSession({
   minutes: 25,
   runCount: 1,
 });
+
+// ---- upload ----------------------------------------------------------------
+
+const RECOGNITION_QUEUED_MS = 1500;
+const RECOGNITION_RUNNING_MS = 6000;
+const jobs = new Map<string, {job: S['ProcessingJob']; startedAt: number}>();
+let uploadCount = 0;
+
+export async function createScore(
+  groupId: string,
+  body: S['ScoreCreateRequest'],
+): Promise<S['Score']> {
+  uploadCount += 1;
+  const group = await groupMocks.getGroup(groupId).catch(() => null);
+  const score: S['UserScoreItem'] = {
+    scoreId: `mock-score-up${uploadCount}`,
+    groupId,
+    title: body.title,
+    songTitle: body.songTitle,
+    sourceType: body.sourceType,
+    group: {groupId, name: group?.name ?? ''},
+  };
+  mockScores.unshift(score);
+  const {group: _group, ...rest} = score;
+  return delay(rest);
+}
+
+export function createScorePart(
+  scoreId: string,
+  body: S['ScorePartCreateRequest'],
+): Promise<S['ScorePart']> {
+  const index = mockScoreParts.filter(p => p.scoreId === scoreId).length + 1;
+  const part: S['ScorePart'] = {
+    scorePartId: `mock-part-${scoreId.replace(/^mock-score-/, '')}-p${index}`,
+    scoreId,
+    instrumentId: body.instrumentId ?? null,
+    partName: body.partName,
+  };
+  mockScoreParts.push(part);
+  return delay(part);
+}
+
+export function createFirstVersion(
+  scoreId: string,
+): Promise<S['ScoreVersion']> {
+  const version: S['ScoreVersion'] = {
+    versionId: `mock-version-${scoreId.replace(/^mock-score-/, '')}-1`,
+    scoreId,
+    baseVersionId: null,
+    createdBy: mockUserId,
+    publishedBy: null,
+    versionStatus: 'DRAFT',
+    createdAt: new Date().toISOString(),
+    changeSummary: '',
+    readiness: null,
+    uncertainElementCount: null,
+  };
+  mockVersions.push(version);
+  return delay(version);
+}
+
+export function requestUploadUrls(
+  versionId: string,
+  items: S['ScoreFileUploadUrlRequestItem'][],
+): Promise<S['ScoreFileUploadUrl'][]> {
+  const expiresAt = new Date(Date.now() + 15 * 60_000).toISOString();
+  return delay(
+    items.map(item => ({
+      uploadUrl: `https://mock-storage.invalid/${versionId}/${item.fileOrder}`,
+      objectKey: `uploads/${versionId}/${mockUserId}/${item.fileOrder}`,
+      expiresAt,
+    })),
+  );
+}
+
+/** Local file URIs "uploaded" to mock storage, by `${versionId}/${fileOrder}`. */
+const storedUris = new Map<string, string>();
+/** Registered original files per version. */
+const scoreFiles = new Map<string, S['ScoreFile'][]>();
+
+/** Mock storage accepts every PUT after a short wait and keeps the local URI to show later. */
+export function putToStorage(uploadUrl: string, uri: string): Promise<void> {
+  storedUris.set(uploadUrl.replace('https://mock-storage.invalid/', ''), uri);
+  return new Promise(resolve => setTimeout(resolve, 400));
+}
+
+export function listScoreFiles(versionId: string): Promise<S['ScoreFile'][]> {
+  return delay(scoreFiles.get(versionId) ?? []);
+}
+
+export function registerFiles(
+  versionId: string,
+  items: S['ScoreFileCreateRequestItem'][],
+): Promise<S['ScoreFile'][]> {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  setReadiness(versionId, 'RECOGNIZING', null);
+  const now = new Date().toISOString();
+  const job: S['ProcessingJob'] = {
+    jobId: `mock-job-${versionId}`,
+    jobType: 'RECOGNITION',
+    versionId,
+    status: 'QUEUED',
+    attempt: 1,
+    requestedBy: null,
+    requestedAt: now,
+    workerVersion: 'mock',
+  };
+  jobs.set(job.jobId, {job, startedAt: Date.now()});
+  const expires = new Date(Date.now() + 24 * 3600_000).toISOString();
+  const files: S['ScoreFile'][] = items.map(item => ({
+    fileId: `mock-file-${versionId}-${item.fileOrder}`,
+    versionId,
+    fileUri: item.objectKey,
+    fileType: item.fileType,
+    fileOrder: item.fileOrder,
+    downloadUrl:
+      storedUris.get(`${versionId}/${item.fileOrder}`) ??
+      `https://mock-storage.invalid/${item.objectKey}`,
+    downloadUrlExpiresAt: expires,
+  }));
+  scoreFiles.set(versionId, files);
+  return delay(files);
+}
+
+/** readiness is a server-computed read model; the mock store replaces the row. */
+function setReadiness(
+  versionId: string,
+  readiness: S['Readiness'],
+  uncertainElementCount: number | null,
+) {
+  const index = mockVersions.findIndex(v => v.versionId === versionId);
+  if (index < 0) return;
+  mockVersions[index] = {
+    ...mockVersions[index],
+    readiness,
+    uncertainElementCount,
+  };
+}
+
+function advanceJob(entry: {job: S['ProcessingJob']; startedAt: number}) {
+  const elapsed = Date.now() - entry.startedAt;
+  const status: S['JobStatus'] =
+    elapsed < RECOGNITION_QUEUED_MS
+      ? 'QUEUED'
+      : elapsed < RECOGNITION_RUNNING_MS
+        ? 'RUNNING'
+        : 'SUCCEEDED';
+  entry.job = {...entry.job, status};
+  if (status === 'SUCCEEDED') {
+    setReadiness(entry.job.versionId, 'READY', 0);
+  }
+  return entry.job;
+}
+
+export function findRecognitionJob(
+  versionId: string,
+): Promise<S['ProcessingJob'] | null> {
+  const entry = jobs.get(`mock-job-${versionId}`);
+  return delay(entry ? advanceJob(entry) : null);
+}
+
+export function getProcessingJob(jobId: string): Promise<S['ProcessingJob']> {
+  const entry = jobs.get(jobId);
+  return entry ? delay(advanceJob(entry)) : notFound();
+}

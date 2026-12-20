@@ -32,7 +32,14 @@
           "imageWidth": 120
         }
       ],
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "악보 사진을 올리려면 사진 보관함에 접근해야 해요.",
+          "cameraPermission": "악보를 찍어서 올리려면 카메라가 필요해요."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

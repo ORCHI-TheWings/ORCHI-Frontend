@@ -48,6 +48,35 @@ export async function listVersions(
   return page.content;
 }
 
+/**
+ * False when every version of a never-published score was discarded: there is nothing left to
+ * open, so lists hide it. Members can't list versions; then the score is kept.
+ */
+export async function hasOpenVersion(scoreId: string): Promise<boolean> {
+  const versions = await listVersions(scoreId).catch(() => null);
+  if (!versions || versions.length === 0) return true;
+  return versions.some(v => v.versionStatus !== 'DISCARDED');
+}
+
+/** Original pages of a version, in page order, with short-lived download URLs. */
+export async function listScoreFiles(
+  versionId: string,
+): Promise<S['ScoreFile'][]> {
+  const files = USE_MOCKS
+    ? await mock.listScoreFiles(versionId)
+    : await unwrap(
+        api.GET('/score-versions/{versionId}/score-files', {
+          params: {path: {versionId}},
+        }),
+      );
+  return [...files].sort((a, b) => a.fileOrder - b.fileOrder);
+}
+
+/** Re-reads one file for a fresh download URL (the old one expires). */
+export function getScoreFile(fileId: string): Promise<S['ScoreFile']> {
+  return unwrap(api.GET('/score-files/{fileId}', {params: {path: {fileId}}}));
+}
+
 export function getVersion(versionId: string): Promise<S['ScoreVersion']> {
   if (USE_MOCKS) return mock.getVersion(versionId);
   return unwrap(
