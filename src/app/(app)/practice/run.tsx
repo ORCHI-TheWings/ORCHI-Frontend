@@ -124,6 +124,11 @@ async function loadPractice(sessionId: string) {
   };
 }
 
+/** The wall-clock time of a performance.now() reading (the clock's spans use the latter). */
+function wallClockAt(perfMs: number): Date {
+  return new Date(Date.now() - (performance.now() - perfMs));
+}
+
 /** How long a count-in click rings in the microphone after its beat. */
 const CLICK_RING_MS = 150;
 
@@ -329,7 +334,7 @@ function PracticeRun({
     callbacks: {
       onCountInDone: (startMs, endMs) => {
         // The run starts with its first measure, so stopping early still saves it.
-        runStartedAt.current = new Date();
+        runStartedAt.current = wallClockAt(endMs);
         // The player waits during the count-in: its quietest frames are the room's level.
         // The clicks come out of the speaker too, so the moments right after each beat are
         // left out.
@@ -342,7 +347,10 @@ function PracticeRun({
         }
       },
       onMeasureDone: (index, runNumber, span) => {
-        if (!runStartedAt.current) runStartedAt.current = new Date();
+        // A jump during the count-in skips onCountInDone: the run began with this measure,
+        // not when it ended.
+        if (!runStartedAt.current)
+          runStartedAt.current = wallClockAt(span.startMs);
         judgeMeasure(index, runNumber, span);
       },
       onRunFinished: (runNumber, startedAt, endedAt) => {
@@ -482,6 +490,9 @@ function PracticeRun({
     // Judge the notes already played in the unfinished measure before stopping the clock.
     const partial = clock.currentMeasure();
     clock.pause();
+    if (partial && !runStartedAt.current) {
+      runStartedAt.current = wallClockAt(partial.span.startMs);
+    }
     if (partial && runStartedAt.current) {
       judgeMeasure(partial.index, partial.runNumber, partial.span, true);
     }

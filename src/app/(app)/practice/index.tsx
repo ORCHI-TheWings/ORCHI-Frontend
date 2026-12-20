@@ -2,7 +2,8 @@ import {router} from 'expo-router';
 import {useState} from 'react';
 import {View} from 'react-native';
 
-import {errorMessage} from '@/api/errors';
+import type {Schemas} from '@/api/client';
+import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
@@ -19,6 +20,7 @@ import {Routes} from '@/constants/routes';
 import {createPracticeSession} from '@/data/practice';
 import {loadPracticeList, type PracticeListItem} from '@/data/practice-list';
 import {VERSION_NOT_READY_MESSAGE} from '@/data/scores';
+import {useRetryBody} from '@/hooks/use-retry-body';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay, nowIso} from '@/lib/format';
 import {uuidv7} from '@/lib/uuid';
@@ -35,6 +37,7 @@ export default function PracticeListScreen() {
   );
   useReloadOnFocus(reload);
   const [startingKey, setStartingKey] = useState<string | null>(null);
+  const retryBody = useRetryBody<Schemas['PracticeSessionCreateRequest']>();
   const [startError, setStartError] = useState<string | null>(null);
 
   const startAgain = async (item: PracticeListItem) => {
@@ -48,9 +51,8 @@ export default function PracticeListScreen() {
     setStartingKey(session.sessionId);
     setStartError(null);
     try {
-      const sessionId = uuidv7();
-      await createPracticeSession(user.userId, {
-        sessionId,
+      const body = retryBody.bodyFor(session.sessionId, () => ({
+        sessionId: uuidv7(),
         versionId: session.versionId,
         scorePartId: session.scorePartId,
         rangeSnapshot: session.rangeSnapshot,
@@ -58,10 +60,14 @@ export default function PracticeListScreen() {
         judgmentSnapshot: session.judgmentSnapshot,
         accompanimentSnapshot: session.accompanimentSnapshot,
         startedAt: nowIso(),
-      });
+      }));
+      await createPracticeSession(user.userId, body);
+      retryBody.done();
       setStartingKey(null);
-      router.push(Routes.practiceRun(sessionId));
+      router.push(Routes.practiceRun(body.sessionId));
     } catch (e) {
+      // Only an unanswered request is resent as is; a refusal needs a new attempt.
+      if (e instanceof ApiError) retryBody.done();
       setStartError(
         errorMessage(e, {
           byCode: {VERSION_NOT_READY: VERSION_NOT_READY_MESSAGE},

@@ -2,7 +2,8 @@ import {router, useLocalSearchParams} from 'expo-router';
 import {useMemo, useState} from 'react';
 import {StyleSheet, View, type StyleProp, type ViewStyle} from 'react-native';
 
-import {errorMessage} from '@/api/errors';
+import type {Schemas} from '@/api/client';
+import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
@@ -40,6 +41,7 @@ import {
   toRangeSnapshot,
   type RangeMode,
 } from '@/data/snapshots';
+import {useRetryBody} from '@/hooks/use-retry-body';
 import {useAsync} from '@/hooks/use-async';
 import {nowIso} from '@/lib/format';
 import {uuidv7} from '@/lib/uuid';
@@ -159,6 +161,7 @@ export default function PracticeSetupScreen() {
   );
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const retryBody = useRetryBody<Schemas['PracticeSessionCreateRequest']>();
 
   if (scores.loading || (scoreId && base.loading && !base.data)) {
     return (
@@ -246,9 +249,7 @@ export default function PracticeSetupScreen() {
     setSubmitting(true);
     setError(null);
     try {
-      const sessionId = uuidv7();
-      await createPracticeSession(user.userId, {
-        sessionId,
+      const settings = {
         versionId: version.versionId,
         scorePartId: partId,
         rangeSnapshot: toRangeSnapshot({
@@ -266,11 +267,19 @@ export default function PracticeSetupScreen() {
           enabled: chosenAccompaniments.length > 0,
           accompanimentIds: chosenAccompaniments.map(a => a.accompanimentId),
         }),
+      };
+      const body = retryBody.bodyFor(JSON.stringify(settings), () => ({
+        ...settings,
+        sessionId: uuidv7(),
         startedAt: nowIso(),
-      });
+      }));
+      await createPracticeSession(user.userId, body);
+      retryBody.done();
       setSubmitting(false);
-      router.push(Routes.practiceRun(sessionId));
+      router.push(Routes.practiceRun(body.sessionId));
     } catch (e) {
+      // Only an unanswered request is resent as is; a refusal needs a new attempt.
+      if (e instanceof ApiError) retryBody.done();
       setError(
         errorMessage(e, {
           byCode: {VERSION_NOT_READY: VERSION_NOT_READY_MESSAGE},
