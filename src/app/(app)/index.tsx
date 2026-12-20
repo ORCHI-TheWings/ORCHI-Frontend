@@ -190,6 +190,7 @@ export default function HomeScreen() {
   );
   useReloadOnFocus(stats.reload);
   useReloadOnFocus(scores.reload);
+  useReloadOnFocus(managed.reload);
   useReloadOnFocus(announcements.reload);
   useReloadOnFocus(recent.reload);
 
@@ -285,7 +286,10 @@ export default function HomeScreen() {
           ) : scores.error ? (
             <ErrorView
               message={errorMessage(scores.error)}
-              onRetry={scores.reload}
+              onRetry={() => {
+                scores.reload();
+                managed.reload();
+              }}
             />
           ) : scores.data && scores.data.length === 0 ? (
             <EmptyView title="아직 악보가 없어요" />
@@ -295,7 +299,10 @@ export default function HomeScreen() {
                 <ScoreRow
                   key={item.score.scoreId}
                   item={item}
-                  canEdit={managed.data?.has(item.score.groupId) ?? false}
+                  canEdit={
+                    !managed.loading &&
+                    (managed.data?.has(item.score.groupId) ?? false)
+                  }
                 />
               ))}
             </View>

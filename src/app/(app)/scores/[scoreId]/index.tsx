@@ -42,7 +42,7 @@ import {
   listScoreParts,
   loadPartNotation,
 } from '@/data/scores';
-import {useAsync} from '@/hooks/use-async';
+import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay} from '@/lib/format';
 import {
   readMemo,
@@ -98,14 +98,19 @@ export default function ScoreViewerScreen() {
         selectedPartId ?? '',
       ),
   );
-  // 편집 only for a MANAGER of the score's group; hidden while unknown or on failure (the
-  // server still checks).
+  // 편집 only for a MANAGER of the score's group; hidden while unknown, while rechecking (focus,
+  // retry) or on failure (the server still checks).
   const groupId = base.data?.score.groupId;
   const managed = useAsync(
     groupId ? `viewer-manager|${user.userId}|${groupId}` : null,
     () => manageableScoreGroups(user.userId, [groupId ?? '']),
   );
-  const canEdit = !!groupId && !!managed.data?.has(groupId);
+  useReloadOnFocus(managed.reload);
+  const canEdit = !!groupId && !managed.loading && !!managed.data?.has(groupId);
+  const reloadBase = () => {
+    base.reload();
+    managed.reload();
+  };
 
   if (base.data && !base.data.version) {
     const {score} = base.data;
@@ -142,6 +147,7 @@ export default function ScoreViewerScreen() {
         onRetry={() => {
           base.reload();
           notation.reload();
+          managed.reload();
         }}
       />
     );
@@ -154,7 +160,7 @@ export default function ScoreViewerScreen() {
       onPartChange={setPartId}
       measures={notation.data.measures}
       elements={notation.data.elements}
-      onReloadFiles={base.reload}
+      onReloadFiles={reloadBase}
       canEdit={canEdit}
     />
   );

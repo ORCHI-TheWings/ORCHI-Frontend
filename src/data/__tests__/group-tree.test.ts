@@ -287,6 +287,190 @@ describe('loadSubtree', () => {
     });
     expect(mockListGroupMemberships).toHaveBeenCalledTimes(4);
   });
+
+  it('falls back to direct count for grandchild and ancestors on grandchild membership rejection while keeping sibling subtree inclusive', async () => {
+    const root = makeGroup('root', null, 'root', '오케스트라');
+    const child1 = makeGroup('c1', 'root', 'root', '목관');
+    const grandchild1 = makeGroup('gc1', 'c1', 'root', '플루트');
+    const child2 = makeGroup('c2', 'root', 'root', '현악');
+    const grandchild2 = makeGroup('gc2', 'c2', 'root', '바이올린');
+
+    setupFakes({
+      subGroups: {
+        root: [child1, child2],
+        c1: [grandchild1],
+        gc1: [],
+        c2: [grandchild2],
+        gc2: [],
+      },
+      membershipsByGroup: {
+        root: [makeMembership('m1', 'u1', 'root', 'root', 'LEADER')],
+        c1: [makeMembership('m2', 'u2', 'c1', 'root')],
+        c2: [makeMembership('m3', 'u3', 'c2', 'root')],
+        gc2: [makeMembership('m4', 'u4', 'gc2', 'root')],
+      },
+    });
+    mockListGroupMemberships.mockImplementation(async id => {
+      if (id === 'gc1') throw new Error('gc1 membership forbidden');
+      const map: Record<string, Membership[]> = {
+        root: [makeMembership('m1', 'u1', 'root', 'root', 'LEADER')],
+        c1: [makeMembership('m2', 'u2', 'c1', 'root')],
+        c2: [makeMembership('m3', 'u3', 'c2', 'root')],
+        gc2: [makeMembership('m4', 'u4', 'gc2', 'root')],
+      };
+      const memberships = map[id] ?? [];
+      return {memberships, total: memberships.length};
+    });
+
+    const rows = await loadSubtree(root, [], true);
+
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toMatchObject({
+      group: root,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 2,
+    });
+    expect(rows[1]).toMatchObject({
+      group: child1,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 1,
+    });
+    expect(rows[2]).toMatchObject({
+      group: grandchild1,
+      memberCount: 0,
+      directMemberCount: 0,
+      childCount: 0,
+    });
+    expect(rows[3]).toMatchObject({
+      group: child2,
+      memberCount: 2,
+      directMemberCount: 1,
+      childCount: 1,
+    });
+    expect(rows[4]).toMatchObject({
+      group: grandchild2,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 0,
+    });
+  });
+
+  it('propagates incomplete state through ancestors on child listSubGroups rejection while keeping sibling subtree inclusive', async () => {
+    const root = makeGroup('root', null, 'root', '오케스트라');
+    const child1 = makeGroup('c1', 'root', 'root', '목관');
+    const child2 = makeGroup('c2', 'root', 'root', '현악');
+    const grandchild2 = makeGroup('gc2', 'c2', 'root', '바이올린');
+
+    setupFakes({
+      membershipsByGroup: {
+        root: [makeMembership('m1', 'u1', 'root', 'root', 'LEADER')],
+        c1: [makeMembership('m2', 'u2', 'c1', 'root')],
+        c2: [makeMembership('m3', 'u3', 'c2', 'root')],
+        gc2: [makeMembership('m4', 'u4', 'gc2', 'root')],
+      },
+    });
+    mockListSubGroups.mockImplementation(async id => {
+      if (id === 'root') return [child1, child2];
+      if (id === 'c1') throw new Error('c1 listSubGroups forbidden');
+      if (id === 'c2') return [grandchild2];
+      return [];
+    });
+
+    const rows = await loadSubtree(root, [], true);
+
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toMatchObject({
+      group: root,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 2,
+    });
+    expect(rows[1]).toMatchObject({
+      group: child1,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 0,
+    });
+    expect(rows[2]).toMatchObject({
+      group: child2,
+      memberCount: 2,
+      directMemberCount: 1,
+      childCount: 1,
+    });
+    expect(rows[3]).toMatchObject({
+      group: grandchild2,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 0,
+    });
+  });
+
+  it('keeps inclusive counts across all levels when the entire subtree is readable', async () => {
+    const root = makeGroup('root', null, 'root', '오케스트라');
+    const child1 = makeGroup('c1', 'root', 'root', '목관');
+    const grandchild1 = makeGroup('gc1', 'c1', 'root', '플루트');
+    const child2 = makeGroup('c2', 'root', 'root', '현악');
+    const grandchild2 = makeGroup('gc2', 'c2', 'root', '바이올린');
+
+    setupFakes({
+      subGroups: {
+        root: [child1, child2],
+        c1: [grandchild1],
+        gc1: [],
+        c2: [grandchild2],
+        gc2: [],
+      },
+      membershipsByGroup: {
+        root: [makeMembership('m1', 'u1', 'root', 'root', 'LEADER')],
+        c1: [
+          makeMembership('m2', 'u1', 'c1', 'root'),
+          makeMembership('m3', 'u2', 'c1', 'root'),
+        ],
+        gc1: [
+          makeMembership('m4', 'u2', 'gc1', 'root'),
+          makeMembership('m5', 'u3', 'gc1', 'root'),
+        ],
+        c2: [makeMembership('m6', 'u4', 'c2', 'root')],
+        gc2: [makeMembership('m7', 'u5', 'gc2', 'root')],
+      },
+    });
+
+    const rows = await loadSubtree(root, [], true);
+
+    expect(rows).toHaveLength(5);
+    expect(rows[0]).toMatchObject({
+      group: root,
+      memberCount: 5,
+      directMemberCount: 1,
+      childCount: 2,
+    });
+    expect(rows[1]).toMatchObject({
+      group: child1,
+      memberCount: 3,
+      directMemberCount: 2,
+      childCount: 1,
+    });
+    expect(rows[2]).toMatchObject({
+      group: grandchild1,
+      memberCount: 2,
+      directMemberCount: 2,
+      childCount: 0,
+    });
+    expect(rows[3]).toMatchObject({
+      group: child2,
+      memberCount: 2,
+      directMemberCount: 1,
+      childCount: 1,
+    });
+    expect(rows[4]).toMatchObject({
+      group: grandchild2,
+      memberCount: 1,
+      directMemberCount: 1,
+      childCount: 0,
+    });
+  });
 });
 
 describe('manageableGroupIds', () => {

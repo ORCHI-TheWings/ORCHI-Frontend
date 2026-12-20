@@ -62,6 +62,7 @@ export default function ScoresScreen() {
       : null,
     () => manageableScoreGroups(user.userId, groupIds),
   );
+  useReloadOnFocus(managed.reload);
 
   return (
     <>
@@ -78,7 +79,13 @@ export default function ScoresScreen() {
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
-        <ErrorView message={errorMessage(error)} onRetry={reload} />
+        <ErrorView
+          message={errorMessage(error)}
+          onRetry={() => {
+            reload();
+            managed.reload();
+          }}
+        />
       ) : (
         <ScreenBody>
           {data.length === 0 ? (
@@ -114,7 +121,7 @@ export default function ScoresScreen() {
                   }`}
                   actions={
                     <>
-                      {managed.data?.has(score.groupId) ? (
+                      {!managed.loading && managed.data?.has(score.groupId) ? (
                         <RowIconButton
                           name="edit"
                           label={`${score.title} 편집하기`}

@@ -121,20 +121,23 @@ export async function loadSubtree(
   manageable: boolean,
 ): Promise<GroupNode[]> {
   const rows: GroupNode[] = [];
-  /** Adds the rows of `group`'s subtree and returns the distinct users in it. */
+  /**
+   * Adds the rows of `group`'s subtree. Returns the distinct users in it, and whether every
+   * read in it succeeded.
+   */
   const visit = async (
     group: S['PartGroup'],
     path: string[],
     depth: number,
-  ): Promise<Set<string>> => {
+  ): Promise<{users: Set<string>; complete: boolean}> => {
     const [children, members] = await Promise.all([
       depth < MAX_DEPTH
         ? listSubGroups(group.groupId).then(
             list => list.filter(g => g.groupStatus === 'ACTIVE'),
-            () => [],
+            () => null,
           )
         : [],
-      activeMemberships(group.groupId).catch(() => []),
+      activeMemberships(group.groupId).catch(() => null),
     ]);
     const row: GroupNode = {
       group,
@@ -142,18 +145,22 @@ export async function loadSubtree(
       depth,
       // Set below, once the subtree is counted; the row is pushed first to keep the order.
       memberCount: 0,
-      directMemberCount: members.length,
-      childCount: children.length,
+      directMemberCount: members?.length ?? 0,
+      childCount: children?.length ?? 0,
       manageable,
     };
     rows.push(row);
-    const users = new Set(members.map(m => m.userId));
-    for (const child of children) {
-      const childUsers = await visit(child, [...path, group.name], depth + 1);
-      for (const userId of childUsers) users.add(userId);
+    const users = new Set(members?.map(m => m.userId));
+    let complete = children !== null && members !== null;
+    for (const child of children ?? []) {
+      const sub = await visit(child, [...path, group.name], depth + 1);
+      for (const userId of sub.users) users.add(userId);
+      if (!sub.complete) complete = false;
     }
-    row.memberCount = users.size;
-    return users;
+    // A failed read in the subtree would undercount; show the direct count instead, as the
+    // rows outside a managed tree do.
+    row.memberCount = complete ? users.size : row.directMemberCount;
+    return {users, complete};
   };
   await visit(root, rootPath, 0);
   return rows;
