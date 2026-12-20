@@ -260,6 +260,11 @@ export function generateElements(
       duration: number,
       valuePayload: Record<string, unknown>,
     ) => {
+      // A few notes the recognizer was unsure of, for checking and correcting (READ-008).
+      // Its own seed, so the notes themselves stay the same.
+      const uncertain =
+        elementType === 'NOTE' &&
+        seeded(hash(`${scoreKey}-${suffix}-${n}-${beatOffset}-u`))() < 0.06;
       elements.push({
         elementId: `${measure.measureId}-e${elements.length}`,
         measureId: measure.measureId,
@@ -269,7 +274,7 @@ export function generateElements(
         duration,
         valuePayload,
         sourcePosition: {},
-        recognitionStatus: 'RECOGNIZED',
+        recognitionStatus: uncertain ? 'UNCERTAIN' : 'RECOGNIZED',
       });
     };
     if (n === 1 && seed) {
@@ -355,3 +360,14 @@ export const mockGroupMemberCount: Record<string, number> = {
   [mockGroups.flutePart.groupId]: 3,
   [mockGroups.flute1.groupId]: 6,
 };
+
+/** An element generated earlier (any version or part), by id. */
+export function findGeneratedElement(
+  elementId: string,
+): MusicElement | undefined {
+  for (const list of elementCache.values()) {
+    const found = list.find(e => e.elementId === elementId);
+    if (found) return found;
+  }
+  return undefined;
+}

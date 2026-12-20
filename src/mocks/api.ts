@@ -6,6 +6,7 @@
 import type {Schemas} from '@/api/client';
 import {ApiError} from '@/api/errors';
 import {
+  findGeneratedElement,
   generateElements,
   generateMeasures,
   mockAccompaniments,
@@ -134,9 +135,9 @@ function elementsOf(
   versionId: string,
   scorePartId: string,
 ): S['MusicElement'][] {
-  const base = generateElements(versionId, scorePartId).filter(
-    e => !deletedElementIds.has(e.elementId),
-  );
+  const base = generateElements(versionId, scorePartId)
+    .filter(e => !deletedElementIds.has(e.elementId))
+    .map(e => correctedElements.get(e.elementId) ?? e);
   const measureIds = new Set(
     generateMeasures(versionId, scorePartId).map(m => m.measureId),
   );
@@ -469,6 +470,26 @@ export function createSymbolElement(
   list.push(element);
   addedElements.set(measure.versionId, list);
   return delay(element);
+}
+
+const correctedElements = new Map<string, S['MusicElement']>();
+
+export function correctMusicElement(
+  elementId: string,
+  body: S['MusicElementUpdateRequest'],
+): Promise<S['MusicElement']> {
+  const original =
+    correctedElements.get(elementId) ?? findGeneratedElement(elementId);
+  if (!original) return notFound();
+  const corrected: S['MusicElement'] = {
+    ...original,
+    valuePayload: body.valuePayload ?? original.valuePayload,
+    beatOffset: body.beatOffset ?? original.beatOffset,
+    duration: body.duration ?? original.duration,
+    recognitionStatus: 'CORRECTED',
+  };
+  correctedElements.set(elementId, corrected);
+  return delay(corrected);
 }
 
 export function deleteMusicElement(elementId: string): Promise<void> {

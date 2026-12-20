@@ -46,6 +46,7 @@ import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
   Colors,
+  JudgmentColors,
   Radius,
   Spacing,
   WIDE_LAYOUT_MIN_WIDTH,
@@ -71,9 +72,17 @@ import {
   type StrokeTool,
 } from '@/score/annotations';
 import {SYMBOL_LABELS, symbolOf, type DynamicSymbol} from '@/score/notation';
+import {CorrectionDialog} from '@/components/editor/correction-dialog';
+import type {NoteMark} from '@/components/score/staff-system';
 
 type Tool =
-  'pen' | 'highlighter' | 'eraser' | 'text' | DynamicSymbol | 'excludeMeasure';
+  | 'pen'
+  | 'highlighter'
+  | 'eraser'
+  | 'text'
+  | DynamicSymbol
+  | 'excludeMeasure'
+  | 'correct';
 
 const TOOLS: DockTool<Tool>[] = [
   {key: 'pen', label: '펜', icon: 'pen'},
@@ -92,6 +101,7 @@ const TOOLS: DockTool<Tool>[] = [
   {key: 'accent', label: '악센트', glyph: '>'},
   {key: 'staccato', label: '스타카토', glyph: '·', endsGroup: true},
   {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
+  {key: 'correct', label: '인식 확인', icon: 'check'},
 ];
 
 /** Pinch zoom range: half a page up to 4×, like common PDF and note apps. */
@@ -291,6 +301,20 @@ function Editor({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
   const [zoom, setZoom] = useState(1);
+  // The measure whose recognized notes are being checked (인식 확인 tool).
+  const [correcting, setCorrecting] = useState<string | null>(null);
+
+  // Notes the recognizer was unsure of carry a "?" until checked (READ-008).
+  const uncertainMarks = useMemo(() => {
+    const result: Record<string, NoteMark> = {};
+    for (const element of editor.elements) {
+      if (element.recognitionStatus === 'UNCERTAIN') {
+        result[element.elementId] = {kind: 'uncertain'};
+      }
+    }
+    return result;
+  }, [editor.elements]);
+  const uncertainCount = Object.keys(uncertainMarks).length;
 
   const measureById = useMemo(
     () => new Map(editor.measures.map(m => [m.measureId, m])),
@@ -351,6 +375,10 @@ function Editor({
     const measure = measureById.get(measureId);
     if (!measure) return;
     const where = `${measure.displayNumber}마디`;
+    if (tool === 'correct') {
+      setCorrecting(measureId);
+      return;
+    }
     if (tool === 'excludeMeasure') {
       editor.setExcluded(
         measure.isExcluded ? `${where} 다시 포함` : `${where} 제외`,
@@ -542,11 +570,24 @@ function Editor({
             value={partId}
             onChange={onPartChange}
           />
-          <SwitchToggle
-            label="필기 보기"
-            value={showNotes}
-            onChange={setShowNotes}
-          />
+          <View style={styles.headerRight}>
+            {uncertainCount > 0 ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setTool('correct')}
+                hitSlop={8}
+              >
+                <AppText style={styles.uncertain}>
+                  인식이 불확실한 음표 {uncertainCount}개 · 확인하기
+                </AppText>
+              </Pressable>
+            ) : null}
+            <SwitchToggle
+              label="필기 보기"
+              value={showNotes}
+              onChange={setShowNotes}
+            />
+          </View>
         </View>
       </View>
 
@@ -604,7 +645,10 @@ function Editor({
                           gap={gap}
                           pageNumber={pageIndex + 1}
                           marks={marks}
-                          selectedMeasureId={memoAt?.measureId ?? null}
+                          noteMarks={uncertainMarks}
+                          selectedMeasureId={
+                            memoAt?.measureId ?? correcting ?? null
+                          }
                           onMeasurePress={(measureId, location) =>
                             onMeasurePress(pageIndex, measureId, location)
                           }
@@ -666,8 +710,30 @@ function Editor({
         />
       </View>
 
+      {correcting ? (
+        <CorrectionDialog
+          key={correcting}
+          visible
+          title={`${measureById.get(correcting)?.displayNumber ?? ''}마디`}
+          notes={editor.elements
+            .filter(e => e.measureId === correcting && e.elementType === 'NOTE')
+            .sort((a, b) => a.beatOffset - b.beatOffset)}
+          busy={editor.busy}
+          error={editor.error}
+          onApply={(before, patch, label) =>
+            void editor.correctElement(label, before, patch)
+          }
+          onClose={() => setCorrecting(null)}
+        />
+      ) : null}
+
       <View style={styles.footer}>
         <ErrorText message={editor.error ?? saveError} />
+        {tool === 'correct' ? (
+          <AppText variant="caption">
+            마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
+          </AppText>
+        ) : null}
         {!showNotes && drawTool ? (
           <AppText variant="caption">필기 보기를 켜야 그릴 수 있어요.</AppText>
         ) : null}
@@ -822,6 +888,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: Spacing.md,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: Spacing.lg,
+  },
+  uncertain: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: JudgmentColors.uncertain,
+    textDecorationLine: 'underline',
   },
   titleRow: {
     flexDirection: 'row',
