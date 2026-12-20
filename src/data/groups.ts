@@ -3,7 +3,7 @@
  * session (src/auth/demo.ts) reads the in-memory mocks.
  */
 import {api, type Schemas} from '@/api/client';
-import {unwrap} from '@/api/errors';
+import {errorMessage, unwrap} from '@/api/errors';
 import {isDemoSession} from '@/auth/demo';
 import * as mock from '@/mocks/groups';
 
@@ -130,4 +130,94 @@ export async function membershipLabel(userId: string): Promise<string | null> {
   if (first.rootGroupId === first.groupId) return group.name;
   const root = await getGroup(first.rootGroupId).catch(() => null);
   return root ? `${root.name} · ${group.name}` : group.name;
+}
+
+/** Rename (api-spec §5.2 수정, name only). */
+export function renameGroup(
+  groupId: string,
+  name: string,
+): Promise<S['PartGroup']> {
+  if (isDemoSession()) return mock.renameGroup(groupId, name);
+  return unwrap(
+    api.PATCH('/part-groups/{groupId}', {
+      params: {path: {groupId}},
+      body: {name},
+    }),
+  );
+}
+
+/**
+ * Deletes a group. Refused with 409 GROUP_HAS_SUBGROUPS, GROUP_HAS_OTHER_MEMBERS (two or more
+ * members) or FOREIGN_DRAFT_OPEN.
+ */
+export function deleteGroup(groupId: string): Promise<unknown> {
+  if (isDemoSession()) return mock.deleteGroup(groupId);
+  return unwrap(
+    api.POST('/part-groups/{groupId}/delete-group', {
+      params: {path: {groupId}},
+    }),
+  );
+}
+
+/** Makes an active member of the group its LEADER; the former leader becomes MEMBER. */
+export function assignLeader(
+  groupId: string,
+  membershipId: string,
+): Promise<unknown> {
+  if (isDemoSession()) return mock.assignLeader(groupId, membershipId);
+  return unwrap(
+    api.POST('/part-groups/{groupId}/assign-leader', {
+      params: {path: {groupId}},
+      body: {membershipId},
+    }),
+  );
+}
+
+/** Moves a member to another group of the same tree. */
+export function moveMember(
+  membershipId: string,
+  targetGroupId: string,
+): Promise<unknown> {
+  if (isDemoSession()) return mock.moveMember(membershipId, targetGroupId);
+  return unwrap(
+    api.POST('/memberships/{membershipId}/move', {
+      params: {path: {membershipId}},
+      body: {targetGroupId},
+    }),
+  );
+}
+
+/** Leaves a group (own membership). */
+export function leaveGroup(membershipId: string): Promise<unknown> {
+  if (isDemoSession()) return mock.leaveGroup(membershipId);
+  return unwrap(
+    api.POST('/memberships/{membershipId}/leave', {
+      params: {path: {membershipId}},
+    }),
+  );
+}
+
+/** Why the server refused a group or membership change, in the user's words. */
+export function groupErrorMessage(error: unknown): string {
+  return errorMessage(error, {
+    byCode: {
+      GROUP_HAS_SUBGROUPS:
+        '하위 그룹이 있어 삭제할 수 없어요. 하위 그룹을 먼저 삭제해 주세요.',
+      GROUP_HAS_OTHER_MEMBERS:
+        '다른 구성원이 있어 삭제할 수 없어요. 구성원을 먼저 옮기거나 제외해 주세요.',
+      FOREIGN_DRAFT_OPEN:
+        '다른 사람이 편집 중인 악보 초안이 있어 삭제할 수 없어요.',
+      LEADER_SUCCESSOR_REQUIRED:
+        '관리자는 다른 관리자를 정한 뒤에 나가거나 옮기거나 제외할 수 있어요.',
+      USE_DELETE_GROUP:
+        '혼자 있는 그룹은 나갈 수 없어요. 그룹을 삭제해 주세요.',
+      LEADER_HAS_OPEN_DRAFT:
+        '지금 관리자가 편집 중인 악보 초안이 있어요. 초안을 배포하거나 버린 뒤에 바꿀 수 있어요.',
+      INVALID_REFERENCE: '같은 최상위 그룹 안에서만 옮길 수 있어요.',
+    },
+    byStatus: {
+      403: '이 그룹을 관리할 권한이 없어요.',
+      404: '그룹이나 구성원을 찾을 수 없어요. 이미 바뀌었을 수 있어요.',
+    },
+  });
 }

@@ -18,6 +18,8 @@ export type GroupNode = {
   childCount: number;
   /** The signed-in user leads this group or one of its ancestors (MANAGER). */
   manageable: boolean;
+  /** The signed-in user's own membership in exactly this group, if any. */
+  myMembership?: S['Membership'];
 };
 
 const MAX_DEPTH = 5;
@@ -123,7 +125,10 @@ export async function loadMyGroups(userId: string): Promise<MyGroups> {
     for (const row of rows) {
       if (seen.has(row.group.groupId)) continue;
       seen.add(row.group.groupId);
-      managed.push(row);
+      managed.push({
+        ...row,
+        myMembership: memberships.find(m => m.groupId === row.group.groupId),
+      });
     }
   }
 
@@ -140,32 +145,66 @@ export async function loadMyGroups(userId: string): Promise<MyGroups> {
       memberCount: await memberCount(group.groupId),
       childCount: 0,
       manageable: false,
+      myMembership: membership,
     });
   }
   return {managed, joined};
 }
 
 /**
- * The tree shown on the management screen: the highest ancestor of `groupId` (or the group
- * itself) that the user leads, with its subgroups.
+ * The tree shown on the group screen: the highest ancestor of `groupId` (or the group itself)
+ * that the user leads, with its subgroups. When the user leads none of them, only the group
+ * itself, read-only (members may not list subgroups they don't belong to).
  */
 export async function loadManagedTree(
   userId: string,
   groupId: string,
-): Promise<{root: S['PartGroup']; rows: GroupNode[]}> {
+): Promise<{
+  root: S['PartGroup'];
+  rows: GroupNode[];
+  manageable: boolean;
+  memberships: S['Membership'][];
+}> {
   const memberships = await listMyMemberships(userId);
   const leaderIds = new Set(
     memberships.filter(m => m.role === 'LEADER').map(m => m.groupId),
   );
   const get = groupCache();
-  let root = await get(groupId);
-  let cursor = root;
+  const group = await get(groupId);
+  let root: S['PartGroup'] | null = leaderIds.has(group.groupId) ? group : null;
+  let cursor = group;
   for (let i = 0; cursor.parentGroupId && i < MAX_DEPTH; i++) {
     const parent = await get(cursor.parentGroupId).catch(() => null);
     if (!parent) break;
     if (leaderIds.has(parent.groupId)) root = parent;
     cursor = parent;
   }
+  if (!root) {
+    return {
+      root: group,
+      rows: [
+        {
+          group,
+          path: await ancestorNames(group, get),
+          depth: 0,
+          memberCount: await memberCount(group.groupId),
+          childCount: 0,
+          manageable: false,
+          myMembership: memberships.find(m => m.groupId === group.groupId),
+        },
+      ],
+      manageable: false,
+      memberships,
+    };
+  }
   const rows = await loadSubtree(root, await ancestorNames(root, get), true);
-  return {root, rows};
+  return {
+    root,
+    rows: rows.map(row => ({
+      ...row,
+      myMembership: memberships.find(m => m.groupId === row.group.groupId),
+    })),
+    manageable: true,
+    memberships,
+  };
 }

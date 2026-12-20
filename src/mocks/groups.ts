@@ -135,7 +135,11 @@ export function getGroup(groupId: string): Promise<S['PartGroup']> {
 }
 
 export function listSubGroups(groupId: string): Promise<S['PartGroup'][]> {
-  return delay(groups.filter(g => g.parentGroupId === groupId));
+  return delay(
+    groups.filter(
+      g => g.parentGroupId === groupId && g.groupStatus === 'ACTIVE',
+    ),
+  );
 }
 
 export function listGroupMemberships(
@@ -170,7 +174,7 @@ export function addMember(
     m =>
       m.userId === userId && m.rootGroupId === group.rootGroupId && active(m),
   );
-  if (inTree) return fail(409, undefined, '이미 이 악단에 속한 사용자예요.');
+  if (inTree) return fail(409, undefined, '이미 이 그룹에 속한 사용자예요.');
   return delay(join(userId, groupId, 'MEMBER'));
 }
 
@@ -197,10 +201,7 @@ export function createGroup(name: string): Promise<S['PartGroup']> {
   return delay(group);
 }
 
-/**
- * The real API moves a leader who is already in the same tree (api-spec §5.2 G4). The demo
- * keeps the creator's existing membership so they still manage the parent.
- */
+/** A leader who is already in the same tree is moved into the new group (api-spec §5.2 G4). */
 export function createSubGroup(
   parentGroupId: string,
   name: string,
@@ -216,7 +217,93 @@ export function createSubGroup(
     groupStatus: 'ACTIVE',
   };
   groups.push(group);
-  if (leaderUserId !== DEMO_USER.userId)
+  const existing = memberships.find(
+    m =>
+      m.userId === leaderUserId &&
+      m.rootGroupId === parent.rootGroupId &&
+      active(m),
+  );
+  if (existing) {
+    Object.assign(existing, {groupId: group.groupId, role: 'LEADER'});
+  } else {
     join(leaderUserId, group.groupId, 'LEADER');
+  }
   return delay(group);
+}
+
+export function renameGroup(
+  groupId: string,
+  name: string,
+): Promise<S['PartGroup']> {
+  const group = groups.find(g => g.groupId === groupId);
+  if (!group) return fail(404);
+  group.name = name;
+  return delay(group);
+}
+
+export function deleteGroup(groupId: string): Promise<S['PartGroup']> {
+  const group = groups.find(g => g.groupId === groupId);
+  if (!group || group.groupStatus !== 'ACTIVE') return fail(404);
+  if (
+    groups.some(g => g.parentGroupId === groupId && g.groupStatus === 'ACTIVE')
+  ) {
+    return fail(409, 'GROUP_HAS_SUBGROUPS');
+  }
+  const members = memberships.filter(m => m.groupId === groupId && active(m));
+  if (members.length >= 2) return fail(409, 'GROUP_HAS_OTHER_MEMBERS');
+  group.groupStatus = 'DISCARDED';
+  for (const m of members) m.membershipStatus = 'WITHDRAWN';
+  return delay(group);
+}
+
+export function assignLeader(
+  groupId: string,
+  membershipId: string,
+): Promise<S['Membership']> {
+  const target = memberships.find(
+    m => m.membershipId === membershipId && m.groupId === groupId && active(m),
+  );
+  if (!target) return fail(400, 'INVALID_REFERENCE');
+  for (const m of memberships) {
+    if (m.groupId === groupId && active(m) && m.role === 'LEADER') {
+      Object.assign(m, {role: 'MEMBER'});
+    }
+  }
+  Object.assign(target, {role: 'LEADER'});
+  return delay(target);
+}
+
+export function moveMember(
+  membershipId: string,
+  targetGroupId: string,
+): Promise<S['Membership']> {
+  const membership = memberships.find(
+    m => m.membershipId === membershipId && active(m),
+  );
+  const target = groups.find(g => g.groupId === targetGroupId);
+  if (!membership || !target) return fail(404);
+  if (target.rootGroupId !== membership.rootGroupId) {
+    return fail(400, 'INVALID_REFERENCE');
+  }
+  if (membership.role === 'LEADER') {
+    return fail(409, 'LEADER_SUCCESSOR_REQUIRED');
+  }
+  Object.assign(membership, {groupId: targetGroupId});
+  return delay(membership);
+}
+
+export function leaveGroup(membershipId: string): Promise<S['Membership']> {
+  const membership = memberships.find(
+    m => m.membershipId === membershipId && active(m),
+  );
+  if (!membership) return fail(404);
+  const others = memberships.filter(
+    m => m.groupId === membership.groupId && active(m),
+  );
+  if (others.length === 1) return fail(409, 'USE_DELETE_GROUP');
+  if (membership.role === 'LEADER') {
+    return fail(409, 'LEADER_SUCCESSOR_REQUIRED');
+  }
+  membership.membershipStatus = 'WITHDRAWN';
+  return delay(membership);
 }

@@ -15,17 +15,19 @@ import {
   ScreenHeader,
   Section,
 } from '@/components/ui/layout';
+import {ListRow} from '@/components/ui/list-row';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {Colors, Spacing} from '@/constants/theme';
+import {Colors, Radius} from '@/constants/theme';
 import {type GroupNode, loadMyGroups} from '@/data/group-tree';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 
 /**
  * Group list (mockups 악단 · 관리자 / 단원 / 개인).
  * Team decision #25: no joining in this MVP, so the header has only "그룹 만들기".
- * TODO(needs confirmation: mockup 악단 · 관리자 "열기", 악단 · 단원 "공유 악보"): there is no
- * group detail screen or group score list in the plan yet, so "열기" and 공유 악보 are left out.
+ * Subgroups are made on the management screen, where their leader is picked.
+ * TODO(needs confirmation: mockup 악단 · 단원 "공유 악보"): there is no group score list in the
+ * plan yet, so 공유 악보 is left out.
  */
 export default function GroupsScreen() {
   const user = useCurrentUser();
@@ -33,7 +35,7 @@ export default function GroupsScreen() {
     loadMyGroups(user.userId),
   );
   useReloadOnFocus(reload);
-  const [dialog, setDialog] = useState<'root' | 'sub' | null>(null);
+  const [creating, setCreating] = useState(false);
 
   const managed = data?.managed ?? [];
   const joined = data?.joined ?? [];
@@ -42,7 +44,13 @@ export default function GroupsScreen() {
     <>
       <ScreenHeader
         title="그룹"
-        right={<Button label="그룹 만들기" onPress={() => setDialog('root')} />}
+        right={
+          <Button
+            label="그룹 만들기"
+            variant="primary"
+            onPress={() => setCreating(true)}
+          />
+        }
       />
       {loading ? (
         <LoadingView />
@@ -50,34 +58,23 @@ export default function GroupsScreen() {
         <ErrorView message={errorMessage(error)} onRetry={reload} />
       ) : (
         <ScreenBody>
-          <View style={styles.intro}>
-            <AppText variant="heading">내 그룹</AppText>
-            <AppText variant="caption">
-              {managed.length > 0
-                ? '관리 권한이 있는 그룹과 하위 그룹을 확인하세요.'
-                : '속한 그룹을 확인하세요.'}
-            </AppText>
-          </View>
-
           {managed.length === 0 && joined.length === 0 ? (
             <EmptyView
               title="아직 속한 그룹이 없어요"
               body="그룹을 만들거나, 관리자에게 이메일로 추가해 달라고 요청하세요."
+              action={
+                <Button
+                  label="그룹 만들기"
+                  variant="primary"
+                  onPress={() => setCreating(true)}
+                />
+              }
             />
           ) : null}
 
           {managed.length > 0 ? (
-            <Section
-              title="관리하는 그룹"
-              right={
-                <Button
-                  label="하위 그룹 만들기"
-                  size="sm"
-                  onPress={() => setDialog('sub')}
-                />
-              }
-            >
-              <View style={styles.list}>
+            <Section title="관리하는 그룹">
+              <View>
                 {managed.map(node => (
                   <GroupRow key={node.group.groupId} node={node} />
                 ))}
@@ -87,7 +84,7 @@ export default function GroupsScreen() {
 
           {joined.length > 0 ? (
             <Section title="속한 그룹">
-              <View style={styles.list}>
+              <View>
                 {joined.map(node => (
                   <GroupRow key={node.group.groupId} node={node} />
                 ))}
@@ -97,21 +94,14 @@ export default function GroupsScreen() {
         </ScreenBody>
       )}
 
-      {dialog ? (
+      {creating ? (
         <CreateGroupDialog
-          userId={user.userId}
-          parents={
-            dialog === 'sub'
-              ? managed.map(node => ({
-                  groupId: node.group.groupId,
-                  label: [...node.path, node.group.name].join(' / '),
-                }))
-              : undefined
-          }
-          onClose={() => setDialog(null)}
-          onCreated={() => {
-            setDialog(null);
+          onClose={() => setCreating(false)}
+          onCreated={groupId => {
+            setCreating(false);
             reload();
+            // A new group starts empty, so go straight to adding members.
+            router.push(Routes.groupManage(groupId));
           }}
         />
       ) : null}
@@ -126,57 +116,36 @@ function GroupRow({node}: {node: GroupNode}) {
       ? `${memberCount}명 · 하위 그룹 ${childCount}개`
       : `${memberCount}명`;
   return (
-    <View style={[styles.row, {paddingLeft: Spacing.md + depth * 16}]}>
-      <View style={styles.rowInfo}>
-        {path.length > 0 ? (
-          <AppText variant="label" muted numberOfLines={1}>
-            {path.join(' / ')}
-          </AppText>
-        ) : null}
-        <View style={styles.rowTitle}>
-          <AppText variant="bodyBold">
-            {depth > 0 ? '└ ' : ''}
-            {group.name}
-          </AppText>
-          <AppText variant="caption">{counts}</AppText>
+    <ListRow
+      indent={depth}
+      leading={
+        <View style={[styles.avatar, depth > 0 && styles.avatarSub]}>
+          <AppText style={styles.avatarText}>{group.name.slice(0, 1)}</AppText>
         </View>
-      </View>
-      <View style={styles.rowActions}>
-        <Chip label={manageable ? '관리자' : '단원'} />
-        {manageable ? (
-          <Button
-            label="관리"
-            size="sm"
-            onPress={() => router.push(Routes.groupManage(group.groupId))}
-          />
-        ) : null}
-      </View>
-    </View>
+      }
+      title={group.name}
+      badge={<Chip label={manageable ? '관리자' : '단원'} />}
+      subtitle={path.length > 0 ? `${path.join(' / ')} · ${counts}` : counts}
+      onPress={() => router.push(Routes.groupManage(group.groupId))}
+      actions={
+        <Button
+          label={manageable ? '관리' : '보기'}
+          onPress={() => router.push(Routes.groupManage(group.groupId))}
+        />
+      }
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  intro: {gap: Spacing.xs},
-  list: {
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.borderStrong,
-  },
-  row: {
-    flexDirection: 'row',
+  avatar: {
+    width: 48,
+    height: 48,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.fieldFill,
     alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: Spacing.md,
-    paddingVertical: Spacing.lg,
-    paddingRight: Spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: Colors.borderStrong,
+    justifyContent: 'center',
   },
-  rowInfo: {flex: 1, minWidth: 180, gap: 2},
-  rowTitle: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: Spacing.sm,
-    flexWrap: 'wrap',
-  },
-  rowActions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  avatarSub: {width: 40, height: 40, borderRadius: 10},
+  avatarText: {fontSize: 17, fontWeight: '700'},
 });
