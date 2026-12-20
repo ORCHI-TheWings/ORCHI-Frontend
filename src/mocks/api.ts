@@ -352,8 +352,13 @@ export function createScoreVersion(
     v => v.scoreId === scoreId && v.versionStatus === 'DRAFT',
   );
   if (open) {
-    // The demo reuses the open draft instead of answering 409 DRAFT_ALREADY_OPEN.
-    return delay(open);
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'DRAFT_ALREADY_OPEN',
+      }),
+    );
   }
   const count = mockVersions.filter(v => v.scoreId === scoreId).length;
   const key = scoreId.replace(/^mock-score-/, '');

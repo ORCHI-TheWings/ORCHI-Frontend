@@ -17,6 +17,7 @@ import {
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
+import {useCurrentUser} from '@/auth/session';
 import {MemoInput} from '@/components/editor/memo-input';
 import {PublishDialog} from '@/components/editor/publish-dialog';
 import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
@@ -35,7 +36,12 @@ import {
   SwitchToggle,
 } from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
-import {ErrorView, LoadingView} from '@/components/ui/layout';
+import {
+  EmptyView,
+  ErrorView,
+  LoadingView,
+  ScreenHeader,
+} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
@@ -47,8 +53,9 @@ import {
 import {
   discardDraft,
   groupMemberCount,
+  findDraft,
   listAnnotations,
-  openDraft,
+  startDraft,
   updateChangeSummary,
 } from '@/data/editor';
 import {groupNameOf} from '@/data/home';
@@ -97,40 +104,62 @@ const clampZoom = (value: number) =>
 // app runs; there is no settings storage for it yet.
 let lastDockSide: DockSide = 'left';
 
-async function loadEditor(scoreId: string) {
-  const [score, parts] = await Promise.all([
+async function loadEditor(scoreId: string, userId: string) {
+  const [score, parts, entry] = await Promise.all([
     getScore(scoreId),
     listScoreParts(scoreId),
+    findDraft(scoreId, userId),
   ]);
-  const [draft, groupName, memberCount] = await Promise.all([
-    openDraft(scoreId),
+  if (entry.kind !== 'draft') return {score, entry, editing: null};
+  const {draft} = entry;
+  const [groupName, memberCount, annotations] = await Promise.all([
     groupNameOf(score.groupId).catch(() => '그룹'),
     groupMemberCount(score.groupId).catch(() => null),
+    listAnnotations(draft.versionId),
   ]);
-  const annotations = await listAnnotations(draft.versionId);
-  return {score, parts, draft, groupName, memberCount, annotations};
+  return {
+    score,
+    entry,
+    editing: {score, parts, draft, groupName, memberCount, annotations},
+  };
 }
+
+type EditorData = NonNullable<
+  Awaited<ReturnType<typeof loadEditor>>['editing']
+>;
 
 export default function ScoreEditorScreen() {
   const {scoreId} = useLocalSearchParams<{scoreId: string}>();
-  const base = useAsync(scoreId ? `editor|${scoreId}` : null, () =>
-    loadEditor(scoreId ?? ''),
+  const user = useCurrentUser();
+  const base = useAsync(
+    scoreId ? `editor|${scoreId}|${user.userId}` : null,
+    () => loadEditor(scoreId ?? '', user.userId),
   );
+  const editing = base.data?.editing ?? null;
   const [partId, setPartId] = useState<string | undefined>();
-  const selectedPartId = partId ?? base.data?.parts[0]?.scorePartId;
+  const selectedPartId = partId ?? editing?.parts[0]?.scorePartId;
   const notation = useAsync(
-    base.data && selectedPartId
-      ? `editor-notation|${base.data.draft.versionId}|${selectedPartId}`
+    editing && selectedPartId
+      ? `editor-notation|${editing.draft.versionId}|${selectedPartId}`
       : null,
     () =>
-      loadPartNotation(base.data?.draft.versionId ?? '', selectedPartId ?? ''),
+      loadPartNotation(editing?.draft.versionId ?? '', selectedPartId ?? ''),
   );
 
-  if (base.loading || (base.data && notation.loading)) return <LoadingView />;
+  if (base.loading || (editing && notation.loading)) return <LoadingView />;
+  if (base.data && !editing) {
+    return (
+      <EditorGate
+        title={base.data.score.title}
+        entry={base.data.entry}
+        onStarted={base.reload}
+      />
+    );
+  }
   if (
     base.error ||
     notation.error ||
-    !base.data ||
+    !editing ||
     !notation.data ||
     !selectedPartId
   ) {
@@ -146,13 +175,77 @@ export default function ScoreEditorScreen() {
   }
   return (
     <Editor
-      key={`${base.data.draft.versionId}|${selectedPartId}`}
-      {...base.data}
+      key={`${editing.draft.versionId}|${selectedPartId}`}
+      {...editing}
       partId={selectedPartId}
       onPartChange={setPartId}
       measures={notation.data.measures}
       elements={notation.data.elements}
     />
+  );
+}
+
+/**
+ * Before editing: no draft yet (one is made only when the user starts), or another user's
+ * draft is open (only its author can change it).
+ */
+function EditorGate({
+  title,
+  entry,
+  onStarted,
+}: {
+  title: string;
+  entry: Awaited<ReturnType<typeof findDraft>>;
+  onStarted: () => void;
+}) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const back = () =>
+    router.canGoBack() ? router.back() : router.navigate(Routes.scores);
+
+  const start = async () => {
+    if (entry.kind !== 'start' || starting) return;
+    setStarting(true);
+    setError(null);
+    try {
+      await startDraft(entry.active.scoreId, entry.active.versionId);
+      onStarted();
+    } catch (e) {
+      setError(errorMessage(e));
+      setStarting(false);
+    }
+  };
+
+  return (
+    <View style={styles.root}>
+      <ScreenHeader title={title} onBack={back} />
+      {entry.kind === 'othersDraft' ? (
+        <EmptyView
+          title="다른 관리자가 편집 중이에요"
+          body="한 악보에는 초안이 하나만 열려요. 그 초안이 배포되거나 버려진 뒤에 편집할 수 있어요."
+          action={<Button label="돌아가기" onPress={back} />}
+        />
+      ) : (
+        <EmptyView
+          title="악보를 편집할까요?"
+          body="편집을 시작하면 지금 악보를 바탕으로 초안이 만들어져요. 배포하기 전까지 구성원에게는 바뀐 내용이 보이지 않아요."
+          action={
+            <View style={styles.gateActions}>
+              {error ? (
+                <AppText style={styles.gateError}>{error}</AppText>
+              ) : null}
+              <Button
+                label="편집 시작"
+                variant="primary"
+                onPress={() => void start()}
+                loading={starting}
+                disabled={starting}
+              />
+            </View>
+          }
+        />
+      )}
+    </View>
   );
 }
 
@@ -167,7 +260,7 @@ function Editor({
   onPartChange,
   measures: initialMeasures,
   elements: initialElements,
-}: Awaited<ReturnType<typeof loadEditor>> & {
+}: EditorData & {
   partId: string;
   onPartChange: (id: string) => void;
   measures: Schemas['Measure'][];
@@ -712,6 +805,8 @@ function IconButton({
 }
 
 const styles = StyleSheet.create({
+  gateActions: {alignItems: 'center', gap: Spacing.sm},
+  gateError: {fontWeight: '700', textAlign: 'center'},
   root: {flex: 1, backgroundColor: Colors.background},
   flex: {flex: 1},
   header: {

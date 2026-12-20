@@ -23,30 +23,48 @@ export function createDraft(
   );
 }
 
+/** What the editor opens on: a draft of mine, nothing yet, or someone else's draft. */
+export type EditorEntry =
+  | {kind: 'draft'; draft: S['ScoreVersion']}
+  | {kind: 'start'; active: S['ScoreVersion']}
+  | {kind: 'othersDraft'; draft: S['ScoreVersion']};
+
 /**
- * The draft the editor works on. A score uploaded but never published has no active version:
- * its first version is the draft, opened as it is.
+ * Finds the draft to edit without creating one: opening the editor only to look must not
+ * leave a draft behind. A score can have one open draft (api-spec §5.8 V2); another user's
+ * draft cannot be edited (its changes are AUTHOR-only), so it is reported, not opened.
+ * A score uploaded but never published has its first version as the draft.
  */
-export async function openDraft(scoreId: string): Promise<S['ScoreVersion']> {
-  const active = await getActiveVersion(scoreId).catch((error: unknown) => {
-    if (error instanceof ApiError && error.status === 404) return null;
-    throw error;
-  });
-  if (active) {
-    try {
-      return await createDraft(scoreId, active.versionId);
-    } catch (error) {
-      // A draft is already open (api-spec §5.8 V2): keep working on it.
-      if (!(error instanceof ApiError && error.code === 'DRAFT_ALREADY_OPEN')) {
-        throw error;
-      }
+export async function findDraft(
+  scoreId: string,
+  userId: string,
+): Promise<EditorEntry> {
+  const versions = await listVersions(scoreId);
+  const draft = versions.find(v => v.versionStatus === 'DRAFT');
+  if (draft) {
+    return draft.createdBy && draft.createdBy !== userId
+      ? {kind: 'othersDraft', draft}
+      : {kind: 'draft', draft};
+  }
+  const active =
+    versions.find(v => v.versionStatus === 'ACTIVE') ??
+    (await getActiveVersion(scoreId));
+  return {kind: 'start', active};
+}
+
+/** Starts a draft from the active version (the user pressed 편집 시작). */
+export async function startDraft(
+  scoreId: string,
+  activeVersionId: string,
+): Promise<void> {
+  try {
+    await createDraft(scoreId, activeVersionId);
+  } catch (error) {
+    // Someone opened one meanwhile: the editor reloads and shows whose it is.
+    if (!(error instanceof ApiError && error.code === 'DRAFT_ALREADY_OPEN')) {
+      throw error;
     }
   }
-  const draft = (await listVersions(scoreId)).find(
-    v => v.versionStatus === 'DRAFT',
-  );
-  if (!draft) throw new ApiError(404, {title: 'Not Found', status: 404});
-  return draft;
 }
 
 export function updateChangeSummary(
