@@ -40,6 +40,15 @@ function structuredCopy<T>(value: T): T {
 const notFound = () =>
   Promise.reject(new ApiError(404, {title: 'Not Found', status: 404}));
 
+const notReady = () =>
+  Promise.reject(
+    new ApiError(409, {
+      title: 'Conflict',
+      status: 409,
+      code: 'VERSION_NOT_READY',
+    }),
+  );
+
 // ---- in-memory state -------------------------------------------------------
 
 const sessions = new Map<string, S['PracticeSession']>();
@@ -211,6 +220,9 @@ export function createPracticeSession(
 ): Promise<S['PracticeSession']> {
   const existing = sessions.get(body.sessionId);
   if (existing) return delay(existing); // idempotent (api-spec §1.5)
+  // A new session needs a version ready for practice (api-spec §5.C 세션 생성).
+  const version = mockVersions.find(v => v.versionId === body.versionId);
+  if (version && version.readiness !== 'READY') return notReady();
   const session: S['PracticeSession'] = {
     ...body,
     userId: mockUserId,
@@ -387,6 +399,8 @@ export function publishScoreVersion(
 ): Promise<S['ScoreVersion']> {
   const version = mockVersions.find(v => v.versionId === versionId);
   if (!version) return notFound();
+  // A draft still being read cannot be published (api-spec v1.2 §5 배포).
+  if (version.readiness === 'RECOGNIZING') return notReady();
   for (const v of mockVersions) {
     if (v.scoreId === version.scoreId && v.versionStatus === 'ACTIVE') {
       v.versionStatus = 'SUPERSEDED';

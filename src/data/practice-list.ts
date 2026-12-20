@@ -7,6 +7,7 @@ import {
   getScorePart,
   getVersion,
   loadPartNotation,
+  practiceBlockedReason,
 } from '@/data/scores';
 import {parseRangeSnapshot} from '@/data/snapshots';
 
@@ -22,6 +23,8 @@ export type PracticeListItem = {
   accompanimentCount: number;
   /** The session was on the score's current version, so it can start again as is. */
   isLatest: boolean;
+  /** Why the score's current version cannot be practiced now (not READY), else null. */
+  blockedReason: string | null;
   /** Opens practice setup filled with these settings. */
   setupParams: PracticeSetupParams;
 };
@@ -120,6 +123,7 @@ export async function loadPracticeList(
         loop: range?.loop ?? false,
         accompanimentCount: accompanimentIds.length,
         isLatest: active?.versionId === session.versionId,
+        blockedReason: practiceBlockedReason(active),
         setupParams: {
           scoreId: score.scoreId,
           partId: session.scorePartId,

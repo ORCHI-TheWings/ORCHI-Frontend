@@ -18,6 +18,7 @@ import {LIST_THUMB_WIDTH, ListRow} from '@/components/ui/list-row';
 import {Routes} from '@/constants/routes';
 import {createPracticeSession} from '@/data/practice';
 import {loadPracticeList, type PracticeListItem} from '@/data/practice-list';
+import {VERSION_NOT_READY_MESSAGE} from '@/data/scores';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay, nowIso} from '@/lib/format';
 import {uuidv7} from '@/lib/uuid';
@@ -37,7 +38,7 @@ export default function PracticeListScreen() {
   const [startError, setStartError] = useState<string | null>(null);
 
   const startAgain = async (item: PracticeListItem) => {
-    if (startingKey) return;
+    if (startingKey || item.blockedReason) return;
     // An older score version would practice outdated measures; pick settings again.
     if (!item.isLatest) {
       router.push(Routes.practiceSetup(item.setupParams));
@@ -61,7 +62,11 @@ export default function PracticeListScreen() {
       setStartingKey(null);
       router.push(Routes.practiceRun(sessionId));
     } catch (e) {
-      setStartError(errorMessage(e));
+      setStartError(
+        errorMessage(e, {
+          byCode: {VERSION_NOT_READY: VERSION_NOT_READY_MESSAGE},
+        }),
+      );
       setStartingKey(null);
     }
   };
@@ -145,12 +150,13 @@ function PracticeRow({
       }
       title={score.title}
       subtitle={details}
-      meta={when}
+      meta={item.blockedReason ?? when}
       actions={
         <Button
           label="연습하기"
           variant="primary"
           loading={starting}
+          disabled={item.blockedReason !== null}
           accessibilityLabel={`${score.title} 같은 설정으로 연습하기`}
           onPress={onStart}
         />

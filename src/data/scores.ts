@@ -77,6 +77,31 @@ export function getScoreFile(fileId: string): Promise<S['ScoreFile']> {
   return unwrap(api.GET('/score-files/{fileId}', {params: {path: {fileId}}}));
 }
 
+/**
+ * Why a version cannot be practiced yet, or null when it is READY. The server refuses a new
+ * session on any other readiness with 409 VERSION_NOT_READY (api-spec §5.C 세션 생성).
+ */
+export function practiceBlockedReason(
+  version: Pick<S['ScoreVersion'], 'readiness'> | null | undefined,
+): string | null {
+  switch (version?.readiness) {
+    case 'READY':
+      return null;
+    case 'RECOGNIZING':
+      return '악보를 읽는 중이에요. 인식이 끝나면 연습할 수 있어요.';
+    case 'NEEDS_REVIEW':
+      return '인식 결과 확인이 필요해서 아직 연습할 수 없어요.';
+    case 'READ_ONLY':
+      return '읽기만 가능한 악보라 연습할 수 없어요.';
+    default:
+      return '연습 준비가 끝나지 않은 악보예요.';
+  }
+}
+
+/** Message for 409 VERSION_NOT_READY on session start or publish. */
+export const VERSION_NOT_READY_MESSAGE =
+  '악보 준비가 끝나지 않아 진행할 수 없어요. 인식이 끝난 뒤 다시 시도해 주세요.';
+
 export function getVersion(versionId: string): Promise<S['ScoreVersion']> {
   if (USE_MOCKS) return mock.getVersion(versionId);
   return unwrap(

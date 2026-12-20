@@ -32,6 +32,8 @@ import {
   listScoreParts,
   listUserScores,
   loadPartNotation,
+  practiceBlockedReason,
+  VERSION_NOT_READY_MESSAGE,
 } from '@/data/scores';
 import {
   toAccompanimentSnapshot,
@@ -60,13 +62,24 @@ export default function PracticeSetupScreen() {
   const user = useCurrentUser();
   const params = useLocalSearchParams<PracticeSetupParams>();
 
-  // Only scores with a published (active) version can be practiced.
+  // Scores with a published (active) version. Those not READY are listed with the reason
+  // and cannot start: the server refuses them with 409 VERSION_NOT_READY.
   const scores = useAsync(`practicable-scores|${user.userId}`, async () => {
     const all = await listUserScores(user.userId);
     const actives = await Promise.all(
       all.map(s => getActiveVersion(s.scoreId).catch(() => null)),
     );
-    return all.filter((_, index) => actives[index] !== null);
+    return all
+      .map((s, index) => ({
+        ...s,
+        blockedReason: practiceBlockedReason(actives[index]),
+        hasActive: actives[index] !== null,
+      }))
+      .filter(s => s.hasActive)
+      .sort(
+        (a, b) =>
+          Number(a.blockedReason !== null) - Number(b.blockedReason !== null),
+      );
   });
   const [pickedScoreId, setPickedScoreId] = useState<string | undefined>(
     params.scoreId,
@@ -221,8 +234,10 @@ export default function PracticeSetupScreen() {
     return {start: start.measureId, end: end.measureId};
   };
 
+  const blockedReason = practiceBlockedReason(version);
+
   const start = async () => {
-    if (submitting || !partId) return;
+    if (submitting || !partId || blockedReason) return;
     const range = resolveRange();
     if (typeof range === 'string') {
       setError(range);
@@ -256,7 +271,11 @@ export default function PracticeSetupScreen() {
       setSubmitting(false);
       router.push(Routes.practiceRun(sessionId));
     } catch (e) {
-      setError(errorMessage(e));
+      setError(
+        errorMessage(e, {
+          byCode: {VERSION_NOT_READY: VERSION_NOT_READY_MESSAGE},
+        }),
+      );
       setSubmitting(false);
     }
   };
@@ -309,7 +328,7 @@ export default function PracticeSetupScreen() {
               buttonLabel="악보 바꾸기"
               options={scores.data.map(s => ({
                 value: s.scoreId,
-                label: s.title,
+                label: s.blockedReason ? `${s.title} · 준비 중` : s.title,
               }))}
               value={scoreId}
               onChange={value => {
@@ -518,9 +537,15 @@ export default function PracticeSetupScreen() {
                 .filter(Boolean)
                 .join(' · ')}
             </AppText>
-            <AppText variant="caption" numberOfLines={1}>
-              {bpm} BPM · {accompanimentLabel}
-            </AppText>
+            {blockedReason ? (
+              <AppText style={styles.blocked} numberOfLines={2}>
+                {blockedReason}
+              </AppText>
+            ) : (
+              <AppText variant="caption" numberOfLines={1}>
+                {bpm} BPM · {accompanimentLabel}
+              </AppText>
+            )}
           </View>
           <Button
             label="연습 시작"
@@ -528,7 +553,7 @@ export default function PracticeSetupScreen() {
             size="lg"
             onPress={start}
             loading={submitting}
-            disabled={!notation.data}
+            disabled={!notation.data || blockedReason !== null}
             style={styles.startButton}
           />
         </View>
@@ -578,6 +603,7 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   cardTitle: {fontSize: 15, lineHeight: 20, fontWeight: '700'},
+  blocked: {fontSize: 13, lineHeight: 18, fontWeight: '700'},
   scoreCard: {
     flexDirection: 'row',
     alignItems: 'center',

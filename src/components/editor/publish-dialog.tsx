@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
-import {errorMessage} from '@/api/errors';
+import {ApiError, errorMessage} from '@/api/errors';
 import {Button} from '@/components/ui/button';
 import {Checkbox, ErrorText, TextField} from '@/components/ui/controls';
 import {Dialog} from '@/components/ui/layout';
@@ -12,6 +12,8 @@ import {
   publishVersion,
   updateChangeSummary,
 } from '@/data/editor';
+import {getVersion, VERSION_NOT_READY_MESSAGE} from '@/data/scores';
+import {useAsync} from '@/hooks/use-async';
 
 type Stage = 'form' | 'announceFailed' | 'done';
 
@@ -44,6 +46,13 @@ export function PublishDialog({
   const [stage, setStage] = useState<Stage>('form');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // A draft still being read cannot be published (409 VERSION_NOT_READY, api-spec v1.2).
+  // Read the current state each time the dialog opens: recognition may have finished.
+  const current = useAsync(
+    visible ? `publish-readiness|${versionId}` : null,
+    () => getVersion(versionId),
+  );
+  const recognizing = current.data?.readiness === 'RECOGNIZING';
 
   const announce = async () => {
     try {
@@ -58,7 +67,7 @@ export function PublishDialog({
   };
 
   const publish = async () => {
-    if (submitting) return;
+    if (submitting || recognizing) return;
     setSubmitting(true);
     setError(null);
     try {
@@ -68,7 +77,14 @@ export function PublishDialog({
       if (sendNotice && notice.trim()) await announce();
       else setStage('done');
     } catch (e) {
-      setError(errorMessage(e));
+      setError(
+        errorMessage(e, {
+          byCode: {VERSION_NOT_READY: VERSION_NOT_READY_MESSAGE},
+        }),
+      );
+      if (e instanceof ApiError && e.code === 'VERSION_NOT_READY') {
+        current.reload();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -127,11 +143,18 @@ export function PublishDialog({
               variant="primary"
               onPress={publish}
               loading={submitting}
+              disabled={recognizing || current.loading}
             />
           </>
         )
       }
     >
+      {recognizing ? (
+        <AppText variant="bodyBold">
+          악보를 아직 읽는 중이라 배포할 수 없어요. 인식이 끝난 뒤 다시 열어
+          주세요.
+        </AppText>
+      ) : null}
       <View style={styles.section}>
         <AppText variant="bodyBold">배포 대상</AppText>
         <AppText>
