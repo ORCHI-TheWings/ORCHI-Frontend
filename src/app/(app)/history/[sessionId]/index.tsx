@@ -14,6 +14,7 @@ import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Icon} from '@/components/ui/icon';
 import {
+  EmptyView,
   ErrorView,
   LoadingView,
   ScreenBody,
@@ -93,10 +94,20 @@ const METRIC_COLORS: Record<MetricKey, string> = {
 };
 
 function Result({summary}: {summary: SessionSummary}) {
-  const {view, score, part, session} = summary;
-  if (!view) {
+  const {view, score, part, session, runs} = summary;
+  if (runs.length === 0) {
     return (
-      <ErrorView message="리포트 형식을 읽을 수 없어요. (리포트 payload 형식 확인 필요)" />
+      <ScreenBody>
+        <View style={styles.titleBlock}>
+          <AppText style={styles.title}>{score.title}</AppText>
+          <AppText style={styles.part}>{part.partName}</AppText>
+          <SessionChips summary={summary} />
+        </View>
+        <EmptyView
+          title="기록된 연주가 없어요"
+          body="예비박이 끝나기 전에 종료해서 판정할 연주가 없어요. 연습시간은 기록에 남아요."
+        />
+      </ScreenBody>
     );
   }
   const worst = (metric: MetricKey) =>
@@ -152,7 +163,8 @@ function Result({summary}: {summary: SessionSummary}) {
       <Section
         title={`문제 마디 ${view.problems.length}`}
         right={
-          view.problems.length > 0 ? (
+          // The whole part with the wrong notes marked, even when nothing went wrong.
+          runs.length > 0 ? (
             <Pressable
               accessibilityRole="link"
               onPress={() =>

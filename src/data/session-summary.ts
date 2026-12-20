@@ -5,7 +5,8 @@ import {
   listComprehensiveFeedbacks,
   listPracticeRuns,
 } from '@/data/practice';
-import {parseReport} from '@/data/report-format';
+import {ApiError} from '@/api/errors';
+import {buildReportView, parseReport} from '@/data/report-format';
 import {
   getActiveVersion,
   getScore,
@@ -19,7 +20,11 @@ import {parseRangeSnapshot} from '@/data/snapshots';
 export async function loadSessionSummary(sessionId: string) {
   const [session, report] = await Promise.all([
     getPracticeSession(sessionId),
-    getPracticeReport(sessionId),
+    // No report when no run was saved (ended during the count-in): 404 (api-spec §5.18).
+    getPracticeReport(sessionId).catch((e: unknown) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
   ]);
   const version = await getVersion(session.versionId);
   const [score, part, activeVersion, notation, runs] = await Promise.all([
@@ -35,10 +40,19 @@ export async function loadSessionSummary(sessionId: string) {
   const rangeLabel = range
     ? `${number(range.startMeasureId) ?? '?'}–${number(range.endMeasureId) ?? '?'}마디`
     : null;
+  const measures = new Map(notation.measures.map(m => [m.measureId, m]));
+  // The server report when it is in the shape the app reads; otherwise the same view
+  // computed from the feedback the app saved with each run.
+  const view =
+    (report ? parseReport(report) : null) ??
+    buildReportView(
+      runs.flatMap(r => r.feedbacks),
+      measures,
+    );
   return {
     session,
     report,
-    view: parseReport(report),
+    view,
     version,
     // Decision #2: show "최신" / "업데이트됨" instead of version numbers.
     isLatest: activeVersion?.versionId === session.versionId,

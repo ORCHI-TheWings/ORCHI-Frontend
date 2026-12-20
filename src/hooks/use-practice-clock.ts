@@ -250,5 +250,34 @@ export function usePracticeClock(options: {
     [measureCount, publish],
   );
 
-  return {state, play, pause, restart, jumpTo};
+  /**
+   * The measure being played right now and how far into it, for judging the notes already
+   * played when the practice ends midway. Null unless playing or paused in a measure.
+   */
+  const currentMeasure = useCallback((): {
+    index: number;
+    runNumber: number;
+    span: MeasureSpan;
+  } | null => {
+    const e = engine.current;
+    if (e.status !== 'playing' && e.status !== 'paused') return null;
+    if (e.countInSub > 0) return null;
+    const until =
+      e.status === 'paused'
+        ? (e.pausedAtMs ?? performance.now())
+        : performance.now();
+    if (until <= e.anchorMs) return null;
+    return {
+      index: e.index,
+      runNumber: e.runNumber,
+      // A pause right before ending is the stop itself, not a break inside the measure.
+      span: {
+        startMs: e.anchorMs,
+        endMs: until,
+        interrupted: e.status === 'playing' && e.interrupted,
+      },
+    };
+  }, []);
+
+  return {state, play, pause, restart, jumpTo, currentMeasure};
 }

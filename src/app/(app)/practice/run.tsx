@@ -9,12 +9,17 @@ import {
 import {
   GestureDetector,
   useExclusiveGestures,
-  usePanGesture,
   useTapGesture,
 } from 'react-native-gesture-handler';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
+import {
+  PAGE_INDICATOR_HEIGHT,
+  PageIndicator,
+  pageChromeHeight,
+  usePageSwipe,
+} from '@/components/score/page-pager';
 import {
   layoutScore,
   pageOfMeasure,
@@ -62,7 +67,11 @@ import {
 } from '@/data/scores';
 import {parseRangeSnapshot, toRangeSnapshot} from '@/data/snapshots';
 import {useAsync} from '@/hooks/use-async';
-import {usePracticeClock} from '@/hooks/use-practice-clock';
+import {
+  BEATS_PER_MEASURE,
+  type MeasureSpan,
+  usePracticeClock,
+} from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
 import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
@@ -156,7 +165,10 @@ function PracticeRun({
   const systemsPerPage = Math.max(
     2,
     Math.floor(
-      (area.height - PAGER_HEIGHT - Spacing.lg * 2 - pageChrome(pageWidth)) /
+      (area.height -
+        PAGE_INDICATOR_HEIGHT -
+        Spacing.lg * 2 -
+        pageChromeHeight(pageWidth)) /
         systemHeight(gap),
     ),
   );
@@ -209,66 +221,90 @@ function PracticeRun({
     pendingSaves.current.push(promise);
   };
 
+  /**
+   * Judges one measure (or the played part of it, when the practice ends midway), keeps the
+   * result for the run, and marks the score.
+   */
+  const judgeMeasure = (
+    index: number,
+    runNumber: number,
+    span: MeasureSpan,
+    partial = false,
+  ) => {
+    const measure = playList[index];
+    if (!measure) return;
+    const beatMs = 60_000 / Math.max(1, session.bpm);
+    const all = byMeasure.get(measure.measureId) ?? [];
+    // Midway: only the notes that had finished sounding when the practice stopped.
+    const elements = partial
+      ? all.filter(
+          e =>
+            (e.beatOffset + e.duration) * beatMs <= span.endMs - span.startMs,
+        )
+      : all;
+    if (partial && !elements.some(e => e.elementType === 'NOTE')) return;
+    const previous = playList[index - 1];
+    const results = analyzeMeasure({
+      measure,
+      elements,
+      runNumber,
+      previousWasRest: previous
+        ? isRestMeasure(byMeasure.get(previous.measureId) ?? [])
+        : false,
+      span,
+      beatMs,
+      // Frames around the measure: early and late starts land just outside it.
+      microphone:
+        mic.status === 'listening'
+          ? {
+              frames: mic.framesBetween(span.startMs - 400, span.endMs + 400),
+              noiseFloor: noiseFloor.current,
+            }
+          : null,
+    });
+    currentRunFeedbacks.current.push(...results);
+    // A new loop starts clean; marks of the finished run stay until then.
+    const fresh = index === 0;
+    const marks = noteMarksFor(results);
+    setNoteMarks(prev => ({...(fresh ? {} : prev), ...marks}));
+    const badge = statusBadgeFor(results);
+    setBadges(prev => {
+      const next = fresh ? {} : {...prev};
+      if (badge) next[measure.measureId] = badge;
+      return next;
+    });
+    setLastStatus(
+      results.some(r => r.judgmentStatus === 'DEFERRED')
+        ? '잡음이 많아 일부 판정 보류 중'
+        : results.some(r => r.judgmentStatus === 'UNSUPPORTED')
+          ? '이 구간은 판정을 지원하지 않아요'
+          : null,
+    );
+  };
+
+  const loop = range?.loop ?? false;
   const clock = usePracticeClock({
     measureCount: playList.length,
     bpm: session.bpm,
-    loop: range?.loop ?? false,
+    loop,
     callbacks: {
       onCountInDone: (startMs, endMs) => {
+        // The run starts with its first measure, so stopping early still saves it.
+        runStartedAt.current = new Date();
         // The player waits during the count-in: its quietest frames are the room's level.
         if (mic.status === 'listening') {
           noiseFloor.current = noiseFloorOf(mic.framesBetween(startMs, endMs));
         }
       },
       onMeasureDone: (index, runNumber, span) => {
-        const measure = playList[index];
-        if (!measure) return;
         if (!runStartedAt.current) runStartedAt.current = new Date();
-        const previous = playList[index - 1];
-        const results = analyzeMeasure({
-          measure,
-          elements: byMeasure.get(measure.measureId) ?? [],
-          runNumber,
-          previousWasRest: previous
-            ? isRestMeasure(byMeasure.get(previous.measureId) ?? [])
-            : false,
-          span,
-          beatMs: 60_000 / Math.max(1, session.bpm),
-          // Frames around the measure: early and late starts land just outside it.
-          microphone:
-            mic.status === 'listening'
-              ? {
-                  frames: mic.framesBetween(
-                    span.startMs - 400,
-                    span.endMs + 400,
-                  ),
-                  noiseFloor: noiseFloor.current,
-                }
-              : null,
-        });
-        currentRunFeedbacks.current.push(...results);
-        // A new loop starts clean; marks of the finished run stay until then.
-        const fresh = index === 0;
-        const marks = noteMarksFor(results);
-        setNoteMarks(prev => ({...(fresh ? {} : prev), ...marks}));
-        const badge = statusBadgeFor(results);
-        setBadges(prev => {
-          const next = fresh ? {} : {...prev};
-          if (badge) next[measure.measureId] = badge;
-          return next;
-        });
-        setLastStatus(
-          results.some(r => r.judgmentStatus === 'DEFERRED')
-            ? '잡음이 많아 일부 판정 보류 중'
-            : results.some(r => r.judgmentStatus === 'UNSUPPORTED')
-              ? '이 구간은 판정을 지원하지 않아요'
-              : null,
-        );
+        judgeMeasure(index, runNumber, span);
       },
       onRunFinished: (runNumber, startedAt, endedAt) => {
         saveRun(runNumber, currentRunFeedbacks.current, startedAt, endedAt);
         currentRunFeedbacks.current = [];
-        runStartedAt.current = null;
+        // In a loop the next run begins right away.
+        runStartedAt.current = loop ? endedAt : null;
       },
       onRunRestarted: () => {
         currentRunFeedbacks.current = [];
@@ -305,9 +341,9 @@ function PracticeRun({
   const headline = (() => {
     switch (state.status) {
       case 'ready':
-        return '화면이나 재생 버튼을 누르면 2마디 예비박 후 시작해요';
+        return '화면이나 재생 버튼을 누르면 예비박 후 시작해요';
       case 'countIn':
-        return null;
+        return state.countInMeasuresLeft > 1 ? '곧 시작해요. 준비하세요' : null;
       case 'paused':
         return null;
       case 'finished':
@@ -378,22 +414,32 @@ function PracticeRun({
 
   const finish = async () => {
     if (ending) return;
+    // Judge the notes already played in the unfinished measure before stopping the clock.
+    const partial = clock.currentMeasure();
     clock.pause();
+    if (partial && runStartedAt.current) {
+      judgeMeasure(partial.index, partial.runNumber, partial.span, true);
+    }
     setEnding(true);
     setEndError(null);
     try {
-      const result = await closeSession();
-      // A session with at least one run has a report: open that practice's result.
-      if (result.report) {
-        router.replace(Routes.practiceResult(session.sessionId));
-      } else {
-        router.replace(Routes.practice);
-      }
+      await closeSession();
+      // Always the result: it shows what was played, or that nothing was recorded.
+      router.replace(Routes.practiceResult(session.sessionId));
     } catch (e) {
       setEndError(errorMessage(e));
       setEnding(false);
     }
   };
+
+  // Played to the end (no loop): close the session and show the result.
+  const finishRef = useRef(finish);
+  useEffect(() => {
+    finishRef.current = finish;
+  });
+  useEffect(() => {
+    if (state.status === 'finished') void finishRef.current();
+  }, [state.status]);
 
   // The microphone opens on the first tap (browsers allow audio only from a gesture). The
   // count-in waits for the permission answer so it is not spent on the prompt.
@@ -427,25 +473,7 @@ function PracticeRun({
     maxDistance: 12,
     onActivate: () => handlers.current.togglePlay(),
   });
-  const swipe = usePanGesture({
-    runOnJS: true,
-    activeOffsetX: [-24, 24],
-    failOffsetY: [-24, 24],
-    onDeactivate: event => {
-      if (event.canceled) return;
-      if (
-        event.translationX < -SWIPE_DISTANCE ||
-        event.velocityX < -SWIPE_VELOCITY
-      ) {
-        handlers.current.turnPage(1);
-      } else if (
-        event.translationX > SWIPE_DISTANCE ||
-        event.velocityX > SWIPE_VELOCITY
-      ) {
-        handlers.current.turnPage(-1);
-      }
-    },
-  });
+  const swipe = usePageSwipe(delta => handlers.current.turnPage(delta));
   const scoreGesture = useExclusiveGestures(swipe, tap);
 
   const first = playList[0];
@@ -516,18 +544,19 @@ function PracticeRun({
             ) : null}
           </View>
         </GestureDetector>
-        {state.status === 'countIn' ? (
+        {state.status === 'countIn' && state.countInMeasuresLeft === 1 ? (
+          // Only the measure right before the start counts down: 4, 3, 2, 1.
           <View
             style={[styles.entryCard, styles.countInCard]}
             pointerEvents="none"
             accessibilityLiveRegion="polite"
-            accessibilityLabel={`예비박 ${state.beat + 1}박, ${state.countInMeasuresLeft}마디 후 시작`}
+            accessibilityLabel={`시작까지 ${BEATS_PER_MEASURE - state.beat}박`}
           >
-            <AppText style={styles.countInLabel}>예비박</AppText>
-            <AppText style={styles.countInCount}>{state.beat + 1}</AppText>
-            <AppText style={styles.countInLabel}>
-              {state.countInMeasuresLeft}마디 후 시작
+            <AppText style={styles.countInLabel}>시작까지</AppText>
+            <AppText style={styles.countInCount}>
+              {BEATS_PER_MEASURE - state.beat}
             </AppText>
+            <AppText style={styles.countInLabel}>박</AppText>
           </View>
         ) : entryIn !== null ? (
           <View
@@ -541,31 +570,7 @@ function PracticeRun({
             <AppText style={styles.entryLabel}>마디</AppText>
           </View>
         ) : null}
-        <View style={styles.pager}>
-          <IconButton
-            name="prev"
-            label="이전 쪽"
-            disabled={page <= 0}
-            onPress={() => turnPage(-1)}
-          />
-          <View style={styles.pageDots}>
-            {layout.pages.map((_, i) => (
-              <View
-                key={i}
-                style={[styles.pageDot, i === page && styles.pageDotOn]}
-              />
-            ))}
-            <AppText style={styles.pageText}>
-              {page + 1} / {pageCount}쪽
-            </AppText>
-          </View>
-          <IconButton
-            name="next"
-            label="다음 쪽"
-            disabled={page >= pageCount - 1}
-            onPress={() => turnPage(1)}
-          />
-        </View>
+        <PageIndicator page={page} pageCount={pageCount} onTurn={turnPage} />
         <View style={styles.notice}>
           {notice ? (
             <AppText variant="caption" accessibilityLiveRegion="polite">
@@ -693,15 +698,6 @@ function PracticeRun({
 // The entry card shows up this many measures before an entry.
 // TODO(needs confirmation: flow-12-live): how early to show the entry countdown.
 const ENTRY_CUE_MEASURES = 4;
-const SWIPE_DISTANCE = 60;
-const SWIPE_VELOCITY = 600;
-/** Height of the page indicator row under the score. */
-const PAGER_HEIGHT = 84;
-
-/** Title block, padding, and page number of a ScorePage, around its systems. */
-function pageChrome(pageWidth: number): number {
-  return Math.max(12, pageWidth * 0.05) * 2 + 90;
-}
 
 /** Microphone state worth telling the player; null when judging normally. */
 function microphoneNotice(status: MicStatus, started: boolean): string | null {
@@ -930,21 +926,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: Spacing.lg,
-  },
-  pager: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.sm,
-  },
-  pageDots: {flexDirection: 'row', alignItems: 'center', gap: 6},
-  pageDot: {width: 6, height: 6, borderRadius: 3, backgroundColor: '#C8C8CC'},
-  pageDotOn: {width: 18, backgroundColor: Colors.text},
-  pageText: {
-    marginLeft: 6,
-    fontSize: 12,
-    color: Colors.textSecondary,
-    fontVariant: ['tabular-nums'],
   },
   notice: {
     minHeight: 32,

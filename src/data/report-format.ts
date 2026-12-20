@@ -98,6 +98,92 @@ export function parseReport(report: PracticeReport): ReportView | null {
   return {coverage: {judged, deferred, unsupported}, metrics, problems};
 }
 
+type Feedback = Pick<
+  Schemas['ComprehensiveFeedback'],
+  'runId' | 'measureId' | 'metricType' | 'judgmentStatus' | 'observationPayload'
+>;
+
+/** Entry timing is shown with rhythm (both are "when the note started"). */
+function metricKeyOf(metricType: string): MetricKey | null {
+  if (metricType === 'PITCH') return 'PITCH';
+  if (metricType === 'RHYTHM' || metricType === 'ENTRY') return 'RHYTHM';
+  return null;
+}
+
+/**
+ * The report view computed from the saved per-note feedback. Used when the server report is
+ * missing (no run finished) or not in the shape parseReport reads, and by the mock server.
+ * A problem's count is the number of runs that had it in that measure.
+ */
+export function buildReportView(
+  feedbacks: Feedback[],
+  measures: Map<string, Schemas['Measure']>,
+): ReportView {
+  const evaluated = feedbacks.filter(f => f.judgmentStatus !== 'NOT_EVALUATED');
+  const total = evaluated.length || 1;
+  const isJudged = (f: Feedback) =>
+    f.judgmentStatus === 'WITHIN' ||
+    f.judgmentStatus === 'OUT_OF_RANGE' ||
+    f.judgmentStatus === 'MISSED';
+  const count = (status: Schemas['JudgmentStatus']) =>
+    evaluated.filter(f => f.judgmentStatus === status).length;
+
+  const metrics: ReportView['metrics'] = {};
+  for (const metric of ['PITCH', 'RHYTHM'] as MetricKey[]) {
+    const list = evaluated.filter(
+      f => metricKeyOf(f.metricType) === metric && isJudged(f),
+    );
+    if (list.length === 0) continue;
+    const within = list.filter(f => f.judgmentStatus === 'WITHIN').length;
+    metrics[metric] = {
+      withinRatio: within / list.length,
+      judgedCount: list.length,
+    };
+  }
+
+  const problems = new Map<
+    string,
+    ProblemItem & {order: number; runs: Set<string>}
+  >();
+  for (const f of evaluated) {
+    if (f.judgmentStatus !== 'OUT_OF_RANGE' && f.judgmentStatus !== 'MISSED') {
+      continue;
+    }
+    const metricType = metricKeyOf(f.metricType);
+    const measure = measures.get(f.measureId);
+    if (!metricType || !measure) continue;
+    const key = `${f.measureId}|${metricType}`;
+    const direction = f.observationPayload.direction;
+    const existing =
+      problems.get(key) ??
+      ({
+        measureId: f.measureId,
+        displayNumber: measure.displayNumber,
+        metricType,
+        count: 0,
+        direction:
+          direction === 'LATE' || direction === 'EARLY' ? direction : undefined,
+        order: measure.playOrder,
+        runs: new Set<string>(),
+      } satisfies ProblemItem & {order: number; runs: Set<string>});
+    existing.runs.add(f.runId);
+    existing.count = existing.runs.size;
+    problems.set(key, existing);
+  }
+
+  return {
+    coverage: {
+      judged: evaluated.filter(isJudged).length / total,
+      deferred: count('DEFERRED') / total,
+      unsupported: count('UNSUPPORTED') / total,
+    },
+    metrics,
+    problems: [...problems.values()]
+      .sort((a, b) => a.order - b.order)
+      .map(({order: _order, runs: _runs, ...item}) => item),
+  };
+}
+
 export const METRIC_LABELS: Record<MetricKey, string> = {
   PITCH: '음정',
   RHYTHM: '박자',
