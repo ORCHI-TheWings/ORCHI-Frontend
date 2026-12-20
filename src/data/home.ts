@@ -15,10 +15,33 @@ export async function listMyAnnouncements(
   if (USE_MOCKS) return (await mock.listUserAnnouncements()).content;
   const page = await unwrap(
     api.GET('/users/{userId}/announcements', {
-      params: {path: {userId}, query: {page: 0, size: 10}},
+      params: {path: {userId}, query: {page: 0, size: 30}},
     }),
   );
   return page.content;
+}
+
+export function getAnnouncement(
+  announcementId: string,
+): Promise<S['Announcement']> {
+  if (USE_MOCKS) return mock.getAnnouncement(announcementId);
+  return unwrap(
+    api.GET('/announcements/{announcementId}', {
+      params: {path: {announcementId}},
+    }),
+  );
+}
+
+/** Author, or a leader of the announcement's group (api-spec §5.4 삭제). */
+export async function deleteAnnouncement(
+  announcementId: string,
+): Promise<void> {
+  if (USE_MOCKS) return mock.deleteAnnouncement(announcementId);
+  await unwrap(
+    api.DELETE('/announcements/{announcementId}', {
+      params: {path: {announcementId}},
+    }),
+  );
 }
 
 /** Group name for an announcement tag (decision: group name instead of 전체/파트). */

@@ -1,18 +1,18 @@
 import {router} from 'expo-router';
-import {SymbolView} from 'expo-symbols';
-import {useState} from 'react';
-import {
-  type LayoutChangeEvent,
-  Pressable,
-  StyleSheet,
-  View,
-} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
+import {Button} from '@/components/ui/button';
 import {Chip} from '@/components/ui/controls';
+import {Icon} from '@/components/ui/icon';
+import {
+  LIST_THUMB_WIDTH,
+  ListRow,
+  RowIconButton,
+} from '@/components/ui/list-row';
 import {
   EmptyView,
   ErrorView,
@@ -23,7 +23,7 @@ import {
 } from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {Colors, Radius, Spacing} from '@/constants/theme';
+import {Colors, Spacing} from '@/constants/theme';
 import {membershipLabel} from '@/data/groups';
 import {
   getLifetimeStats,
@@ -35,18 +35,27 @@ import {
 import {listPracticeSessions} from '@/data/practice';
 import {
   getActiveVersion,
+  hasOpenVersion,
+  getScore,
+  getScorePart,
   getVersion,
   listScoreParts,
   listUserScores,
 } from '@/data/scores';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
-import {formatHours, formatMonthDay, formatRelativeDay} from '@/lib/format';
+import {
+  formatDuration,
+  formatHours,
+  formatRelativeDay,
+  localDate,
+} from '@/lib/format';
 
 type ScoreCardData = {
   score: Schemas['UserScoreItem'];
   activeVersion: Schemas['ScoreVersion'] | null;
   firstPartId: string | undefined;
   updatedSincePractice: boolean;
+  practicedAt: string | undefined;
 };
 
 async function loadScores(userId: string): Promise<ScoreCardData[]> {
@@ -72,12 +81,13 @@ async function loadScores(userId: string): Promise<ScoreCardData[]> {
   }
   // TODO(needs confirmation: plan.md 5.1 #7): Score has no thumbnail or version summary, so
   // every card loads its active version and parts (N+1 calls against the real API).
-  return Promise.all(
+  const rows = await Promise.all(
     scores.slice(0, 6).map(async score => {
       const [activeVersion, parts] = await Promise.all([
         getActiveVersion(score.scoreId).catch(() => null),
         listScoreParts(score.scoreId).catch(() => []),
       ]);
+      const open = activeVersion ? true : await hasOpenVersion(score.scoreId);
       const practicedAt = lastPractice.get(score.scoreId);
       return {
         score,
@@ -88,9 +98,12 @@ async function loadScores(userId: string): Promise<ScoreCardData[]> {
         updatedSincePractice: Boolean(
           activeVersion && practicedAt && activeVersion.createdAt > practicedAt,
         ),
+        practicedAt,
+        open,
       };
     }),
   );
+  return rows.filter(row => row.open);
 }
 
 async function loadAnnouncements(userId: string) {
@@ -106,16 +119,46 @@ async function loadAnnouncements(userId: string) {
     .map(a => ({...a, groupName: names.get(a.groupId) ?? '그룹'}));
 }
 
+/** Monday of the current week, as an API date. */
+function weekStartLocalDate(): string {
+  // TODO(needs confirmation: api-spec §5.C 연습시간 통계): the week is assumed to start on
+  // Monday in the device time zone.
+  const date = new Date();
+  const offset = (date.getDay() + 6) % 7;
+  date.setDate(date.getDate() - offset);
+  return localDate(date);
+}
+
 async function loadStats(userId: string) {
   const today = todayLocalDate();
-  const [daily, lifetime] = await Promise.all([
+  const [daily, weekly, lifetime] = await Promise.all([
     getPracticeStats(userId, today, today),
+    getPracticeStats(userId, weekStartLocalDate(), today),
     getLifetimeStats(userId),
   ]);
   return {
     todaySeconds: daily.totalSeconds,
+    weekSeconds: weekly.totalSeconds,
     totalSeconds: lifetime.totalSeconds,
   };
+}
+
+/** Last few practice sessions with their score title and part name. */
+async function loadRecent(userId: string) {
+  const sessions = (await listPracticeSessions(userId))
+    .slice()
+    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
+    .slice(0, 3);
+  return Promise.all(
+    sessions.map(async session => {
+      const version = await getVersion(session.versionId);
+      const [score, part] = await Promise.all([
+        getScore(version.scoreId),
+        getScorePart(session.scorePartId).catch(() => null),
+      ]);
+      return {session, title: score.title, partName: part?.partName};
+    }),
+  );
 }
 
 export default function HomeScreen() {
@@ -132,12 +175,15 @@ export default function HomeScreen() {
   const stats = useAsync(`home-stats|${user.userId}`, () =>
     loadStats(user.userId),
   );
+  const recent = useAsync(`home-recent|${user.userId}`, () =>
+    loadRecent(user.userId),
+  );
   useReloadOnFocus(stats.reload);
   useReloadOnFocus(scores.reload);
   useReloadOnFocus(announcements.reload);
-  const [gridWidth, setGridWidth] = useState(0);
-  const columns = gridWidth >= 560 ? 2 : 1;
-  const cardWidth = columns === 2 ? (gridWidth - Spacing.md) / 2 : gridWidth;
+  useReloadOnFocus(recent.reload);
+
+  const latest = announcements.data?.[0];
 
   return (
     <>
@@ -150,90 +196,147 @@ export default function HomeScreen() {
                 {label.data}
               </AppText>
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="설정"
+            <RowIconButton
+              name="person"
+              label="설정"
               onPress={() => router.navigate(Routes.settings)}
-              hitSlop={8}
-            >
-              <SymbolView
-                name="person"
-                size={22}
-                tintColor={Colors.text}
-                fallback={<AppText>설정</AppText>}
-              />
-            </Pressable>
+            />
           </>
         }
       />
       <ScreenBody>
         {/* TODO(needs confirmation: plan.md 1.2 N3): "악보 업로드 (PDF·사진)" is out of the
             demo scope (no upload screen yet), so the button is not shown. */}
+        {announcements.error ? (
+          <ErrorView
+            message={errorMessage(announcements.error)}
+            onRetry={announcements.reload}
+          />
+        ) : latest ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`새 공지, ${latest.groupName}, ${latest.body}. 공지 모두 보기`}
+            onPress={() =>
+              router.push(
+                announcements.data && announcements.data.length > 1
+                  ? Routes.announcements
+                  : Routes.announcement(latest.announcementId),
+              )
+            }
+            style={({pressed}) => [styles.banner, pressed && styles.pressed]}
+          >
+            <Icon name="bell" size={20} />
+            <AppText style={styles.bannerTag}>새 공지</AppText>
+            <AppText style={styles.bannerText} numberOfLines={1}>
+              {latest.groupName} · {latest.body}
+            </AppText>
+            {announcements.data && announcements.data.length > 1 ? (
+              <AppText variant="caption">
+                외 {announcements.data.length - 1}건 ›
+              </AppText>
+            ) : (
+              <Icon name="next" size={16} color={Colors.textSecondary} />
+            )}
+          </Pressable>
+        ) : null}
+
+        {/* Decision HIST-005: the streak card is replaced by practice time. */}
         <View style={styles.stats}>
-          {/* Decision HIST-005: the streak card is replaced by daily practice time. */}
-          <StatCard
-            label="오늘 연습시간"
-            value={stats.data ? formatHours(stats.data.todaySeconds) : '–'}
-          />
-          <StatCard
-            label="총 연습시간"
-            value={stats.data ? formatHours(stats.data.totalSeconds) : '–'}
-          />
+          {(
+            [
+              ['오늘', stats.data?.todaySeconds],
+              ['이번 주', stats.data?.weekSeconds],
+              ['총', stats.data?.totalSeconds],
+            ] as const
+          ).map(([name, seconds], index) => (
+            <View
+              key={name}
+              style={[styles.stat, index > 0 && styles.statDivider]}
+            >
+              <AppText variant="caption">{name}</AppText>
+              <AppText style={styles.statValue}>
+                {seconds === undefined ? '–' : formatHours(seconds)}
+              </AppText>
+            </View>
+          ))}
         </View>
 
-        <Section title="최근 악보">
-          <View
-            style={styles.grid}
-            onLayout={(event: LayoutChangeEvent) =>
-              setGridWidth(event.nativeEvent.layout.width)
-            }
-          >
-            {scores.loading ? (
-              <LoadingView />
-            ) : scores.error ? (
-              <ErrorView
-                message={errorMessage(scores.error)}
-                onRetry={scores.reload}
-              />
-            ) : scores.data && scores.data.length === 0 ? (
-              <EmptyView title="아직 악보가 없어요" />
-            ) : gridWidth > 0 ? (
-              scores.data?.map(item => (
-                <ScoreCard
-                  key={item.score.scoreId}
-                  item={item}
-                  width={cardWidth}
-                />
-              ))
-            ) : null}
-          </View>
+        <Section
+          title={scores.data ? `내 악보 ${scores.data.length}` : '내 악보'}
+          right={
+            <LinkText
+              label="전체 보기"
+              onPress={() => router.navigate(Routes.scores)}
+            />
+          }
+        >
+          {scores.loading ? (
+            <LoadingView />
+          ) : scores.error ? (
+            <ErrorView
+              message={errorMessage(scores.error)}
+              onRetry={scores.reload}
+            />
+          ) : scores.data && scores.data.length === 0 ? (
+            <EmptyView title="아직 악보가 없어요" />
+          ) : (
+            <View>
+              {scores.data?.map(item => (
+                <ScoreRow key={item.score.scoreId} item={item} />
+              ))}
+            </View>
+          )}
         </Section>
 
-        <Section title="공지">
-          {announcements.loading ? (
-            <LoadingView />
-          ) : announcements.error ? (
-            <ErrorView
-              message={errorMessage(announcements.error)}
-              onRetry={announcements.reload}
+        <Section
+          title="최근 연습"
+          right={
+            <LinkText
+              label="기록 전체"
+              onPress={() => router.navigate(Routes.history)}
             />
-          ) : announcements.data && announcements.data.length > 0 ? (
+          }
+        >
+          {recent.loading ? (
+            <LoadingView />
+          ) : recent.error ? (
+            <ErrorView
+              message={errorMessage(recent.error)}
+              onRetry={recent.reload}
+            />
+          ) : recent.data && recent.data.length > 0 ? (
             <View>
-              {announcements.data.map(a => (
-                // TODO(needs confirmation: plan.md 1.2 N10): no announcement detail screen yet.
-                <View key={a.announcementId} style={styles.announcement}>
-                  <Chip label={a.groupName} />
-                  <AppText style={styles.flex} numberOfLines={2}>
-                    {a.body}
+              {recent.data.map(({session, title, partName}) => (
+                <Pressable
+                  key={session.sessionId}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${title} 연습 결과 보기`}
+                  onPress={() =>
+                    router.push(Routes.practiceResult(session.sessionId))
+                  }
+                  style={({pressed}) => [
+                    styles.recentRow,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <AppText style={styles.recentDate}>
+                    {formatRelativeDay(session.startedAt)}
+                  </AppText>
+                  <AppText style={styles.recentTitle} numberOfLines={1}>
+                    {title}
+                    {partName ? (
+                      <AppText style={styles.recentPart}> · {partName}</AppText>
+                    ) : null}
                   </AppText>
                   <AppText variant="caption">
-                    {formatMonthDay(a.createdAt)}
+                    {formatDuration(session.creditedSeconds)}
                   </AppText>
-                </View>
+                  <Icon name="next" size={18} color={Colors.textSecondary} />
+                </Pressable>
               ))}
             </View>
           ) : (
-            <AppText variant="caption">새 공지가 없어요.</AppText>
+            <AppText variant="caption">아직 연습 기록이 없어요.</AppText>
           )}
         </Section>
       </ScreenBody>
@@ -241,85 +344,117 @@ export default function HomeScreen() {
   );
 }
 
-function StatCard({label, value}: {label: string; value: string}) {
+function LinkText({label, onPress}: {label: string; onPress: () => void}) {
   return (
-    <View style={styles.statCard}>
-      <AppText variant="caption">{label}</AppText>
-      <AppText style={styles.statValue}>{value}</AppText>
-    </View>
-  );
-}
-
-function ScoreCard({item, width}: {item: ScoreCardData; width: number}) {
-  const {score, activeVersion, firstPartId, updatedSincePractice} = item;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${score.title} 연습하기`}
-      onPress={() =>
-        router.push(Routes.practiceSetup({scoreId: score.scoreId}))
-      }
-      style={({pressed}) => [styles.card, {width}, pressed && styles.pressed]}
-    >
-      <View style={styles.cover}>
-        <ScoreThumbnail
-          title={score.title}
-          versionId={activeVersion?.versionId}
-          scorePartId={firstPartId}
-          width={Math.min(170, width * 0.45)}
-        />
-        {updatedSincePractice ? (
-          <Chip label="업데이트됨" style={styles.badge} />
-        ) : null}
-      </View>
-      <View style={styles.cardText}>
-        <AppText variant="bodyBold" numberOfLines={1}>
-          {score.title} · {score.group.name}
-        </AppText>
-        <AppText variant="caption">
-          {activeVersion
-            ? `${formatRelativeDay(activeVersion.createdAt)} 업데이트 · 최신 악보`
-            : '활성 악보 없음'}
-        </AppText>
-      </View>
+    <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8}>
+      <AppText style={styles.link}>{label}</AppText>
     </Pressable>
   );
 }
 
+function ScoreRow({item}: {item: ScoreCardData}) {
+  const {score, activeVersion, firstPartId, updatedSincePractice, practicedAt} =
+    item;
+  return (
+    <ListRow
+      onPress={() => router.push(Routes.scoreViewer(score.scoreId))}
+      accessibilityLabel={`${score.title} 악보 보기`}
+      thumbnail={
+        <ScoreThumbnail
+          versionId={activeVersion?.versionId}
+          scorePartId={firstPartId}
+          width={LIST_THUMB_WIDTH}
+        />
+      }
+      title={score.title}
+      badge={
+        !activeVersion ? (
+          <Chip label="배포 전" />
+        ) : updatedSincePractice ? (
+          <Chip label="업데이트됨" dark />
+        ) : null
+      }
+      subtitle={`${score.group.name} · ${
+        practicedAt
+          ? `${formatRelativeDay(practicedAt)} 연습`
+          : '아직 연습 안 함'
+      }`}
+      actions={
+        <>
+          {/* TODO(needs confirmation: api-spec §1.4 MANAGER): the list has no permission
+              field, so 편집 is shown to everyone and the server decides. */}
+          <RowIconButton
+            name="edit"
+            label={`${score.title} 편집하기`}
+            onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+          />
+          {activeVersion ? (
+            <Button
+              label="연습하기"
+              variant="primary"
+              accessibilityLabel={`${score.title} 연습하기`}
+              onPress={() =>
+                router.push(Routes.practiceSetup({scoreId: score.scoreId}))
+              }
+            />
+          ) : null}
+        </>
+      }
+    />
+  );
+}
+
 const styles = StyleSheet.create({
-  flex: {flex: 1},
-  stats: {flexDirection: 'row', gap: Spacing.md, flexWrap: 'wrap'},
-  statCard: {
-    flexGrow: 1,
-    flexBasis: 200,
-    padding: Spacing.lg,
-    gap: Spacing.sm,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.sm,
-  },
-  statValue: {fontSize: 24, lineHeight: 32, fontWeight: '700'},
-  grid: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md},
-  card: {
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.sm,
-    overflow: 'hidden',
-  },
-  pressed: {opacity: 0.8},
-  cover: {
-    backgroundColor: Colors.surface,
-    alignItems: 'center',
-    paddingVertical: Spacing.md,
-  },
-  badge: {position: 'absolute', top: Spacing.sm, right: Spacing.sm},
-  cardText: {padding: Spacing.md, gap: 2},
-  announcement: {
+  pressed: {opacity: 0.7},
+  banner: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.md,
-    paddingVertical: Spacing.md,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: Colors.border,
+    paddingVertical: 14,
+    paddingHorizontal: Spacing.lg,
+    borderRadius: 14,
+    backgroundColor: Colors.fieldFill,
   },
+  bannerTag: {fontSize: 13, fontWeight: '700'},
+  bannerText: {flex: 1, fontSize: 15},
+  stats: {
+    flexDirection: 'row',
+    borderWidth: 1,
+    borderColor: Colors.line,
+    borderRadius: 14,
+  },
+  stat: {
+    flex: 1,
+    paddingVertical: 14,
+    paddingHorizontal: 18,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  statDivider: {borderLeftWidth: 1, borderLeftColor: Colors.line},
+  statValue: {
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  link: {fontSize: 14, fontWeight: '600', color: Colors.textSecondary},
+  recentRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
+  },
+  recentDate: {
+    width: 64,
+    fontSize: 13,
+    color: Colors.textSecondary,
+    fontVariant: ['tabular-nums'],
+  },
+  recentTitle: {flex: 1, minWidth: 0, fontSize: 15, fontWeight: '600'},
+  recentPart: {fontWeight: '400', color: Colors.textSecondary},
 });
