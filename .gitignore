@@ -30,3 +30,11 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+CLAUDE.local.md
+
+# Expo / Metro generated
+expo-env.d.ts
+.metro-health-check*
+.kotlin/
+*.orig.*

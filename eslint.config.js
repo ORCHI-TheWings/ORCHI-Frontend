@@ -11,6 +11,7 @@ module.exports = defineConfig([
     'ios/',
     'android/',
     'coverage/',
+    'docs/',
   ]),
   expo,
   {
