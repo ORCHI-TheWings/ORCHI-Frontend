@@ -175,7 +175,7 @@ describe('shiftPitch', () => {
 });
 
 describe('noteCorrection', () => {
-  it('updates pitch as a spec object while preserving noteType, voice, and duration', () => {
+  it('updates pitch as a spec object and noteType/dots on duration change while preserving voice', () => {
     const element = elementWith({step: 'C', alter: 0, octave: 4}, 'NOTE', {
       noteType: 'quarter',
       voice: 1,
@@ -184,7 +184,8 @@ describe('noteCorrection', () => {
 
     expect(result).toEqual({
       valuePayload: {
-        noteType: 'quarter',
+        noteType: 'half',
+        dots: 0,
         voice: 1,
         pitch: {step: 'D', alter: 1, octave: 5},
       },
@@ -193,22 +194,157 @@ describe('noteCorrection', () => {
     expect(typeof result.valuePayload?.pitch).toBe('object');
   });
 
-  it('retains entire existing payload when draft pitch is unchanged or null', () => {
+  it('retains existing payload (updating noteType/dots on duration change) when draft pitch is unchanged or null', () => {
     const element = elementWith({step: 'C', alter: null, octave: 4}, 'NOTE', {
       noteType: 'half',
       voice: 2,
       tie: 'start',
     });
 
+    const sameDuration = noteCorrection(element, {pitch: 'C4', duration: 1});
+    expect(sameDuration.duration).toBe(1);
+    expect(sameDuration.valuePayload).toEqual(element.valuePayload);
+
     const unchanged = noteCorrection(element, {pitch: 'C4', duration: 2});
     expect(unchanged.duration).toBe(2);
-    expect(unchanged.valuePayload).toEqual(element.valuePayload);
+    expect(unchanged.valuePayload).toEqual({
+      ...element.valuePayload,
+      noteType: 'half',
+      dots: 0,
+    });
     expect(typeof unchanged.valuePayload?.pitch).not.toBe('string');
 
     const nullPitch = noteCorrection(element, {pitch: null, duration: 1.5});
     expect(nullPitch.duration).toBe(1.5);
-    expect(nullPitch.valuePayload).toEqual(element.valuePayload);
+    expect(nullPitch.valuePayload).toEqual({
+      ...element.valuePayload,
+      noteType: 'quarter',
+      dots: 1,
+    });
     expect(nullPitch.valuePayload?.pitch).not.toBeNull();
+  });
+
+  it('maps quarter/0 at duration 1 to quarter/1 at duration 1.5', () => {
+    const element = elementWith({step: 'G', alter: 0, octave: 4}, 'NOTE', {
+      noteType: 'quarter',
+      dots: 0,
+    });
+
+    expect(noteCorrection(element, {pitch: null, duration: 1.5})).toEqual({
+      valuePayload: {
+        pitch: {step: 'G', alter: 0, octave: 4},
+        noteType: 'quarter',
+        dots: 1,
+      },
+      duration: 1.5,
+    });
+  });
+
+  it('maps dotted half/1 at duration 3 to half/0 at duration 2', () => {
+    const element = {
+      ...elementWith({step: 'A', alter: -1, octave: 4}, 'NOTE', {
+        noteType: 'half',
+        dots: 1,
+      }),
+      duration: 3,
+    };
+
+    expect(noteCorrection(element, {pitch: null, duration: 2})).toEqual({
+      valuePayload: {
+        pitch: {step: 'A', alter: -1, octave: 4},
+        noteType: 'half',
+        dots: 0,
+      },
+      duration: 2,
+    });
+  });
+
+  it('maps each of the six table beat lengths to noteType and dots when duration changes', () => {
+    const cases: {duration: number; noteType: string; dots: number}[] = [
+      {duration: 0.5, noteType: 'eighth', dots: 0},
+      {duration: 1, noteType: 'quarter', dots: 0},
+      {duration: 1.5, noteType: 'quarter', dots: 1},
+      {duration: 2, noteType: 'half', dots: 0},
+      {duration: 3, noteType: 'half', dots: 1},
+      {duration: 4, noteType: 'whole', dots: 0},
+    ];
+
+    for (const {duration, noteType, dots} of cases) {
+      const element = {
+        ...elementWith({step: 'C', alter: 0, octave: 4}, 'NOTE', {
+          noteType: 'sixteenth',
+          dots: 2,
+        }),
+        duration: duration === 1 ? 2 : 1,
+      };
+
+      expect(noteCorrection(element, {pitch: null, duration})).toEqual({
+        valuePayload: {
+          pitch: {step: 'C', alter: 0, octave: 4},
+          noteType,
+          dots,
+        },
+        duration,
+      });
+    }
+  });
+
+  it('updates both pitch object and noteType/dots while preserving voice, staff, tie, chord, and grace', () => {
+    const element = elementWith({step: 'C', alter: 0, octave: 4}, 'NOTE', {
+      noteType: 'quarter',
+      dots: 0,
+      voice: 1,
+      staff: 2,
+      tie: 'stop',
+      chord: true,
+      grace: false,
+    });
+
+    expect(noteCorrection(element, {pitch: 'F#4', duration: 3})).toEqual({
+      valuePayload: {
+        pitch: {step: 'F', alter: 1, octave: 4},
+        noteType: 'half',
+        dots: 1,
+        voice: 1,
+        staff: 2,
+        tie: 'stop',
+        chord: true,
+        grace: false,
+      },
+      duration: 3,
+    });
+  });
+
+  it('preserves inconsistent noteType and dots when duration is unchanged', () => {
+    const element = elementWith({step: 'E', alter: 0, octave: 4}, 'NOTE', {
+      noteType: 'whole',
+      dots: 2,
+    });
+
+    expect(noteCorrection(element, {pitch: null, duration: 1})).toEqual({
+      valuePayload: {
+        pitch: {step: 'E', alter: 0, octave: 4},
+        noteType: 'whole',
+        dots: 2,
+      },
+      duration: 1,
+    });
+  });
+
+  it('preserves noteType and dots for out-of-table duration 0.25', () => {
+    const element = elementWith({step: 'D', alter: 0, octave: 4}, 'NOTE', {
+      noteType: 'quarter',
+      dots: 0,
+    });
+
+    expect(noteCorrection(element, {pitch: null, duration: 0.25})).toEqual({
+      valuePayload: {
+        pitch: {step: 'D', alter: 0, octave: 4},
+        noteType: 'quarter',
+        dots: 0,
+      },
+      duration: 0.25,
+    });
   });
 
   it('handles CUE and malformed payload edge cases', () => {

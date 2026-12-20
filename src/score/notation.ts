@@ -85,9 +85,23 @@ export function notePitch(element: MusicElement): string | null {
   return pitch ? pitchName(pitch) : null;
 }
 
+/** NOTE length fields: MusicXML `type` value and dot count (ai-backend-spec §5.5). */
+export type NoteLength = {noteType: string; dots: number};
+
+/** The note length of each correctable duration in beats (quarter note = 1). */
+export const NOTE_LENGTHS: ReadonlyMap<number, NoteLength> = new Map([
+  [0.5, {noteType: 'eighth', dots: 0}],
+  [1, {noteType: 'quarter', dots: 0}],
+  [1.5, {noteType: 'quarter', dots: 1}],
+  [2, {noteType: 'half', dots: 0}],
+  [3, {noteType: 'half', dots: 1}],
+  [4, {noteType: 'whole', dots: 0}],
+]);
+
 /**
  * The PATCH body for a checked or corrected note (READ-008). A changed pitch goes back as the
- * spec object; otherwise the payload is sent as it was.
+ * spec object, and a changed length sets `noteType` and `dots` from NOTE_LENGTHS; otherwise the
+ * payload is sent as it was.
  */
 export function noteCorrection(
   element: MusicElement,
@@ -97,12 +111,20 @@ export function noteCorrection(
     draft.pitch !== null && draft.pitch !== notePitch(element)
       ? pitchFromName(draft.pitch)
       : null;
-  return {
-    valuePayload: pitch
-      ? {...element.valuePayload, pitch}
-      : element.valuePayload,
-    duration: draft.duration,
-  };
+  const length =
+    draft.duration !== element.duration
+      ? NOTE_LENGTHS.get(draft.duration)
+      : undefined;
+  if (!pitch && !length) {
+    return {valuePayload: element.valuePayload, duration: draft.duration};
+  }
+  const valuePayload = {...element.valuePayload};
+  if (pitch) valuePayload.pitch = pitch;
+  if (length) {
+    valuePayload.noteType = length.noteType;
+    valuePayload.dots = length.dots;
+  }
+  return {valuePayload, duration: draft.duration};
 }
 
 export function rehearsalLetter(element: MusicElement): string | null {
