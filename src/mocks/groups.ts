@@ -209,6 +209,15 @@ export function createSubGroup(
 ): Promise<S['PartGroup']> {
   const parent = groups.find(g => g.groupId === parentGroupId);
   if (!parent) return fail(404);
+  const existing = memberships.find(
+    m =>
+      m.userId === leaderUserId &&
+      m.rootGroupId === parent.rootGroupId &&
+      active(m),
+  );
+  // Moving a leader would leave their group without one (api-spec §5.3 move).
+  if (existing?.role === 'LEADER')
+    return fail(409, 'LEADER_SUCCESSOR_REQUIRED');
   const group: S['PartGroup'] = {
     groupId: `mock-group-${uuidv7()}`,
     parentGroupId,
@@ -217,12 +226,6 @@ export function createSubGroup(
     groupStatus: 'ACTIVE',
   };
   groups.push(group);
-  const existing = memberships.find(
-    m =>
-      m.userId === leaderUserId &&
-      m.rootGroupId === parent.rootGroupId &&
-      active(m),
-  );
   if (existing) {
     Object.assign(existing, {groupId: group.groupId, role: 'LEADER'});
   } else {

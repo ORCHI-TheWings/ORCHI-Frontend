@@ -113,7 +113,6 @@ export default function GroupScreen() {
   return (
     <ManageGroups
       userId={user.userId}
-      userName={user.displayName}
       initialGroupId={groupId}
       rows={tree.data.rows}
       onReloadTree={tree.reload}
@@ -123,13 +122,11 @@ export default function GroupScreen() {
 
 function ManageGroups({
   userId,
-  userName,
   initialGroupId,
   rows,
   onReloadTree,
 }: {
   userId: string;
-  userName: string;
   initialGroupId: string;
   rows: GroupNode[];
   onReloadTree: () => void;
@@ -316,7 +313,6 @@ function ManageGroups({
       {dialog === 'subgroup' ? (
         <SubgroupDialog
           userId={userId}
-          userName={userName}
           parents={rows
             .filter(r => !deleting(r.group.groupId))
             .map(r => ({
@@ -1017,20 +1013,18 @@ function SaveResult({
 
 /**
  * Stages a new subgroup. The API needs a leader (createSubGroup name, leaderUserId); a leader
- * who is already in the same tree is moved into the new group (api-spec §5.2 G4).
- * TODO(needs confirmation: api-spec §5.2 G4): what happens to the parent's leadership when the
- * current leader picks themselves is not stated; the dialog warns about it.
+ * who is already in the same tree is moved into the new group (api-spec §5.2 G4). Moving a
+ * LEADER is refused with 409 LEADER_SUCCESSOR_REQUIRED (§5.3 move), so the choices are the
+ * parent's non-leader members only: never me (I manage this tree) and never an existing leader.
  */
 function SubgroupDialog({
   userId,
-  userName,
   parents,
   defaultParentId,
   onClose,
   onStage,
 }: {
   userId: string;
-  userName: string;
   parents: {groupId: string; label: string; name: string}[];
   defaultParentId: string;
   onClose: () => void;
@@ -1049,12 +1043,11 @@ function SubgroupDialog({
     () => loadMembers(parentId ?? ''),
   );
 
-  const options = [
-    ...(candidates.data ?? [])
-      .filter(m => m.membership.userId !== userId)
-      .map(m => ({value: m.membership.userId, label: m.name})),
-    {value: userId, label: `${userName} (나)`},
-  ];
+  const options = (candidates.data ?? [])
+    .filter(
+      m => m.membership.userId !== userId && m.membership.role !== 'LEADER',
+    )
+    .map(m => ({value: m.membership.userId, label: m.name}));
   const leader = leaderId ?? options[0]?.value;
 
   const submit = () => {
@@ -1096,7 +1089,7 @@ function SubgroupDialog({
             variant="primary"
             size="lg"
             onPress={submit}
-            disabled={!name.trim()}
+            disabled={!name.trim() || !leader}
           />
         </>
       }
@@ -1128,18 +1121,18 @@ function SubgroupDialog({
         <AppText style={styles.label}>관리자</AppText>
         {candidates.loading && !candidates.data ? (
           <LoadingView />
-        ) : (
+        ) : options.length > 0 ? (
           <Select
             accessibilityLabel="하위 그룹 관리자"
             options={options}
             value={leader}
             onChange={setLeaderId}
           />
-        )}
+        ) : null}
         <AppText variant="caption">
-          {leader === userId
-            ? '나를 고르면 내 소속이 새 하위 그룹으로 옮겨져요. 지금 관리하는 그룹을 계속 관리하려면 다른 사람을 고르세요.'
-            : '고른 사람은 새 하위 그룹으로 옮겨져 관리자가 돼요.'}
+          {candidates.data && options.length === 0
+            ? '관리자로 고를 수 있는 구성원이 없어요. 먼저 이 그룹에 구성원을 추가해 주세요.'
+            : '고른 사람은 새 하위 그룹으로 옮겨져 관리자가 돼요. 이미 관리자인 사람은 관리를 넘긴 뒤에 고를 수 있어요.'}
         </AppText>
       </View>
       <ErrorText message={error} />
