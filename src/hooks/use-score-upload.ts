@@ -131,7 +131,8 @@ export function useScoreUpload() {
             fileType: data.fileType,
             contentType: file.contentType,
             byteSize: file.byteSize,
-            fileOrder: index + 1,
+            // The server accepts pages numbered 0..n-1 (the spec does not say where they start).
+            fileOrder: index,
           })),
         );
         for (const [index, file] of data.files.entries()) {
@@ -144,7 +145,7 @@ export function useScoreUpload() {
             urls.map((url, index) => ({
               objectKey: url.objectKey,
               fileType: data.fileType,
-              fileOrder: index + 1,
+              fileOrder: index,
             })),
           );
         } catch (error) {
