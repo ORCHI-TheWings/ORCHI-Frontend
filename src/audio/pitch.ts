@@ -18,9 +18,10 @@ export type PitchOptions = {
   threshold?: number;
 };
 
-// Cello C2 (65 Hz) to flute/violin high notes; covers the amateur orchestra range.
+// Cello C2 (65 Hz) up to the piccolo's C8 (4186 Hz). At the 24 kHz analysis rate the top note is
+// under 6 samples per period, so the parabolic interpolation below carries the accuracy.
 const DEFAULT_MIN_HZ = 60;
-const DEFAULT_MAX_HZ = 2200;
+const DEFAULT_MAX_HZ = 4300;
 const DEFAULT_THRESHOLD = 0.15;
 /** A dip above this is noise rather than a tone. */
 const UNVOICED_DIP = 0.4;
