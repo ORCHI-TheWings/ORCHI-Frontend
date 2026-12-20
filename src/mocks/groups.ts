@@ -174,7 +174,7 @@ export function addMember(
     m =>
       m.userId === userId && m.rootGroupId === group.rootGroupId && active(m),
   );
-  if (inTree) return fail(409, undefined, '이미 이 그룹에 속한 사용자예요.');
+  if (inTree) return fail(409, 'ALREADY_MEMBER');
   return delay(join(userId, groupId, 'MEMBER'));
 }
 

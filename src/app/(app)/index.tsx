@@ -2,7 +2,7 @@ import {router} from 'expo-router';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
-import {errorMessage} from '@/api/errors';
+import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
@@ -130,17 +130,32 @@ function weekStartLocalDate(): string {
   return localDate(date);
 }
 
+/**
+ * The three practice-time figures. Each one is read on its own, so one failure leaves a "–"
+ * instead of emptying all three.
+ */
 async function loadStats(userId: string) {
   const today = todayLocalDate();
-  const [daily, weekly, lifetime] = await Promise.all([
+  const [daily, weekly, lifetime] = await Promise.allSettled([
     getPracticeStats(userId, today, today),
     getPracticeStats(userId, weekStartLocalDate(), today),
     getLifetimeStats(userId),
   ]);
+  const seconds = (
+    result: PromiseSettledResult<{totalSeconds: number}>,
+  ): number | undefined =>
+    result.status === 'fulfilled' ? result.value.totalSeconds : undefined;
+  const totalSeconds = seconds(lifetime);
+  // `from` may not be before the sign-up date (api-spec §5.C, 400). An account made after this
+  // Monday has practiced only this week, so its week equals its lifetime total.
+  const signedUpThisWeek =
+    weekly.status === 'rejected' &&
+    weekly.reason instanceof ApiError &&
+    weekly.reason.status === 400;
   return {
-    todaySeconds: daily.totalSeconds,
-    weekSeconds: weekly.totalSeconds,
-    totalSeconds: lifetime.totalSeconds,
+    todaySeconds: seconds(daily),
+    weekSeconds: signedUpThisWeek ? totalSeconds : seconds(weekly),
+    totalSeconds,
   };
 }
 
