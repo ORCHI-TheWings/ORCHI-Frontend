@@ -21,6 +21,27 @@ export async function saveRefreshToken(token: string): Promise<void> {
   await SecureStore.setItemAsync(REFRESH_TOKEN_KEY, token);
 }
 
+const PENDING_GROUP_KEY = 'orci.pendingPersonalGroup';
+
+/** The user whose personal group still has to be created (sign-up could not finish it). */
+export async function loadPendingPersonalGroup(): Promise<string | null> {
+  if (useWebStorage)
+    return globalThis.localStorage?.getItem(PENDING_GROUP_KEY) ?? null;
+  return SecureStore.getItemAsync(PENDING_GROUP_KEY);
+}
+
+export async function savePendingPersonalGroup(
+  userId: string | null,
+): Promise<void> {
+  if (useWebStorage) {
+    if (userId) globalThis.localStorage?.setItem(PENDING_GROUP_KEY, userId);
+    else globalThis.localStorage?.removeItem(PENDING_GROUP_KEY);
+    return;
+  }
+  if (userId) await SecureStore.setItemAsync(PENDING_GROUP_KEY, userId);
+  else await SecureStore.deleteItemAsync(PENDING_GROUP_KEY);
+}
+
 export async function clearRefreshToken(): Promise<void> {
   if (useWebStorage) {
     globalThis.localStorage?.removeItem(REFRESH_TOKEN_KEY);

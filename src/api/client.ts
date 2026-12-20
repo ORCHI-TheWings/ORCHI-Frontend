@@ -90,6 +90,27 @@ export const refreshAccessToken = singleFlight(async (): Promise<boolean> => {
   return true;
 });
 
+/**
+ * Revokes the stored refresh token (POST /auth/logout needs a valid access token). When the
+ * access token has expired, the refresh rotates the refresh token, so the retry has to send
+ * the new one; the generic 401 retry would resend the old, already revoked token.
+ */
+export async function logout(): Promise<void> {
+  const attempt = async () => {
+    const refreshToken = await loadRefreshToken();
+    if (!refreshToken) return null;
+    const {response} = await anonymousClient.POST('/auth/logout', {
+      body: {refreshToken},
+      headers: accessToken ? {Authorization: `Bearer ${accessToken}`} : {},
+    });
+    return response;
+  };
+  const response = await attempt();
+  if (response?.status === 401 && (await refreshAccessToken())) {
+    await attempt();
+  }
+}
+
 export function setUnauthorizedHandler(
   handler: ((reason: UnauthorizedReason) => void) | null,
 ): void {

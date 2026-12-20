@@ -14,7 +14,7 @@ import {
   assertApiConfigured,
   clearTokens,
   getAccessToken,
-  getStoredRefreshToken,
+  logout,
   refreshAccessToken,
   setTokens,
   setUnauthorizedHandler,
@@ -23,6 +23,10 @@ import {
 import {unwrap} from '@/api/errors';
 import {DEMO_USER, isDemoSession, setDemoSession} from '@/auth/demo';
 import {getUserIdFromAccessToken} from '@/auth/jwt';
+import {
+  loadPendingPersonalGroup,
+  savePendingPersonalGroup,
+} from '@/auth/token-storage';
 import {USE_MOCKS} from '@/config';
 import {createGroup, listMyMemberships} from '@/data/groups';
 
@@ -63,14 +67,37 @@ const SessionContext = createContext<SessionContextValue | null>(null);
  * "{displayName}의 연습실", so they can upload and practice alone. A failure only logs:
  * sign-up has already succeeded.
  */
+const PERSONAL_GROUP_ATTEMPTS = 3;
+
+/**
+ * Creates the personal group of a new account (team decision #26). A few quick retries; if
+ * it still fails, the account is remembered on this device and the next sign-in or app launch
+ * tries again (see finishPendingPersonalGroup).
+ */
 async function ensurePersonalGroup(user: User): Promise<void> {
-  try {
-    const memberships = await listMyMemberships(user.userId);
-    if (memberships.length > 0) return;
-    await createGroup(`${user.displayName}의 연습실`);
-  } catch (error) {
-    console.warn('Could not create the personal group', error);
+  for (let attempt = 1; attempt <= PERSONAL_GROUP_ATTEMPTS; attempt++) {
+    try {
+      const memberships = await listMyMemberships(user.userId);
+      if (memberships.length === 0) {
+        await createGroup(`${user.displayName}의 연습실`);
+      }
+      await savePendingPersonalGroup(null);
+      return;
+    } catch (error) {
+      if (attempt === PERSONAL_GROUP_ATTEMPTS) {
+        console.warn('Could not create the personal group', error);
+        await savePendingPersonalGroup(user.userId).catch(() => {});
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 500 * attempt));
+    }
   }
+}
+
+/** Retries a personal group that sign-up could not create, only for that same account. */
+async function finishPendingPersonalGroup(user: User): Promise<void> {
+  const pending = await loadPendingPersonalGroup().catch(() => null);
+  if (pending === user.userId) await ensurePersonalGroup(user);
 }
 
 async function loadCurrentUser(): Promise<User> {
@@ -102,6 +129,7 @@ export function SessionProvider({children}: {children: ReactNode}) {
           return;
         }
         const user = await loadCurrentUser();
+        await finishPendingPersonalGroup(user);
         if (!cancelled) setState({status: 'signedIn', user});
       } catch {
         // Network or config error: keep the stored token so the next launch can retry.
@@ -154,6 +182,7 @@ export function SessionProvider({children}: {children: ReactNode}) {
   const signIn = useCallback(
     async (email: string, password: string) => {
       const user = await authenticate(email, password);
+      await finishPendingPersonalGroup(user);
       setState({status: 'signedIn', user});
     },
     [authenticate, setState],
@@ -191,10 +220,7 @@ export function SessionProvider({children}: {children: ReactNode}) {
       return;
     }
     try {
-      const refreshToken = await getStoredRefreshToken();
-      if (refreshToken) {
-        await api.POST('/auth/logout', {body: {refreshToken}});
-      }
+      await logout();
     } catch {
       // Logging out locally still has to succeed.
     } finally {
