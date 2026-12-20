@@ -4,11 +4,10 @@ export type Measure = Schemas['Measure'];
 export type MusicElement = Schemas['MusicElement'];
 
 /*
- * Readers for MusicElement.valuePayload. The spec leaves the payload shape open
- * (api-spec §5.12 `valuePayload` is an object), so these follow the shape used by
- * src/mocks/.
- * TODO(needs confirmation: api-spec §5.12 MusicElement.valuePayload): replace with the
- * recognition worker's real format.
+ * Readers for MusicElement.valuePayload (api-spec §5.12 `valuePayload` is an open object).
+ * NOTE and CUE carry `pitch: {step, alter, octave}` (ai-backend-spec.md §5.5); inside the FE
+ * a pitch is its name ("C4", "F#5", "Bbb3"): notePitch reads it, noteCorrection writes it
+ * back. The SYMBOL and REHEARSAL_LETTER readers follow the shape used by src/mocks/.
  */
 
 export type DynamicSymbol =
@@ -16,18 +15,94 @@ export type DynamicSymbol =
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
 
-/** Diatonic steps above the bottom staff line (E4 = 0, F5 = 8). */
-export function pitchToStaffStep(pitch: string): number | null {
-  const match = /^([A-G])(#|b)?(\d)$/.exec(pitch);
-  if (!match) return null;
-  const letterIndex = LETTERS.indexOf(match[1] as (typeof LETTERS)[number]);
-  const octave = Number(match[3]);
-  return octave * 7 + letterIndex - (4 * 7 + 2);
+/** NOTE and CUE `valuePayload.pitch` on the wire (ai-backend-spec.md §5.5). */
+export type SpecPitch = {
+  step: 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G';
+  /** Semitones, -2 (double flat) to 2 (double sharp). */
+  alter: number;
+  octave: number;
+};
+
+/** A pitch name: letter, up to two sharps or flats, one octave digit. */
+const PITCH_NAME = /^([A-G])(#{1,2}|b{1,2})?(\d)$/;
+
+function isStep(value: unknown): value is SpecPitch['step'] {
+  return (
+    typeof value === 'string' && (LETTERS as readonly string[]).includes(value)
+  );
 }
 
+function isIntIn(value: unknown, min: number, max: number): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+  );
+}
+
+/** The spec pitch, or null for anything else (a string name such as "C4" included). */
+export function parseSpecPitch(value: unknown): SpecPitch | null {
+  if (typeof value !== 'object' || value === null) return null;
+  const {step, alter, octave} = value as Record<string, unknown>;
+  const semitones = alter ?? 0;
+  if (!isStep(step) || !isIntIn(semitones, -2, 2) || !isIntIn(octave, 0, 9)) {
+    return null;
+  }
+  return {step, alter: semitones, octave};
+}
+
+/** The name of a spec pitch: {C, 1, 4} → "C#4", {B, -2, 3} → "Bbb3". */
+export function pitchName(pitch: SpecPitch): string {
+  const accidental =
+    pitch.alter > 0 ? '#'.repeat(pitch.alter) : 'b'.repeat(-pitch.alter);
+  return `${pitch.step}${accidental}${pitch.octave}`;
+}
+
+/** The spec pitch of a name, or null when it is not one. Inverse of pitchName. */
+export function pitchFromName(name: string): SpecPitch | null {
+  const match = PITCH_NAME.exec(name);
+  if (!match) return null;
+  const accidental = match[2] ?? '';
+  return {
+    step: match[1] as SpecPitch['step'],
+    // No accidental gives 0, not -0.
+    alter: accidental.startsWith('b') ? -accidental.length : accidental.length,
+    octave: Number(match[3]),
+  };
+}
+
+/** Diatonic steps above the bottom staff line (E4 = 0, F5 = 8). */
+export function pitchToStaffStep(pitch: string): number | null {
+  const spec = pitchFromName(pitch);
+  if (!spec) return null;
+  return spec.octave * 7 + LETTERS.indexOf(spec.step) - (4 * 7 + 2);
+}
+
+/** The pitch name of a NOTE or CUE ("C#4"), or null without a valid spec pitch. */
 export function notePitch(element: MusicElement): string | null {
-  const pitch = element.valuePayload.pitch;
-  return typeof pitch === 'string' ? pitch : null;
+  const pitch = parseSpecPitch(element.valuePayload.pitch);
+  return pitch ? pitchName(pitch) : null;
+}
+
+/**
+ * The PATCH body for a checked or corrected note (READ-008). A changed pitch goes back as the
+ * spec object; otherwise the payload is sent as it was.
+ */
+export function noteCorrection(
+  element: MusicElement,
+  draft: {pitch: string | null; duration: number},
+): Schemas['MusicElementUpdateRequest'] {
+  const pitch =
+    draft.pitch !== null && draft.pitch !== notePitch(element)
+      ? pitchFromName(draft.pitch)
+      : null;
+  return {
+    valuePayload: pitch
+      ? {...element.valuePayload, pitch}
+      : element.valuePayload,
+    duration: draft.duration,
+  };
 }
 
 export function rehearsalLetter(element: MusicElement): string | null {
@@ -176,13 +251,12 @@ const NATURAL_SEMITONE: Record<string, number> = {
  * a correction is not specified.
  */
 export function shiftPitch(pitch: string, semitones: number): string | null {
-  const match = /^([A-G])(#|b)?(\d)$/.exec(pitch);
-  if (!match) return null;
-  const accidental = match[2] === '#' ? 1 : match[2] === 'b' ? -1 : 0;
+  const spec = pitchFromName(pitch);
+  if (!spec) return null;
   const midi =
-    (Number(match[3]) + 1) * 12 +
-    NATURAL_SEMITONE[match[1]] +
-    accidental +
+    (spec.octave + 1) * 12 +
+    NATURAL_SEMITONE[spec.step] +
+    spec.alter +
     semitones;
   const octave = Math.floor(midi / 12) - 1;
   if (octave < 0 || octave > 9) return null;

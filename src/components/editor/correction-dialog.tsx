@@ -7,7 +7,7 @@ import {ToggleChip} from '@/components/ui/controls';
 import {Dialog} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Spacing} from '@/constants/theme';
-import {notePitch, shiftPitch} from '@/score/notation';
+import {noteCorrection, notePitch, shiftPitch} from '@/score/notation';
 
 type Element = Schemas['MusicElement'];
 type Patch = Schemas['MusicElementUpdateRequest'];
@@ -80,14 +80,10 @@ export function CorrectionDialog({
 
   const apply = () => {
     if (!selected) return;
-    const patch: Patch = {
-      valuePayload: {...selected.valuePayload, pitch: draft.pitch},
-      duration: draft.duration,
-    };
     const what = `${title} ${original ?? '음표'}`;
     onApply(
       selected,
-      patch,
+      noteCorrection(selected, draft),
       confirmOnly ? `${what} 인식 확인` : `${what} → ${draft.pitch ?? ''} 정정`,
     );
   };

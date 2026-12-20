@@ -24,6 +24,7 @@ import {
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
+import {manageableScoreGroups} from '@/data/editor';
 import {membershipLabel} from '@/data/groups';
 import {
   getLifetimeStats,
@@ -169,6 +170,15 @@ export default function HomeScreen() {
   const scores = useAsync(`home-scores|${user.userId}`, () =>
     loadScores(user.userId),
   );
+  const scoreGroupIds = [
+    ...new Set(scores.data?.map(item => item.score.groupId) ?? []),
+  ];
+  const managed = useAsync(
+    scoreGroupIds.length > 0
+      ? `home-manager|${user.userId}|${scoreGroupIds.join(',')}`
+      : null,
+    () => manageableScoreGroups(user.userId, scoreGroupIds),
+  );
   const announcements = useAsync(`home-ann|${user.userId}`, () =>
     loadAnnouncements(user.userId),
   );
@@ -282,7 +292,11 @@ export default function HomeScreen() {
           ) : (
             <View>
               {scores.data?.map(item => (
-                <ScoreRow key={item.score.scoreId} item={item} />
+                <ScoreRow
+                  key={item.score.scoreId}
+                  item={item}
+                  canEdit={managed.data?.has(item.score.groupId) ?? false}
+                />
               ))}
             </View>
           )}
@@ -352,7 +366,7 @@ function LinkText({label, onPress}: {label: string; onPress: () => void}) {
   );
 }
 
-function ScoreRow({item}: {item: ScoreCardData}) {
+function ScoreRow({item, canEdit}: {item: ScoreCardData; canEdit: boolean}) {
   const {score, activeVersion, firstPartId, updatedSincePractice, practicedAt} =
     item;
   return (
@@ -381,13 +395,13 @@ function ScoreRow({item}: {item: ScoreCardData}) {
       }`}
       actions={
         <>
-          {/* TODO(needs confirmation: api-spec §1.4 MANAGER): the list has no permission
-              field, so 편집 is shown to everyone and the server decides. */}
-          <RowIconButton
-            name="edit"
-            label={`${score.title} 편집하기`}
-            onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
-          />
+          {canEdit ? (
+            <RowIconButton
+              name="edit"
+              label={`${score.title} 편집하기`}
+              onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+            />
+          ) : null}
           {activeVersion ? (
             <Button
               label="연습하기"

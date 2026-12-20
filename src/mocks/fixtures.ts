@@ -6,6 +6,7 @@
  * No real score images are used (copyright): notes are generated and drawn as vector shapes.
  */
 import type {Schemas} from '@/api/client';
+import type {SpecPitch} from '@/score/notation';
 
 type Score = Schemas['UserScoreItem'];
 type ScorePart = Schemas['ScorePart'];
@@ -189,19 +190,19 @@ const RHYTHMS: number[][] = [
   [1, 1, 2],
   [4],
 ];
-const SCALE = [
-  'D4',
-  'E4',
-  'F4',
-  'G4',
-  'A4',
-  'B4',
-  'C5',
-  'D5',
-  'E5',
-  'F5',
-  'G5',
-  'A5',
+const SCALE: SpecPitch[] = [
+  {step: 'D', alter: 0, octave: 4},
+  {step: 'E', alter: 0, octave: 4},
+  {step: 'F', alter: 0, octave: 4},
+  {step: 'G', alter: 0, octave: 4},
+  {step: 'A', alter: 0, octave: 4},
+  {step: 'B', alter: 0, octave: 4},
+  {step: 'C', alter: 0, octave: 5},
+  {step: 'D', alter: 0, octave: 5},
+  {step: 'E', alter: 0, octave: 5},
+  {step: 'F', alter: 0, octave: 5},
+  {step: 'G', alter: 0, octave: 5},
+  {step: 'A', alter: 0, octave: 5},
 ];
 
 function partSuffixOf(scorePartId: string): string {
