@@ -798,10 +798,77 @@ function advanceJob(entry: {job: S['ProcessingJob']; startedAt: number}) {
         ? 'RUNNING'
         : 'SUCCEEDED';
   entry.job = {...entry.job, status};
-  if (status === 'SUCCEEDED') {
+  if (status === 'SUCCEEDED' && entry.job.jobType === 'RECOGNITION') {
     setReadiness(entry.job.versionId, 'READY', 0);
   }
+  if (status === 'SUCCEEDED' && entry.job.jobType === 'PDF_EXPORT') {
+    entry.job = {
+      ...entry.job,
+      resultRef: `exports/${entry.job.versionId}.pdf`,
+      downloadUrl: entry.job.downloadUrl ?? mockPdfUrl(entry.job.versionId),
+    };
+  }
   return entry.job;
+}
+
+/** Same version, same job: the server hands back the running or finished one (E-19). */
+export function requestPdfExport(
+  versionId: string,
+): Promise<S['ProcessingJob']> {
+  const jobId = `mock-pdf-${versionId}`;
+  const existing = jobs.get(jobId);
+  if (existing) return delay(advanceJob(existing));
+  const job: S['ProcessingJob'] = {
+    jobId,
+    jobType: 'PDF_EXPORT',
+    versionId,
+    status: 'QUEUED',
+    attempt: 1,
+    requestedBy: mockUserId,
+    requestedAt: new Date().toISOString(),
+    workerVersion: 'mock',
+  };
+  jobs.set(jobId, {job, startedAt: Date.now()});
+  return delay(job);
+}
+
+/** A one-page PDF so the download can be opened in the browser during mock runs. */
+function mockPdfUrl(versionId: string): string {
+  const title =
+    mockScores.find(
+      s =>
+        mockVersions.find(v => v.versionId === versionId)?.scoreId ===
+        s.scoreId,
+    )?.title ?? 'Score';
+  // PDF text needs plain ASCII here; the title is only shown when it is.
+  const text = /^[\x20-\x7e]*$/.test(title) ? title : 'Score';
+  const content = `BT /F1 18 Tf 72 760 Td (ORCI mock export: ${text.replace(/[()\\]/g, '')}) Tj ET`;
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+    `<< /Length ${content.length} >>\nstream\n${content}\nendstream`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  objects.forEach((body, i) => {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xref = pdf.length;
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) {
+    pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+  if (
+    typeof Blob !== 'undefined' &&
+    typeof URL.createObjectURL === 'function'
+  ) {
+    return URL.createObjectURL(new Blob([pdf], {type: 'application/pdf'}));
+  }
+  return `https://mock-storage.invalid/exports/${versionId}.pdf`;
 }
 
 export function findRecognitionJob(
