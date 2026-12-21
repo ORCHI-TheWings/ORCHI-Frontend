@@ -8,10 +8,12 @@ import {
   StyleSheet,
   TextInput,
   type TextInputProps,
+  useWindowDimensions,
   View,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
+import {useSafeAreaInsets} from 'react-native-safe-area-context';
 
 import {Icon} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
@@ -358,6 +360,16 @@ export function Select({
 }) {
   const [open, setOpen] = useState(false);
   const current = options.find(o => o.value === value);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const {height} = useWindowDimensions();
+  const insets = useSafeAreaInsets();
+  // The list stays inside the window; a longer one scrolls within it.
+  const overlayInset = {
+    paddingTop: Spacing.xl + insets.top,
+    paddingBottom: Spacing.xl + insets.bottom,
+  };
+  const listMaxHeight =
+    height - overlayInset.paddingTop - overlayInset.paddingBottom;
   return (
     <>
       {buttonLabel ? (
@@ -397,8 +409,18 @@ export function Select({
         animationType="fade"
         onRequestClose={() => setOpen(false)}
       >
-        <Pressable style={styles.overlay} onPress={() => setOpen(false)}>
-          <View style={styles.selectList}>
+        <View style={[styles.overlay, overlayInset]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="닫기"
+            onPress={() => setOpen(false)}
+            style={StyleSheet.absoluteFill}
+          />
+          <ScrollView
+            ref={scrollRef}
+            style={[styles.selectList, {maxHeight: listMaxHeight}]}
+            contentContainerStyle={styles.selectListContent}
+          >
             {options.map(option => (
               <Pressable
                 key={option.value}
@@ -407,6 +429,16 @@ export function Select({
                   onChange(option.value);
                   setOpen(false);
                 }}
+                onLayout={
+                  option.value === value
+                    ? e =>
+                        // Open with the current choice in view.
+                        scrollRef.current?.scrollTo({
+                          y: Math.max(0, e.nativeEvent.layout.y - Spacing.sm),
+                          animated: false,
+                        })
+                    : undefined
+                }
                 style={[
                   styles.selectItem,
                   option.value === value && styles.selectItemOn,
@@ -422,8 +454,8 @@ export function Select({
                 ) : null}
               </Pressable>
             ))}
-          </View>
-        </Pressable>
+          </ScrollView>
+        </View>
       </Modal>
     </>
   );
@@ -762,15 +794,16 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.25)',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: Spacing.xl,
+    paddingHorizontal: Spacing.xl,
   },
   selectList: {
+    flexGrow: 0,
     width: '100%',
     maxWidth: 360,
     backgroundColor: Colors.background,
     borderRadius: Radius.xl,
-    padding: Spacing.sm,
   },
+  selectListContent: {padding: Spacing.sm},
   selectItem: {
     minHeight: 48,
     paddingHorizontal: Spacing.lg,
