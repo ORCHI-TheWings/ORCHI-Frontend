@@ -49,10 +49,13 @@ type PartDraft = {
   desk: string | undefined;
 };
 
-const DESK_OPTIONS = ['1st', '2nd', '3rd', '4th'].map(desk => ({
-  value: desk,
-  label: desk,
-}));
+/** For an instrument with a single part (e.g. tuba): the name carries no number. */
+const NO_DESK = 'none';
+
+const DESK_OPTIONS = [
+  ...['1st', '2nd', '3rd', '4th'].map(desk => ({value: desk, label: desk})),
+  {value: NO_DESK, label: '해당 없음'},
+];
 
 async function loadUploadOptions(userId: string) {
   const [groups, instruments] = await Promise.all([
@@ -155,7 +158,10 @@ function UploadForm({
     return instrument && p.desk
       ? [
           {
-            partName: `${instrument.name} ${p.desk}`,
+            partName:
+              p.desk === NO_DESK
+                ? instrument.name
+                : `${instrument.name} ${p.desk}`,
             instrumentId: instrument.instrumentId,
           },
         ]
@@ -167,13 +173,13 @@ function UploadForm({
   const missing = !groupId
     ? '올릴 그룹을 골라 주세요'
     : !title.trim()
-      ? '곡 이름을 입력해 주세요'
+      ? '곡명을 입력해 주세요'
       : pages.length === 0
         ? source === 'PDF'
           ? 'PDF를 골라 주세요'
           : '사진을 추가해 주세요'
         : halfPicked
-          ? '파트마다 악기와 번호를 모두 골라 주세요'
+          ? '파트마다 악기와 파트를 모두 골라 주세요'
           : namedParts.length === 0
             ? '파트를 하나 이상 골라 주세요'
             : duplicated
@@ -307,9 +313,9 @@ function UploadForm({
             onChange={setGroupId}
           />
         </Card>
-        <Card title="곡 이름">
+        <Card title="곡명">
           <TextField
-            accessibilityLabel="곡 이름"
+            accessibilityLabel="곡명"
             value={title}
             onChangeText={setTitle}
             maxLength={100}
