@@ -42,9 +42,20 @@ import {PickError, pickImages, pickPdf, takePhoto} from '@/lib/pick-files';
 
 type Source = 'IMAGE' | 'PDF';
 type PageItem = PickedFile & {key: string};
-type PartDraft = {key: string; name: string; instrumentId: string | undefined};
+/** One part is one instrument and one desk number, e.g. flute + 1st. */
+type PartDraft = {
+  key: string;
+  instrumentId: string | undefined;
+  desk: string | undefined;
+};
 
-const NO_INSTRUMENT = 'none';
+/** For an instrument with a single part (e.g. tuba): the name carries no number. */
+const NO_DESK = 'none';
+
+const DESK_OPTIONS = [
+  ...['1st', '2nd', '3rd', '4th'].map(desk => ({value: desk, label: desk})),
+  {value: NO_DESK, label: '해당 없음'},
+];
 
 async function loadUploadOptions(userId: string) {
   const [groups, instruments] = await Promise.all([
@@ -113,7 +124,6 @@ function UploadForm({
 
   const [groupId, setGroupId] = useState(groups[0]?.group.groupId);
   const [title, setTitle] = useState('');
-  const [songTitle, setSongTitle] = useState('');
   const [source, setSource] = useState<Source>('IMAGE');
   const [pages, setPages] = useState<PageItem[]>([]);
   // Drag to reorder. Slot rectangles are kept by index (all thumbs share one
@@ -130,32 +140,51 @@ function UploadForm({
   const [pickError, setPickError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [parts, setParts] = useState<PartDraft[]>(() => [
-    {key: 'p0', name: '', instrumentId: undefined},
+    {key: 'p0', instrumentId: undefined, desk: undefined},
   ]);
 
   const groupOptions = groups.map(node => ({
     value: node.group.groupId,
     label: [...node.path, node.group.name].join(' · '),
   }));
-  const instrumentOptions = [
-    {value: NO_INSTRUMENT, label: '악기 없음'},
-    ...instruments.map(i => ({value: i.instrumentId, label: i.name})),
-  ];
+  const instrumentOptions = instruments.map(i => ({
+    value: i.instrumentId,
+    label: i.name,
+  }));
 
-  const namedParts = parts.filter(p => p.name.trim());
+  // A row counts once both are picked; an untouched row is ignored.
+  const namedParts = parts.flatMap(p => {
+    const instrument = instruments.find(i => i.instrumentId === p.instrumentId);
+    return instrument && p.desk
+      ? [
+          {
+            partName:
+              p.desk === NO_DESK
+                ? instrument.name
+                : `${instrument.name} ${p.desk}`,
+            instrumentId: instrument.instrumentId,
+          },
+        ]
+      : [];
+  });
+  const halfPicked = parts.some(p => !p.instrumentId !== !p.desk);
+  const duplicated =
+    new Set(namedParts.map(p => p.partName)).size < namedParts.length;
   const missing = !groupId
     ? '올릴 그룹을 골라 주세요'
     : !title.trim()
-      ? '악보 이름을 입력해 주세요'
-      : !songTitle.trim()
-        ? '곡 이름을 입력해 주세요'
-        : pages.length === 0
-          ? source === 'PDF'
-            ? 'PDF를 골라 주세요'
-            : '사진을 추가해 주세요'
+      ? '곡명을 입력해 주세요'
+      : pages.length === 0
+        ? source === 'PDF'
+          ? 'PDF를 골라 주세요'
+          : '사진을 추가해 주세요'
+        : halfPicked
+          ? '파트마다 악기와 파트를 모두 골라 주세요'
           : namedParts.length === 0
-            ? '파트를 하나 이상 입력해 주세요'
-            : null;
+            ? '파트를 하나 이상 골라 주세요'
+            : duplicated
+              ? '같은 파트가 두 번 들어 있어요'
+              : null;
 
   const changeSource = (next: Source) => {
     if (next === source) return;
@@ -242,17 +271,12 @@ function UploadForm({
     if (missing || !groupId) return;
     upload.start({
       groupId,
+      // One name on screen; the API keeps both fields (api-spec §5.6).
       title: title.trim(),
-      songTitle: songTitle.trim(),
+      songTitle: title.trim(),
       fileType: source,
       files: pages,
-      parts: namedParts.map(p => ({
-        partName: p.name.trim(),
-        instrumentId:
-          p.instrumentId && p.instrumentId !== NO_INSTRUMENT
-            ? p.instrumentId
-            : null,
-      })),
+      parts: namedParts,
     });
   };
 
@@ -261,7 +285,6 @@ function UploadForm({
       <UploadProgress
         state={upload.state}
         title={title.trim()}
-        songTitle={songTitle.trim()}
         firstPage={source === 'IMAGE' ? pages[0]?.uri : undefined}
         fileLabel={source === 'PDF' ? 'PDF' : `사진 ${pages.length}장`}
         fileCount={pages.length}
@@ -290,25 +313,14 @@ function UploadForm({
             onChange={setGroupId}
           />
         </Card>
-        <View style={styles.pair}>
-          <Card title="악보 이름" style={styles.pairItem}>
-            <TextField
-              accessibilityLabel="악보 이름"
-              value={title}
-              onChangeText={setTitle}
-              maxLength={100}
-              returnKeyType="next"
-            />
-          </Card>
-          <Card title="곡" style={styles.pairItem}>
-            <TextField
-              accessibilityLabel="곡 이름"
-              value={songTitle}
-              onChangeText={setSongTitle}
-              maxLength={100}
-            />
-          </Card>
-        </View>
+        <Card title="곡명">
+          <TextField
+            accessibilityLabel="곡명"
+            value={title}
+            onChangeText={setTitle}
+            maxLength={100}
+          />
+        </Card>
 
         <Card title="원본" note={fileNote}>
           <View style={styles.row} accessibilityRole="radiogroup">
@@ -421,18 +433,6 @@ function UploadForm({
               key={part.key}
               style={[styles.partRow, index > 0 && styles.partDivider]}
             >
-              <TextField
-                accessibilityLabel={`파트 ${index + 1} 이름`}
-                placeholder="예: 플루트 1st"
-                value={part.name}
-                maxLength={50}
-                onChangeText={name =>
-                  setParts(prev =>
-                    prev.map(p => (p.key === part.key ? {...p, name} : p)),
-                  )
-                }
-                containerStyle={styles.partName}
-              />
               <Select
                 accessibilityLabel={`파트 ${index + 1} 악기`}
                 placeholder="악기"
@@ -446,6 +446,18 @@ function UploadForm({
                   )
                 }
                 style={styles.partInstrument}
+              />
+              <Select
+                accessibilityLabel={`파트 ${index + 1} 번호`}
+                placeholder="파트"
+                options={DESK_OPTIONS}
+                value={part.desk}
+                onChange={desk =>
+                  setParts(prev =>
+                    prev.map(p => (p.key === part.key ? {...p, desk} : p)),
+                  )
+                }
+                style={styles.partDesk}
               />
               <Pressable
                 accessibilityRole="button"
@@ -471,7 +483,7 @@ function UploadForm({
               onPress={() =>
                 setParts(prev => [
                   ...prev,
-                  {key: newKey(), name: '', instrumentId: undefined},
+                  {key: newKey(), instrumentId: undefined, desk: undefined},
                 ])
               }
             />
@@ -697,7 +709,6 @@ type StepState = 'done' | 'now' | 'failed' | 'todo';
 function UploadProgress({
   state,
   title,
-  songTitle,
   firstPage,
   fileLabel,
   fileCount,
@@ -706,7 +717,6 @@ function UploadProgress({
 }: {
   state: UploadState;
   title: string;
-  songTitle: string;
   firstPage: string | undefined;
   fileLabel: string;
   fileCount: number;
@@ -760,7 +770,7 @@ function UploadProgress({
               {title}
             </AppText>
             <AppText variant="caption">
-              {[songTitle, fileLabel, `파트 ${partCount}개`].join(' · ')}
+              {[fileLabel, `파트 ${partCount}개`].join(' · ')}
             </AppText>
           </View>
         </View>
@@ -944,8 +954,6 @@ const styles = StyleSheet.create({
   dim: {opacity: 0.3},
   pressed: {opacity: 0.7},
   row: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm},
-  pair: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.md},
-  pairItem: {flexGrow: 1, flexBasis: 260},
   card: {
     borderWidth: 1.5,
     borderColor: Colors.line,
@@ -1031,8 +1039,8 @@ const styles = StyleSheet.create({
     borderTopColor: Colors.line,
     paddingTop: 14,
   },
-  partName: {flex: 1.2},
-  partInstrument: {flex: 1},
+  partInstrument: {flex: 1.6},
+  partDesk: {flex: 1},
   iconButton: {
     width: 44,
     height: 44,
