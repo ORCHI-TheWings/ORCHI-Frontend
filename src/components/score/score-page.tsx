@@ -79,6 +79,11 @@ type Props = {
   width: number;
   gap?: number;
   pageNumber?: number;
+  /**
+   * Part of one long sheet: no shadow or rounded corners of its own, so pages stacked
+   * without a gap read as one continuous score.
+   */
+  seamless?: boolean;
   highlightMeasureId?: string | null;
   playhead?: number | null;
   badges?: Record<string, MeasureBadge | undefined>;
@@ -102,6 +107,7 @@ export function ScorePage({
   width,
   gap = 7,
   pageNumber,
+  seamless = false,
   onMeasurePress,
   paper,
   ...systemProps
@@ -123,7 +129,12 @@ export function ScorePage({
       )
     : 0;
   return (
-    <View style={[styles.page, {width, height, padding}]}>
+    <View
+      style={[
+        seamless ? styles.seamless : styles.page,
+        {width, height, padding},
+      ]}
+    >
       {tempo ? (
         <AppText variant="caption" style={styles.tempo}>
           {tempo}
@@ -178,6 +189,7 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 1},
     elevation: 2,
   },
+  seamless: {backgroundColor: Colors.background, alignSelf: 'center'},
   tempo: {color: Colors.text, marginTop: 4},
   pageNumber: {textAlign: 'center', marginTop: 8},
   fill: {flex: 1},

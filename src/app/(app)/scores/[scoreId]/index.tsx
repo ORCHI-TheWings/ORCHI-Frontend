@@ -77,7 +77,9 @@ async function loadViewer(scoreId: string) {
 }
 
 /**
- * Score viewer (SCORE-003): the current version of a score with its notes, page by page.
+ * Score viewer (SCORE-003): the current version of a score with its notes, on one sheet
+ * scrolled top to bottom. Pages keep the editor's layout so strokes drawn per page land
+ * in the same place, but they are stacked without gaps or page numbers.
  * Opens from the score lists; practice and editing start from here.
  */
 export default function ScoreViewerScreen() {
@@ -382,6 +384,13 @@ function Viewer({
                     ? layout.pages.map((systems, pageIndex) => (
                         <View
                           key={systems[0]?.[0]?.measure.measureId ?? pageIndex}
+                          // Overlap the previous page's bottom padding so the seam is
+                          // as tall as one page padding, not two.
+                          style={
+                            pageIndex > 0
+                              ? {marginTop: -Math.max(12, pageWidth * 0.05)}
+                              : undefined
+                          }
                           onLayout={(event: LayoutChangeEvent) => {
                             const height = event.nativeEvent.layout.height;
                             setPageHeights(prev =>
@@ -396,7 +405,7 @@ function Viewer({
                             systems={systems}
                             width={pageWidth}
                             gap={gap}
-                            pageNumber={pageIndex + 1}
+                            seamless
                             marks={marks}
                           />
                           {showNotes && pageHeights[pageIndex] ? (
@@ -507,7 +516,17 @@ const styles = StyleSheet.create({
   },
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
   canvasContent: {padding: Spacing.xl, justifyContent: 'center'},
-  pages: {gap: Spacing.xl, alignItems: 'center', transformOrigin: 'top'},
+  pages: {
+    alignItems: 'center',
+    transformOrigin: 'top',
+    backgroundColor: Colors.background,
+    borderRadius: 4,
+    shadowColor: '#000000',
+    shadowOpacity: 0.12,
+    shadowRadius: 3,
+    shadowOffset: {width: 0, height: 1},
+    elevation: 2,
+  },
   iconButton: {
     width: 44,
     height: 44,
