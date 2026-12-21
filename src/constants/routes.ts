@@ -24,7 +24,6 @@ export const Routes = {
   home: '/',
   scores: '/scores',
   scoreUpload: '/scores/upload',
-  practice: '/practice',
   history: '/history',
   groups: '/groups',
   settings: '/settings',
@@ -66,14 +65,12 @@ export const Routes = {
   }),
 } as const;
 
-export type NavItemKey =
-  'home' | 'scores' | 'practice' | 'history' | 'groups' | 'settings';
+export type NavItemKey = 'home' | 'scores' | 'history' | 'groups' | 'settings';
 
 /** Sidebar/bottom bar items in mockup order. `settings` sits at the bottom of the sidebar. */
 export const NAV_ITEMS: {key: NavItemKey; label: string; href: Href}[] = [
   {key: 'home', label: '홈', href: Routes.home},
   {key: 'scores', label: '악보', href: Routes.scores},
-  {key: 'practice', label: '연습', href: Routes.practice},
   {key: 'history', label: '기록', href: Routes.history},
   {key: 'groups', label: '그룹', href: Routes.groups},
   {key: 'settings', label: '설정', href: Routes.settings},
@@ -83,10 +80,10 @@ export const NAV_ITEMS: {key: NavItemKey; label: string; href: Href}[] = [
 export function navKeyForPath(pathname: string): NavItemKey {
   const first = pathname.split('/').filter(Boolean)[0];
   switch (first) {
+    // Practice starts from a score (PRAC-009), so setup and run belong to 악보.
     case 'scores':
-      return 'scores';
     case 'practice':
-      return 'practice';
+      return 'scores';
     case 'history':
       return 'history';
     case 'groups':

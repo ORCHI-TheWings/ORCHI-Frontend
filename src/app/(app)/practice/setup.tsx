@@ -58,7 +58,7 @@ const BPM_MAX = 208;
 const BPM_FALLBACK = 100;
 
 const goBack = () =>
-  router.canGoBack() ? router.back() : router.navigate(Routes.practice);
+  router.canGoBack() ? router.back() : router.navigate(Routes.scores);
 
 export default function PracticeSetupScreen() {
   const user = useCurrentUser();

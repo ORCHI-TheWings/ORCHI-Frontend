@@ -14,7 +14,8 @@ import {
   getVersion,
   loadPartNotation,
 } from '@/data/scores';
-import {parseRangeSnapshot} from '@/data/snapshots';
+import type {PracticeSetupParams} from '@/constants/routes';
+import {accompanimentIdsOf, parseRangeSnapshot} from '@/data/snapshots';
 
 /** Everything the result and problem-measure screens show for one session. */
 export async function loadSessionSummary(sessionId: string) {
@@ -40,6 +41,21 @@ export async function loadSessionSummary(sessionId: string) {
   const rangeLabel = range
     ? `${number(range.startMeasureId) ?? '?'}–${number(range.endMeasureId) ?? '?'}마디`
     : null;
+  const start = number(range?.startMeasureId);
+  const end = number(range?.endMeasureId);
+  const accompanimentIds = accompanimentIdsOf(session.accompanimentSnapshot);
+  // "같은 설정으로 다시 연습" (HIST-002): practice setup filled with this session's settings.
+  const againParams: PracticeSetupParams = {
+    scoreId: score.scoreId,
+    partId: session.scorePartId,
+    mode: range?.mode,
+    start: range?.mode === 'MEASURES' ? start : undefined,
+    end: range?.mode === 'MEASURES' ? end : undefined,
+    letter: range?.mode === 'LETTER' ? range.letter : undefined,
+    loop: range ? (range.loop ? '1' : '0') : undefined,
+    bpm: String(session.bpm),
+    acc: accompanimentIds.join(',') || undefined,
+  };
   const measures = new Map(notation.measures.map(m => [m.measureId, m]));
   // The server report (schemaVersion 1) with details from the saved feedback; when there is
   // no report (404) or it is in another shape, the view computed from the feedback alone.
@@ -58,6 +74,7 @@ export async function loadSessionSummary(sessionId: string) {
     part,
     notation,
     rangeLabel,
+    againParams,
     runs,
   };
 }

@@ -48,3 +48,13 @@ export function toAccompanimentSnapshot(
 ): Record<string, unknown> {
   return {...snapshot};
 }
+
+/** Accompaniment ids a session played with; none when accompaniment was off. */
+export function accompanimentIdsOf(
+  snapshot: Record<string, unknown>,
+): string[] {
+  const ids = snapshot.accompanimentIds;
+  return snapshot.enabled === true && Array.isArray(ids)
+    ? ids.filter((id): id is string => typeof id === 'string')
+    : [];
+}

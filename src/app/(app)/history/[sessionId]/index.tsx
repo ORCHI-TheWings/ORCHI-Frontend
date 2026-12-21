@@ -89,6 +89,21 @@ export default function PracticeResultScreen() {
   );
 }
 
+/** "같은 설정으로 다시 연습" (HIST-002): practice setup filled with this session's settings. */
+function PracticeAgain({summary}: {summary: SessionSummary}) {
+  return (
+    <Button
+      label="같은 설정으로 다시 연습"
+      style={styles.againButton}
+      onPress={() => {
+        // TODO(needs confirmation: plan.md 5.1 #17): when the session's version is not the
+        // active one, setup uses the active version without asking.
+        router.push(Routes.practiceSetup(summary.againParams));
+      }}
+    />
+  );
+}
+
 const METRIC_COLORS: Record<MetricKey, string> = {
   PITCH: JudgmentColors.pitch,
   RHYTHM: JudgmentColors.rhythm,
@@ -104,6 +119,7 @@ function Result({summary}: {summary: SessionSummary}) {
           <AppText style={styles.title}>{score.title}</AppText>
           <AppText style={styles.part}>{part.partName}</AppText>
           <SessionChips summary={summary} />
+          <PracticeAgain summary={summary} />
         </View>
         <EmptyView
           title="기록된 연주가 없어요"
@@ -123,6 +139,7 @@ function Result({summary}: {summary: SessionSummary}) {
         <AppText style={styles.title}>{score.title}</AppText>
         <AppText style={styles.part}>{part.partName}</AppText>
         <SessionChips summary={summary} />
+        <PracticeAgain summary={summary} />
       </View>
 
       <View style={styles.cards}>
@@ -317,6 +334,7 @@ function ProblemList({
 }
 
 const styles = StyleSheet.create({
+  againButton: {alignSelf: 'flex-start', marginTop: Spacing.sm},
   pressed: {opacity: 0.7},
   problem: {borderBottomWidth: 1, borderBottomColor: Colors.line},
   problemToggle: {
