@@ -36,8 +36,11 @@ export function useMicrophone(): Microphone {
   const engine = useRef<Engine | null>(null);
   const frames = useRef<PitchFrame[]>([]);
   const starting = useRef<Promise<boolean> | null>(null);
+  /** Bumped by stop(): a start() still waiting for the permission prompt sees it and backs out. */
+  const generation = useRef(0);
 
   const stop = useCallback(() => {
+    generation.current += 1;
     const e = engine.current;
     engine.current = null;
     if (!e) return;
@@ -63,6 +66,7 @@ export function useMicrophone(): Microphone {
     // Created inside the tap: Safari only lets audio start from a user gesture.
     const context = new AudioContext();
     setStatus('requesting');
+    const startedIn = generation.current;
     const attempt = (async () => {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({
@@ -73,6 +77,13 @@ export function useMicrophone(): Microphone {
             autoGainControl: false,
           },
         });
+        // The screen was left (or stop() called) while the permission prompt was open: release
+        // the microphone the browser just granted instead of listening with no one there.
+        if (generation.current !== startedIn) {
+          stream.getTracks().forEach(track => track.stop());
+          void context.close().catch(() => {});
+          return false;
+        }
         // Not awaited: without an output device resume() can stay pending, and the input
         // works regardless once the graph is connected.
         void context.resume().catch(() => {});

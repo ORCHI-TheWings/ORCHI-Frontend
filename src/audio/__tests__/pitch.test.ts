@@ -37,6 +37,17 @@ describe('detectPitch', () => {
     expect(clarity).toBeGreaterThan(0.85);
   });
 
+  it.each([
+    ['violin E7', 2637.02],
+    ['flute C7', 2093],
+    ['piccolo A7', 3520],
+    ['piccolo C8', 4186.01],
+  ])('finds the high %s within 15 cents', (_, hz) => {
+    const {f0} = detectPitch(tone(hz, 2048, [1, 0.3]), RATE);
+    expect(f0).not.toBeNull();
+    expect(Math.abs(centsBetween(f0!, hz))).toBeLessThan(15);
+  });
+
   it('reports no pitch for noise', () => {
     let seed = 7;
     const noise = new Float32Array(2048).map(() => {
