@@ -117,6 +117,11 @@ describe('readServerReport (schemaVersion 1)', () => {
     ]);
   });
 
+  it('has no metrics when nothing was judged (no microphone)', () => {
+    const view = readServerReport(report({}, []), [], measures);
+    expect(view?.metrics).toEqual({});
+  });
+
   it('returns null for another shape', () => {
     const other = {
       coveragePayload: {judged: 1},
