@@ -2,9 +2,9 @@ import {router, useFocusEffect} from 'expo-router';
 import {useCallback, useMemo, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Chip} from '@/components/ui/controls';
@@ -16,37 +16,92 @@ import {
   ScreenBody,
   ScreenHeader,
 } from '@/components/ui/layout';
-import {LIST_THUMB_WIDTH, ListRow} from '@/components/ui/list-row';
+import {ListRow} from '@/components/ui/list-row';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
 import {deletePracticeSession, listPracticeSessions} from '@/data/practice';
-import {getScore, getScorePart, getVersion} from '@/data/scores';
+import {
+  getScore,
+  getScorePart,
+  getVersion,
+  loadPartNotation,
+} from '@/data/scores';
+import {parseRangeSnapshot} from '@/data/snapshots';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatDuration, formatRelativeDay} from '@/lib/format';
 
 /**
- * Practice history list (N6), newest first and grouped by day. Each row opens its result.
+ * Practice history list (N6), newest first and grouped by day. Each row leads with when and
+ * how long, then the range; the score and part are small print, and there is no thumbnail,
+ * so it doesn't look like the score list. Each row opens its result.
+ * TODO(needs confirmation: api-spec §5.C): sessions carry no result summary, so scores
+ * (음정 92% …) are not shown here; reading every report would be one call per row.
  * "선택" switches to selection mode (check circles, select all, delete the selected), the
  * same pattern as the system Photos and Mail apps.
  * TODO(needs confirmation: plan.md 1.2 N6): no mockup for the history list yet.
  */
 async function loadHistory(userId: string) {
   const sessions = await listPracticeSessions(userId);
-  // Sessions only carry ids, so each row looks up its score and part.
+  const versions = new Map<string, Promise<Schemas['ScoreVersion']>>();
+  const scores = new Map<string, Promise<Schemas['Score']>>();
+  const parts = new Map<string, Promise<Schemas['ScorePart']>>();
+  const notations = new Map<string, ReturnType<typeof loadPartNotation>>();
+  const once = <T,>(
+    map: Map<string, Promise<T>>,
+    key: string,
+    load: () => Promise<T>,
+  ) => {
+    let value = map.get(key);
+    if (!value) {
+      value = load();
+      map.set(key, value);
+    }
+    return value;
+  };
+  // Sessions only carry ids, so each row looks up its score, part and measure numbers
+  // (shared between sessions of the same score and part).
   const rows = await Promise.all(
     sessions.map(async session => {
-      const version = await getVersion(session.versionId);
-      const [score, part] = await Promise.all([
-        getScore(version.scoreId),
-        getScorePart(session.scorePartId),
+      const version = await once(versions, session.versionId, () =>
+        getVersion(session.versionId),
+      );
+      const [score, part, rangeLabel] = await Promise.all([
+        once(scores, version.scoreId, () => getScore(version.scoreId)),
+        once(parts, session.scorePartId, () =>
+          getScorePart(session.scorePartId),
+        ),
+        rangeLabelOf(session, () =>
+          once(notations, `${session.versionId}|${session.scorePartId}`, () =>
+            loadPartNotation(session.versionId, session.scorePartId),
+          ),
+        ),
       ]);
-      return {session, score, part};
+      return {session, score, part, rangeLabel};
     }),
   );
   return rows.sort((a, b) =>
     b.session.startedAt.localeCompare(a.session.startedAt),
   );
+}
+
+/** "전체", "9–48마디", "B 17–32마디"; null when the range can't be read. */
+async function rangeLabelOf(
+  session: Schemas['PracticeSession'],
+  notation: () => ReturnType<typeof loadPartNotation>,
+): Promise<string | null> {
+  const range = parseRangeSnapshot(session.rangeSnapshot);
+  if (!range) return null;
+  if (range.mode === 'ALL') return '전체';
+  const {measures} = await notation().catch(() => ({measures: []}));
+  const number = (id: string) =>
+    measures.find(m => m.measureId === id)?.displayNumber;
+  const start = number(range.startMeasureId);
+  const end = number(range.endMeasureId);
+  const span = start && end ? `${start}–${end}마디` : '';
+  const label =
+    range.mode === 'LETTER' ? `${range.letter ?? ''} ${span}`.trim() : span;
+  return label || null;
 }
 
 type HistoryRow = Awaited<ReturnType<typeof loadHistory>>[number];
@@ -175,26 +230,26 @@ export default function HistoryScreen() {
           {days.map(day => (
             <View key={day.label}>
               <AppText style={styles.dayLabel}>{day.label}</AppText>
-              {day.rows.map(({session, score, part}) => (
+              {day.rows.map(({session, score, part, rangeLabel}) => (
                 <ListRow
                   key={session.sessionId}
-                  thumbnail={
-                    <ScoreThumbnail
-                      versionId={session.versionId}
-                      scorePartId={session.scorePartId}
-                      width={LIST_THUMB_WIDTH}
-                    />
-                  }
-                  title={score.title}
+                  // The time and how long lead; the score is the small print, so this
+                  // reads as a log, not another score list.
+                  title={`${timeOf(session.startedAt)} · ${formatDuration(
+                    session.creditedSeconds,
+                  )} 연습`}
                   badge={
                     session.sessionStatus === 'ABORTED' ? (
                       <Chip label="중단됨" />
                     ) : undefined
                   }
-                  subtitle={`${part.partName} · ♩=${session.bpm}`}
-                  meta={`${timeOf(session.startedAt)} · ${formatDuration(
-                    session.creditedSeconds,
-                  )} 연습`}
+                  subtitle={[
+                    rangeLabel ? `범위 ${rangeLabel}` : null,
+                    `♩=${session.bpm}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  meta={`${score.title} · ${part.partName}`}
                   accessibilityLabel={`${day.label} ${timeOf(session.startedAt)} ${score.title} ${part.partName}`}
                   selected={
                     selecting ? selected.has(session.sessionId) : undefined
