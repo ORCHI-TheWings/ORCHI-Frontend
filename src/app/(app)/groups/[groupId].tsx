@@ -15,7 +15,6 @@ import {
   Select,
   TextField,
 } from '@/components/ui/controls';
-import {Icon} from '@/components/ui/icon';
 import {
   Dialog,
   ErrorView,
@@ -27,20 +26,21 @@ import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Radius, Spacing} from '@/constants/theme';
 import {
-  applyChanges,
-  type ChangeFailure,
-  describeChange,
-  type GroupChange,
-  type GroupChangeInput,
-  stageChange,
-} from '@/data/group-changes';
+  type AddFailure,
+  confirmTextOf,
+  doneTextOf,
+  type GroupAction,
+  runAction,
+} from '@/data/group-actions';
 import {type GroupNode, loadManagedTree} from '@/data/group-tree';
 import {
+  createSubGroup,
   deleteGroup,
   getUserSummary,
   groupErrorMessage,
   leaveGroup,
   listGroupMemberships,
+  renameGroup,
   searchUsersByEmail,
 } from '@/data/groups';
 import {useAsync} from '@/hooks/use-async';
@@ -133,14 +133,10 @@ function ManageGroups({
 }) {
   const {wide} = useShell();
   const [selectedId, setSelectedId] = useState(initialGroupId);
-  const [changes, setChanges] = useState<GroupChange[]>([]);
-  const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{
-    saved: number;
-    failures: ChangeFailure[];
-  } | null>(null);
+  const [pending, setPending] = useState<GroupAction | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
   const [dialog, setDialog] = useState<
-    'subgroup' | 'leaveUnsaved' | 'deleteRoot' | 'leave' | null
+    'subgroup' | 'deleteRoot' | 'leave' | null
   >(null);
 
   const members = useAsync(
@@ -153,143 +149,81 @@ function ManageGroups({
     rows.find(r => r.group.groupId === initialGroupId) ??
     rows[0];
   const root = rows[0];
-
-  const stage = (input: GroupChangeInput) => {
-    setResult(null);
-    setChanges(prev => stageChange(prev, input));
-  };
-  const unstage = (id: string) =>
-    setChanges(prev => prev.filter(c => c.id !== id));
-
-  const nameOf = (groupId: string) => {
-    const rename = changes.find(
-      c => c.kind === 'rename' && c.groupId === groupId,
-    );
-    if (rename?.kind === 'rename') return rename.name;
-    return rows.find(r => r.group.groupId === groupId)?.group.name ?? '';
-  };
-  const deleting = (groupId: string) =>
-    changes.some(c => c.kind === 'deleteGroup' && c.groupId === groupId);
-
-  const save = async () => {
-    setSaving(true);
-    const depth = (groupId: string) =>
-      rows.find(r => r.group.groupId === groupId)?.depth ?? 0;
-    const outcome = await applyChanges(changes, depth);
-    setSaving(false);
-    setResult(outcome);
-    // Failed changes stay staged so they can be fixed or tried again.
-    setChanges(outcome.failures.map(f => f.change));
-    if (outcome.saved > 0) {
-      const selectedGone = changes.some(
-        c =>
-          c.kind === 'deleteGroup' &&
-          c.groupId === selected.group.groupId &&
-          !outcome.failures.some(f => f.change.id === c.id),
-      );
-      if (selectedGone) setSelectedId(root.group.groupId);
-      members.reload();
-      onReloadTree();
-    }
-  };
-
-  const back = () => {
-    if (changes.length > 0) setDialog('leaveUnsaved');
-    else goToGroups();
-  };
-
-  const breadcrumb = [...selected.path, nameOf(selected.group.groupId)].join(
-    ' / ',
-  );
-  const pendingSubgroups = changes.filter(c => c.kind === 'createSub');
   const isRoot = selected.group.groupId === root.group.groupId;
+  const labelOf = (node: GroupNode) =>
+    [...node.path, node.group.name].join(' / ');
+
+  /** After a change: fresh member list and tree, and a notice of what happened. */
+  const changed = (next: Notice) => {
+    setNotice(next);
+    members.reload();
+    onReloadTree();
+  };
+
+  const ask = (action: GroupAction) => {
+    setNotice(null);
+    setPending(action);
+  };
 
   return (
     <>
       <ScreenHeader
         title="그룹 관리"
         badge={<Chip label="관리자" />}
-        onBack={back}
+        onBack={goToGroups}
       />
       <ScreenBody>
-        <AppText variant="caption">{breadcrumb}</AppText>
+        <AppText variant="caption">{labelOf(selected)}</AppText>
         <View style={styles.titleRow}>
           <AppText variant="heading">그룹 인원 관리</AppText>
           <Button
             label="하위 그룹 만들기"
-            onPress={() => setDialog('subgroup')}
+            onPress={() => {
+              setNotice(null);
+              setDialog('subgroup');
+            }}
           />
         </View>
 
-        {result ? <SaveResult result={result} /> : null}
+        {notice ? <NoticeCard notice={notice} /> : null}
 
         <View style={[styles.columns, !wide && styles.columnsStacked]}>
           <View style={[styles.treeColumn, !wide && styles.treeColumnStacked]}>
             <AppText style={styles.columnTitle}>그룹 구조</AppText>
             <View style={styles.tree}>
               {rows.map(node => (
-                <View key={node.group.groupId}>
-                  <TreeRow
-                    name={nameOf(node.group.groupId)}
-                    depth={node.depth}
-                    count={node.memberCount}
-                    renamed={nameOf(node.group.groupId) !== node.group.name}
-                    deleting={deleting(node.group.groupId)}
-                    selected={node.group.groupId === selected.group.groupId}
-                    onPress={() => setSelectedId(node.group.groupId)}
-                  />
-                  {pendingSubgroups
-                    .filter(
-                      c =>
-                        c.kind === 'createSub' &&
-                        c.parentId === node.group.groupId,
-                    )
-                    .map(c =>
-                      c.kind === 'createSub' ? (
-                        <View
-                          key={c.id}
-                          style={[
-                            styles.treeRow,
-                            styles.treeRowPending,
-                            {paddingLeft: Spacing.md + (node.depth + 1) * 16},
-                          ]}
-                        >
-                          <AppText numberOfLines={1} style={styles.treeText}>
-                            {c.name}
-                          </AppText>
-                          <AppText variant="caption">새 그룹</AppText>
-                        </View>
-                      ) : null,
-                    )}
-                </View>
+                <TreeRow
+                  key={node.group.groupId}
+                  name={node.group.name}
+                  depth={node.depth}
+                  count={node.memberCount}
+                  selected={node.group.groupId === selected.group.groupId}
+                  onPress={() => {
+                    setNotice(null);
+                    setSelectedId(node.group.groupId);
+                  }}
+                />
               ))}
             </View>
           </View>
 
           <View style={styles.mainColumn}>
             <GroupPanel
+              userId={userId}
               key={selected.group.groupId}
               node={selected}
-              name={nameOf(selected.group.groupId)}
               isRoot={isRoot}
-              deleting={deleting(selected.group.groupId)}
               moveTargets={rows
-                .filter(
-                  r =>
-                    r.group.groupId !== selected.group.groupId &&
-                    !deleting(r.group.groupId),
-                )
-                .map(r => ({
-                  value: r.group.groupId,
-                  label: [...r.path, nameOf(r.group.groupId)].join(' / '),
-                }))}
+                .filter(r => r.group.groupId !== selected.group.groupId)
+                .map(r => ({value: r.group.groupId, label: labelOf(r)}))}
               members={members.data}
               membersLoading={members.loading}
               membersError={members.error}
               onReloadMembers={members.reload}
-              changes={changes}
-              onStage={stage}
-              onUnstage={unstage}
+              onAsk={ask}
+              onRenamed={name =>
+                changed({text: `그룹 이름을 '${name}'(으)로 바꿨어요.`})
+              }
               onDeleteRoot={() => setDialog('deleteRoot')}
               onLeave={() => setDialog('leave')}
             />
@@ -297,47 +231,32 @@ function ManageGroups({
         </View>
       </ScreenBody>
 
-      {changes.length > 0 ? (
-        <ChangesBar
-          changes={changes}
-          saving={saving}
-          onUnstage={unstage}
-          onReset={() => {
-            setChanges([]);
-            setResult(null);
+      {pending ? (
+        <ActionDialog
+          action={pending}
+          onClose={() => setPending(null)}
+          onDone={failures => {
+            const action = pending;
+            setPending(null);
+            if (action.kind === 'deleteGroup') {
+              setSelectedId(root.group.groupId);
+            }
+            changed({text: doneTextOf(action), failures});
           }}
-          onSave={save}
         />
       ) : null}
-
       {dialog === 'subgroup' ? (
         <SubgroupDialog
           userId={userId}
-          parents={rows
-            .filter(r => !deleting(r.group.groupId))
-            .map(r => ({
-              groupId: r.group.groupId,
-              label: [...r.path, nameOf(r.group.groupId)].join(' / '),
-              name: nameOf(r.group.groupId),
-            }))}
+          parents={rows.map(r => ({
+            groupId: r.group.groupId,
+            label: labelOf(r),
+          }))}
           defaultParentId={selected.group.groupId}
           onClose={() => setDialog(null)}
-          onStage={input => {
-            stage(input);
+          onCreated={name => {
             setDialog(null);
-          }}
-        />
-      ) : null}
-      {dialog === 'leaveUnsaved' ? (
-        <ConfirmDialog
-          title="저장하지 않고 나갈까요?"
-          body={`저장하지 않은 변경 ${changes.length}건이 사라져요.`}
-          confirmLabel="버리고 나가기"
-          destructive
-          onClose={() => setDialog(null)}
-          onConfirm={async () => {
-            setDialog(null);
-            goToGroups();
+            changed({text: `하위 그룹 ${name}을(를) 만들었어요.`});
           }}
         />
       ) : null}
@@ -363,6 +282,49 @@ function ManageGroups({
         />
       ) : null}
     </>
+  );
+}
+
+type Notice = {text: string; failures?: AddFailure[]};
+
+/** Confirms one action and sends it; a failure keeps the dialog open with the reason. */
+function ActionDialog({
+  action,
+  onClose,
+  onDone,
+}: {
+  action: GroupAction;
+  onClose: () => void;
+  onDone: (failures: AddFailure[]) => void;
+}) {
+  const text = confirmTextOf(action);
+  return (
+    <ConfirmDialog
+      title={text.title}
+      body={text.body}
+      confirmLabel={text.confirmLabel}
+      destructive={text.destructive}
+      describeError={groupErrorMessage}
+      onClose={onClose}
+      onConfirm={async () => onDone(await runAction(action))}
+    />
+  );
+}
+
+function NoticeCard({notice}: {notice: Notice}) {
+  const failures = notice.failures ?? [];
+  return (
+    <View
+      style={[styles.notice, failures.length > 0 && styles.noticeFailed]}
+      accessibilityLiveRegion="polite"
+    >
+      <AppText style={styles.bold}>{notice.text}</AppText>
+      {failures.map(f => (
+        <AppText key={f.userName} variant="caption">
+          {f.userName}님은 추가하지 못했어요 · {f.message}
+        </AppText>
+      ))}
+    </View>
   );
 }
 
@@ -395,16 +357,12 @@ function TreeRow({
   name,
   depth,
   count,
-  renamed,
-  deleting,
   selected,
   onPress,
 }: {
   name: string;
   depth: number;
   count: number;
-  renamed: boolean;
-  deleting: boolean;
   selected: boolean;
   onPress: () => void;
 }) {
@@ -412,7 +370,7 @@ function TreeRow({
     <Pressable
       accessibilityRole="button"
       accessibilityState={{selected}}
-      accessibilityLabel={`${name}${deleting ? ', 삭제 예정' : ''}`}
+      accessibilityLabel={name}
       onPress={onPress}
       style={({pressed}) => [
         styles.treeRow,
@@ -424,63 +382,73 @@ function TreeRow({
       <AppText
         variant={selected ? 'bodyBold' : 'body'}
         numberOfLines={1}
-        style={[styles.treeText, deleting && styles.struck]}
+        style={styles.treeText}
       >
         {name}
-        {renamed ? ' *' : ''}
       </AppText>
       <AppText variant="caption" style={styles.treeCount}>
-        {deleting ? '삭제 예정' : `${count}명`}
+        {count}명
       </AppText>
     </Pressable>
   );
 }
 
 function GroupPanel({
+  userId,
   node,
-  name,
   isRoot,
-  deleting,
   moveTargets,
   members,
   membersLoading,
   membersError,
   onReloadMembers,
-  changes,
-  onStage,
-  onUnstage,
+  onAsk,
+  onRenamed,
   onDeleteRoot,
   onLeave,
 }: {
+  userId: string;
   node: GroupNode;
-  name: string;
   isRoot: boolean;
-  deleting: boolean;
   moveTargets: {value: string; label: string}[];
   members: MemberRow[] | undefined;
   membersLoading: boolean;
   membersError: unknown;
   onReloadMembers: () => void;
-  changes: GroupChange[];
-  onStage: (input: GroupChangeInput) => void;
-  onUnstage: (id: string) => void;
+  onAsk: (action: GroupAction) => void;
+  onRenamed: (name: string) => void;
   onDeleteRoot: () => void;
   onLeave: () => void;
 }) {
   const groupId = node.group.groupId;
+  const name = node.group.name;
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState(false);
 
-  const confirmRename = () => {
+  const confirmRename = async () => {
     const trimmed = draftName.trim();
     if (!trimmed) {
       setNameError('그룹 이름을 입력해 주세요.');
       return;
     }
-    onStage({kind: 'rename', groupId, before: node.group.name, name: trimmed});
-    setEditing(false);
+    if (trimmed === name) {
+      setEditing(false);
+      setNameError(null);
+      return;
+    }
+    setRenaming(true);
     setNameError(null);
+    try {
+      await renameGroup(groupId, trimmed);
+      setEditing(false);
+      onRenamed(trimmed);
+    } catch (e) {
+      setNameError(groupErrorMessage(e));
+    } finally {
+      setRenaming(false);
+    }
   };
 
   const memberCount = members?.length ?? node.directMemberCount;
@@ -502,35 +470,32 @@ function GroupPanel({
             />
             <Button
               label="취소"
+              disabled={renaming}
               onPress={() => {
                 setEditing(false);
                 setDraftName(name);
                 setNameError(null);
               }}
             />
-            <Button label="확인" variant="primary" onPress={confirmRename} />
+            <Button
+              label="바꾸기"
+              variant="primary"
+              loading={renaming}
+              onPress={confirmRename}
+            />
           </View>
         ) : (
           <View style={styles.panelHeader}>
             <View style={styles.flex}>
-              <AppText
-                variant="heading"
-                style={deleting ? styles.struck : undefined}
-              >
-                {name}
-              </AppText>
+              <AppText variant="heading">{name}</AppText>
               <AppText variant="caption">
                 현재 인원 {memberCount}명
                 {node.childCount > 0 ? ` · 하위 그룹 ${node.childCount}개` : ''}
-                {name !== node.group.name
-                  ? ` · 저장하면 '${name}'(으)로 바뀌어요`
-                  : ''}
               </AppText>
             </View>
             <Button
               label="이름 바꾸기"
               size="sm"
-              disabled={deleting}
               onPress={() => {
                 setDraftName(name);
                 setEditing(true);
@@ -544,17 +509,17 @@ function GroupPanel({
             <Button label="그룹 나가기" size="sm" onPress={onLeave} />
           ) : null}
           <Button
-            label={deleting ? '삭제 취소' : '그룹 삭제'}
+            label="그룹 삭제"
             size="sm"
-            variant={deleting ? 'secondary' : 'danger'}
+            variant="danger"
             onPress={() =>
               isRoot
                 ? onDeleteRoot()
-                : onStage({kind: 'deleteGroup', groupId, groupName: name})
+                : onAsk({kind: 'deleteGroup', groupId, groupName: name})
             }
           />
         </View>
-        {blocked && !deleting ? (
+        {blocked ? (
           <AppText variant="caption">
             하위 그룹이나 다른 구성원이 있으면 삭제할 수 없어요. 먼저 옮기거나
             정리해 주세요.
@@ -566,11 +531,11 @@ function GroupPanel({
         groupId={groupId}
         groupName={name}
         members={members ?? []}
-        changes={changes}
-        onStage={onStage}
+        onAsk={onAsk}
       />
 
       <MemberList
+        userId={userId}
         groupId={groupId}
         groupName={name}
         members={members}
@@ -578,16 +543,14 @@ function GroupPanel({
         error={membersError}
         onReload={onReloadMembers}
         moveTargets={moveTargets}
-        changes={changes}
-        onStage={onStage}
-        onUnstage={onUnstage}
+        onAsk={onAsk}
       />
     </View>
   );
 }
 
 /**
- * Search by email and stage additions.
+ * Search by email and add the checked people.
  * TODO(needs confirmation: plan.md 5.1 #28): the API matches one exact email only, so the
  * mockup's name search and the 소속 여부·상태 filters are left out.
  */
@@ -595,14 +558,12 @@ function MemberSearch({
   groupId,
   groupName,
   members,
-  changes,
-  onStage,
+  onAsk,
 }: {
   groupId: string;
   groupName: string;
   members: MemberRow[];
-  changes: GroupChange[];
-  onStage: (input: GroupChangeInput) => void;
+  onAsk: (action: GroupAction) => void;
 }) {
   const [email, setEmail] = useState('');
   const [results, setResults] = useState<S['UserSummary'][] | null>(null);
@@ -629,27 +590,9 @@ function MemberSearch({
   };
 
   const memberIds = new Set(members.map(m => m.membership.userId));
-  const staged = (userId: string) =>
-    changes.some(
-      c => c.kind === 'add' && c.groupId === groupId && c.userId === userId,
-    );
   const selectable = (results ?? []).filter(
-    u => !memberIds.has(u.userId) && !staged(u.userId),
+    u => !memberIds.has(u.userId) && checked.has(u.userId),
   );
-
-  const stageChecked = () => {
-    for (const u of selectable) {
-      if (!checked.has(u.userId)) continue;
-      onStage({
-        kind: 'add',
-        groupId,
-        groupName,
-        userId: u.userId,
-        userName: u.displayName,
-      });
-    }
-    setChecked(new Set());
-  };
 
   return (
     <View style={styles.card}>
@@ -677,10 +620,7 @@ function MemberSearch({
             </AppText>
           ) : (
             results.map(u => {
-              const member = members.find(
-                m => m.membership.userId === u.userId,
-              );
-              const disabled = !!member || staged(u.userId);
+              const member = memberIds.has(u.userId);
               return (
                 <View
                   key={u.userId}
@@ -689,11 +629,11 @@ function MemberSearch({
                     checked.has(u.userId) && styles.tableRowChecked,
                   ]}
                 >
-                  <View style={[styles.checkCell, disabled && styles.dimmed]}>
+                  <View style={[styles.checkCell, member && styles.dimmed]}>
                     <Checkbox
-                      checked={checked.has(u.userId)}
+                      checked={!member && checked.has(u.userId)}
                       onChange={value => {
-                        if (disabled) return;
+                        if (member) return;
                         const next = new Set(checked);
                         if (value) next.add(u.userId);
                         else next.delete(u.userId);
@@ -706,23 +646,29 @@ function MemberSearch({
                     {u.displayName}
                   </AppText>
                   <AppText variant="caption">
-                    {member
-                      ? '이미 소속'
-                      : staged(u.userId)
-                        ? '추가 예정'
-                        : '미소속'}
+                    {member ? '이미 소속' : '미소속'}
                   </AppText>
                 </View>
               );
             })
           )}
           <View style={styles.tableFooter}>
-            <AppText variant="caption">{checked.size}명 선택</AppText>
+            <AppText variant="caption">{selectable.length}명 선택</AppText>
             <Button
-              label="추가 목록에 담기"
+              label="추가"
               variant="primary"
-              onPress={stageChecked}
-              disabled={checked.size === 0}
+              disabled={selectable.length === 0}
+              onPress={() =>
+                onAsk({
+                  kind: 'add',
+                  groupId,
+                  groupName,
+                  users: selectable.map(u => ({
+                    userId: u.userId,
+                    userName: u.displayName,
+                  })),
+                })
+              }
             />
           </View>
         </View>
@@ -733,6 +679,7 @@ function MemberSearch({
 }
 
 function MemberList({
+  userId,
   groupId,
   groupName,
   members,
@@ -740,10 +687,9 @@ function MemberList({
   error,
   onReload,
   moveTargets,
-  changes,
-  onStage,
-  onUnstage,
+  onAsk,
 }: {
+  userId: string;
   groupId: string;
   groupName: string;
   members: MemberRow[] | undefined;
@@ -751,26 +697,9 @@ function MemberList({
   error: unknown;
   onReload: () => void;
   moveTargets: {value: string; label: string}[];
-  changes: GroupChange[];
-  onStage: (input: GroupChangeInput) => void;
-  onUnstage: (id: string) => void;
+  onAsk: (action: GroupAction) => void;
 }) {
-  const pendingFor = (membershipId: string) =>
-    changes.find(
-      c =>
-        (c.kind === 'remove' || c.kind === 'move' || c.kind === 'leader') &&
-        c.membershipId === membershipId,
-    );
-  const additions = changes.filter(
-    c => c.kind === 'add' && c.groupId === groupId,
-  );
-  const incoming = changes.filter(
-    c => c.kind === 'move' && c.toGroupId === groupId,
-  );
-  const newLeader = changes.find(
-    c => c.kind === 'leader' && c.groupId === groupId,
-  );
-
+  const leaderRow = members?.find(m => m.membership.role === 'LEADER');
   return (
     <View style={styles.card}>
       <AppText style={styles.cardTitle}>
@@ -782,51 +711,23 @@ function MemberList({
         <ErrorView message={errorMessage(error)} onRetry={onReload} />
       ) : (
         <View>
-          {members.length === 0 &&
-          additions.length === 0 &&
-          incoming.length === 0 ? (
+          {members.length === 0 ? (
             <AppText variant="caption" style={styles.emptyRow}>
               아직 인원이 없어요. 위에서 이메일로 추가하세요.
             </AppText>
           ) : null}
           {members.map(({membership, name}) => {
-            const pending = pendingFor(membership.membershipId);
             const leader = membership.role === 'LEADER';
-            const status =
-              pending?.kind === 'remove'
-                ? '제외 예정'
-                : pending?.kind === 'move'
-                  ? `${pending.toName}(으)로 옮길 예정`
-                  : pending?.kind === 'leader'
-                    ? '관리자 지정 예정'
-                    : leader && newLeader
-                      ? '단원이 될 예정'
-                      : null;
             return (
-              <View
-                key={membership.membershipId}
-                style={[styles.memberRow, pending && styles.tableRowChecked]}
-              >
+              <View key={membership.membershipId} style={styles.memberRow}>
                 <View style={styles.memberText}>
-                  <AppText
-                    numberOfLines={1}
-                    style={pending?.kind === 'remove' ? styles.struck : null}
-                  >
-                    {name}
-                  </AppText>
+                  <AppText numberOfLines={1}>{name}</AppText>
                   <AppText variant="caption">
                     {ROLE_LABELS[membership.role]}
-                    {status ? ` · ${status}` : ''}
                   </AppText>
                 </View>
                 <View style={styles.memberActions}>
-                  {pending ? (
-                    <Button
-                      label="되돌리기"
-                      size="sm"
-                      onPress={() => onUnstage(pending.id)}
-                    />
-                  ) : leader ? (
+                  {leader ? (
                     <AppText variant="caption" style={styles.leaderNote}>
                       관리자는 다른 관리자를 정한 뒤에 옮기거나 제외할 수 있어요
                     </AppText>
@@ -836,12 +737,15 @@ function MemberList({
                         label="관리자로 지정"
                         size="sm"
                         onPress={() =>
-                          onStage({
+                          onAsk({
                             kind: 'leader',
                             groupId,
                             groupName,
                             membershipId: membership.membershipId,
                             userName: name,
+                            formerLeaderName: leaderRow?.name ?? null,
+                            formerLeaderIsMe:
+                              leaderRow?.membership.userId === userId,
                           })
                         }
                       />
@@ -853,11 +757,10 @@ function MemberList({
                           options={moveTargets}
                           value={undefined}
                           onChange={toGroupId =>
-                            onStage({
+                            onAsk({
                               kind: 'move',
                               membershipId: membership.membershipId,
                               userName: name,
-                              fromGroupId: groupId,
                               fromName: groupName,
                               toGroupId,
                               toName:
@@ -874,9 +777,8 @@ function MemberList({
                         size="sm"
                         variant="danger"
                         onPress={() =>
-                          onStage({
+                          onAsk({
                             kind: 'remove',
-                            groupId,
                             groupName,
                             membershipId: membership.membershipId,
                             userName: name,
@@ -889,130 +791,14 @@ function MemberList({
               </View>
             );
           })}
-          {[...additions, ...incoming].map(change => (
-            <View
-              key={change.id}
-              style={[styles.memberRow, styles.tableRowChecked]}
-            >
-              <View style={styles.memberText}>
-                <AppText numberOfLines={1}>
-                  {change.kind === 'add' || change.kind === 'move'
-                    ? change.userName
-                    : ''}
-                </AppText>
-                <AppText variant="caption">
-                  {change.kind === 'move'
-                    ? `${change.fromName}에서 옮겨 올 예정`
-                    : '추가 예정'}
-                </AppText>
-              </View>
-              <Button
-                label="되돌리기"
-                size="sm"
-                onPress={() => onUnstage(change.id)}
-              />
-            </View>
-          ))}
         </View>
       )}
     </View>
   );
 }
 
-function ChangesBar({
-  changes,
-  saving,
-  onUnstage,
-  onReset,
-  onSave,
-}: {
-  changes: GroupChange[];
-  saving: boolean;
-  onUnstage: (id: string) => void;
-  onReset: () => void;
-  onSave: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return (
-    <View style={styles.footer}>
-      {open ? (
-        <View style={styles.changeList}>
-          {changes.map(change => (
-            <View key={change.id} style={styles.changeRow}>
-              <AppText style={styles.flex} numberOfLines={2}>
-                {describeChange(change)}
-              </AppText>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${describeChange(change)} 빼기`}
-                disabled={saving}
-                onPress={() => onUnstage(change.id)}
-                hitSlop={6}
-                style={styles.iconButton}
-              >
-                <Icon name="close" size={18} />
-              </Pressable>
-            </View>
-          ))}
-        </View>
-      ) : null}
-      <View style={styles.footerRow}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{expanded: open}}
-          onPress={() => setOpen(o => !o)}
-          style={styles.footerSummary}
-        >
-          <AppText style={styles.cardTitle}>
-            저장하지 않은 변경 {changes.length}건
-          </AppText>
-          <Icon name={open ? 'down' : 'up'} size={18} />
-        </Pressable>
-        <Button label="되돌리기" onPress={onReset} disabled={saving} />
-        <Button
-          label="저장"
-          variant="primary"
-          onPress={onSave}
-          loading={saving}
-        />
-      </View>
-    </View>
-  );
-}
-
-function SaveResult({
-  result,
-}: {
-  result: {saved: number; failures: ChangeFailure[]};
-}) {
-  return (
-    <View
-      style={[styles.card, result.failures.length > 0 && styles.resultFailed]}
-      accessibilityLiveRegion="polite"
-    >
-      <AppText style={styles.cardTitle}>
-        {result.failures.length === 0
-          ? `변경 ${result.saved}건을 저장했어요`
-          : `${result.saved}건 저장 · ${result.failures.length}건은 저장하지 못했어요`}
-      </AppText>
-      {result.failures.map(({change, message}) => (
-        <View key={change.id} style={styles.failure}>
-          <AppText style={styles.bold}>{describeChange(change)}</AppText>
-          <AppText variant="caption">{message}</AppText>
-        </View>
-      ))}
-      {result.failures.length > 0 ? (
-        <AppText variant="caption">
-          저장하지 못한 변경은 아래 목록에 남아 있어요. 고친 뒤 다시 저장하거나
-          빼 주세요.
-        </AppText>
-      ) : null}
-    </View>
-  );
-}
-
 /**
- * Stages a new subgroup. The API needs a leader (createSubGroup name, leaderUserId); a leader
+ * Creates a subgroup. The API needs a leader (createSubGroup name, leaderUserId); a leader
  * who is already in the same tree is moved into the new group (api-spec §5.2 G4). Moving a
  * LEADER is refused with 409 LEADER_SUCCESSOR_REQUIRED (§5.3 move), so the choices are the
  * parent's non-leader members only: never me (I manage this tree) and never an existing leader.
@@ -1022,13 +808,13 @@ function SubgroupDialog({
   parents,
   defaultParentId,
   onClose,
-  onStage,
+  onCreated,
 }: {
   userId: string;
-  parents: {groupId: string; label: string; name: string}[];
+  parents: {groupId: string; label: string}[];
   defaultParentId: string;
   onClose: () => void;
-  onStage: (input: GroupChangeInput) => void;
+  onCreated: (name: string) => void;
 }) {
   const [parentId, setParentId] = useState(
     parents.some(p => p.groupId === defaultParentId)
@@ -1038,6 +824,7 @@ function SubgroupDialog({
   const [name, setName] = useState('');
   const [leaderId, setLeaderId] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const candidates = useAsync(
     parentId ? `group-members|${parentId}` : null,
     () => loadMembers(parentId ?? ''),
@@ -1050,10 +837,9 @@ function SubgroupDialog({
     .map(m => ({value: m.membership.userId, label: m.name}));
   const leader = leaderId ?? options[0]?.value;
 
-  const submit = () => {
+  const submit = async () => {
     const trimmed = name.trim();
-    const parent = parents.find(p => p.groupId === parentId);
-    if (!parent) {
+    if (!parentId) {
       setError('상위 그룹을 골라 주세요.');
       return;
     }
@@ -1065,30 +851,37 @@ function SubgroupDialog({
       setError('관리자를 골라 주세요.');
       return;
     }
-    onStage({
-      kind: 'createSub',
-      parentId: parent.groupId,
-      parentName: parent.name,
-      name: trimmed,
-      leaderUserId: leader,
-      leaderName: options.find(o => o.value === leader)?.label ?? '',
-    });
+    setCreating(true);
+    setError(null);
+    try {
+      await createSubGroup(parentId, trimmed, leader);
+      onCreated(trimmed);
+    } catch (e) {
+      setError(groupErrorMessage(e));
+      setCreating(false);
+    }
   };
 
   return (
     <Dialog
       visible
       title="하위 그룹 만들기"
-      onClose={onClose}
+      onClose={creating ? () => {} : onClose}
       width={480}
       footer={
         <>
-          <Button label="취소" size="lg" onPress={onClose} />
           <Button
-            label="변경 목록에 담기"
+            label="취소"
+            size="lg"
+            onPress={onClose}
+            disabled={creating}
+          />
+          <Button
+            label="만들기"
             variant="primary"
             size="lg"
             onPress={submit}
+            loading={creating}
             disabled={!name.trim() || !leader}
           />
         </>
@@ -1136,7 +929,6 @@ function SubgroupDialog({
         </AppText>
       </View>
       <ErrorText message={error} />
-      <AppText variant="caption">저장을 눌러야 실제로 만들어져요.</AppText>
     </Dialog>
   );
 }
@@ -1207,7 +999,6 @@ const styles = StyleSheet.create({
   flex: {flex: 1},
   bold: {fontWeight: '700'},
   pressed: {opacity: 0.7},
-  struck: {textDecorationLine: 'line-through', color: Colors.textSecondary},
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1234,7 +1025,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   treeRowSelected: {backgroundColor: Colors.navSelected},
-  treeRowPending: {opacity: 0.6},
   treeText: {flex: 1, fontSize: 15},
   treeCount: {fontVariant: ['tabular-nums']},
   mainColumn: {flex: 1, minWidth: 0, alignSelf: 'stretch'},
@@ -1249,9 +1039,14 @@ const styles = StyleSheet.create({
     borderColor: Colors.line,
     borderRadius: Radius.xl,
   },
-  resultFailed: {borderColor: Colors.danger},
-  failure: {gap: 2},
   cardTitle: {fontSize: 17, fontWeight: '700'},
+  notice: {
+    gap: Spacing.xs,
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+    backgroundColor: Colors.sidebar,
+  },
+  noticeFailed: {borderWidth: 1.5, borderColor: Colors.danger},
   searchRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
   tableRow: {
     flexDirection: 'row',
@@ -1292,35 +1087,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   leaderNote: {maxWidth: 260},
-  footer: {
-    borderTopWidth: 1,
-    borderTopColor: Colors.line,
-    backgroundColor: Colors.background,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.md,
-    gap: Spacing.md,
-  },
-  footerRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
-  footerSummary: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 44,
-  },
-  changeList: {gap: Spacing.xs, maxHeight: 240},
-  changeRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 40,
-  },
-  iconButton: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   field: {gap: Spacing.sm},
   label: {fontSize: 14, fontWeight: '700'},
 });
