@@ -9,7 +9,6 @@ import {Icon} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Chip} from '@/components/ui/controls';
 import {
-  EmptyView,
   ErrorView,
   LoadingView,
   ScreenBody,
@@ -69,7 +68,19 @@ export default function ScoresScreen() {
 
   return (
     <>
-      <ScreenHeader title="악보" />
+      <ScreenHeader
+        title="악보"
+        right={
+          data && data.length > 0 ? (
+            <Button
+              label="악보 올리기"
+              icon="plus"
+              variant="primary"
+              onPress={() => router.push(Routes.scoreUpload)}
+            />
+          ) : undefined
+        }
+      />
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
@@ -83,21 +94,9 @@ export default function ScoresScreen() {
       ) : (
         <ScreenBody>
           {data.length === 0 ? (
-            <EmptyView
-              title="아직 악보가 없어요"
-              body="악보 사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게 만들어요."
-              action={
-                <Button
-                  label="악보 올리기"
-                  variant="primary"
-                  size="lg"
-                  onPress={() => router.push(Routes.scoreUpload)}
-                />
-              }
-            />
+            <UploadCard />
           ) : (
             <View>
-              <UploadCard />
               {data.map(({score, active, firstPartId}) => (
                 <ListRow
                   key={score.scoreId}
@@ -153,40 +152,46 @@ export default function ScoresScreen() {
 }
 
 /**
- * Uploading is the first thing a new user does, so it leads the list as a wide card instead
- * of a small header button (#36).
+ * With no scores yet, uploading is the only thing to do: a large dashed box in the middle of
+ * the screen. Once there is a score, "악보 올리기" sits in the header instead (#36).
  */
 function UploadCard() {
   return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel="악보 올리기"
-      onPress={() => router.push(Routes.scoreUpload)}
-      style={({pressed}) => [styles.upload, pressed && styles.pressed]}
-    >
-      <View style={styles.uploadIcon}>
-        <Icon name="plus" size={24} color={Colors.onPrimary} />
-      </View>
-      <View style={styles.uploadText}>
+    <View style={styles.emptyArea}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="악보 올리기"
+        onPress={() => router.push(Routes.scoreUpload)}
+        style={({pressed}) => [styles.upload, pressed && styles.pressed]}
+      >
+        <View style={styles.uploadIcon}>
+          <Icon name="plus" size={28} color={Colors.onPrimary} />
+        </View>
         <AppText style={styles.uploadTitle}>악보 올리기</AppText>
-        <AppText variant="caption">
-          사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게 만들어요
+        <AppText variant="caption" style={styles.uploadBody}>
+          아직 악보가 없어요. 사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게
+          만들어요.
         </AppText>
-      </View>
-      <Icon name="next" size={20} color={Colors.textSecondary} />
-    </Pressable>
+      </Pressable>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  upload: {
-    flexDirection: 'row',
+  emptyArea: {
+    flexGrow: 1,
+    minHeight: 600,
     alignItems: 'center',
-    gap: Spacing.md,
-    minHeight: 72,
-    padding: Spacing.lg,
-    marginBottom: Spacing.lg,
-    borderRadius: Radius.lg,
+    justifyContent: 'center',
+  },
+  upload: {
+    width: '100%',
+    maxWidth: 480,
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.xl * 2,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: Radius.xl,
     borderWidth: 2,
     borderStyle: 'dashed',
     borderColor: Colors.borderStrong,
@@ -194,13 +199,14 @@ const styles = StyleSheet.create({
   },
   pressed: {opacity: 0.7},
   uploadIcon: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: Colors.primary,
+    marginBottom: Spacing.sm,
   },
-  uploadText: {flex: 1, gap: 2},
-  uploadTitle: {fontSize: 17, lineHeight: 24, fontWeight: '700'},
+  uploadTitle: {fontSize: 19, lineHeight: 26, fontWeight: '700'},
+  uploadBody: {textAlign: 'center'},
 });

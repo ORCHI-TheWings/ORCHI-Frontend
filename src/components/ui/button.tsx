@@ -6,6 +6,7 @@ import {
   type ViewStyle,
 } from 'react-native';
 
+import {Icon, type IconName} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Colors, Radius} from '@/constants/theme';
 
@@ -22,6 +23,8 @@ export type ButtonProps = {
   loading?: boolean;
   style?: StyleProp<ViewStyle>;
   accessibilityLabel?: string;
+  /** Drawn before the label, e.g. plus for "악보 올리기". */
+  icon?: IconName;
 };
 
 export function Button({
@@ -33,6 +36,7 @@ export function Button({
   loading = false,
   style,
   accessibilityLabel,
+  icon,
 }: ButtonProps) {
   const inactive = disabled || loading;
   return (
@@ -56,17 +60,26 @@ export function Button({
           color={variant === 'primary' ? Colors.onPrimary : Colors.text}
         />
       ) : (
-        <AppText
-          style={[
-            styles.text,
-            variant === 'primary' && styles.primaryText,
-            variant === 'danger' && styles.dangerText,
-            size === 'sm' && styles.smallText,
-          ]}
-          numberOfLines={1}
-        >
-          {label}
-        </AppText>
+        <>
+          {icon ? (
+            <Icon
+              name={icon}
+              size={size === 'sm' ? 16 : 18}
+              color={variant === 'primary' ? Colors.onPrimary : Colors.text}
+            />
+          ) : null}
+          <AppText
+            style={[
+              styles.text,
+              variant === 'primary' && styles.primaryText,
+              variant === 'danger' && styles.dangerText,
+              size === 'sm' && styles.smallText,
+            ]}
+            numberOfLines={1}
+          >
+            {label}
+          </AppText>
+        </>
       )}
     </Pressable>
   );
@@ -74,6 +87,8 @@ export function Button({
 
 const styles = StyleSheet.create({
   base: {
+    flexDirection: 'row',
+    gap: 6,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: Radius.lg,
