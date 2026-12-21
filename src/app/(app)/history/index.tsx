@@ -32,9 +32,10 @@ import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatDuration, formatRelativeDay} from '@/lib/format';
 
 /**
- * Practice history list (N6), newest first and grouped by day. Each row leads with when and
- * how long, then the range; the score and part are small print, and there is no thumbnail,
- * so it doesn't look like the score list. Each row opens its result.
+ * Practice history list (N6), newest first and grouped by day, laid out like an agenda: the
+ * start time in a column on the left, the score with part · range · tempo in the middle, and
+ * how long on the right. No thumbnail, so it doesn't look like the score list. Each row
+ * opens its result.
  * TODO(needs confirmation: api-spec §5.C): sessions carry no result summary, so scores
  * (음정 92% …) are not shown here; reading every report would be one call per row.
  * "선택" switches to selection mode (check circles, select all, delete the selected), the
@@ -233,23 +234,22 @@ export default function HistoryScreen() {
               {day.rows.map(({session, score, part, rangeLabel}) => (
                 <ListRow
                   key={session.sessionId}
-                  // The time and how long lead; the score is the small print, so this
-                  // reads as a log, not another score list.
-                  title={`${timeOf(session.startedAt)} · ${formatDuration(
-                    session.creditedSeconds,
-                  )} 연습`}
+                  // Agenda layout: the time in a fixed column on the left, the score in
+                  // the middle, how long on the right; reads as a log, not a score list.
+                  leading={
+                    <AppText style={styles.time}>
+                      {timeOf(session.startedAt)}
+                    </AppText>
+                  }
+                  title={score.title}
                   badge={
                     session.sessionStatus === 'ABORTED' ? (
                       <Chip label="중단됨" />
                     ) : undefined
                   }
-                  subtitle={[
-                    rangeLabel ? `범위 ${rangeLabel}` : null,
-                    `♩=${session.bpm}`,
-                  ]
+                  subtitle={[part.partName, rangeLabel, `♩${session.bpm}`]
                     .filter(Boolean)
                     .join(' · ')}
-                  meta={`${score.title} · ${part.partName}`}
                   accessibilityLabel={`${day.label} ${timeOf(session.startedAt)} ${score.title} ${part.partName}`}
                   selected={
                     selecting ? selected.has(session.sessionId) : undefined
@@ -260,13 +260,18 @@ export default function HistoryScreen() {
                       : router.push(Routes.practiceResult(session.sessionId))
                   }
                   actions={
-                    selecting ? undefined : (
-                      <Icon
-                        name="next"
-                        size={20}
-                        color={Colors.textSecondary}
-                      />
-                    )
+                    <View style={styles.trailing}>
+                      <AppText style={styles.duration}>
+                        {formatDuration(session.creditedSeconds)}
+                      </AppText>
+                      {selecting ? null : (
+                        <Icon
+                          name="next"
+                          size={20}
+                          color={Colors.textSecondary}
+                        />
+                      )}
+                    </View>
                   }
                 />
               ))}
@@ -307,6 +312,14 @@ export default function HistoryScreen() {
 }
 
 const styles = StyleSheet.create({
+  time: {
+    width: 52,
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  trailing: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  duration: {fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums']},
   dayLabel: {
     marginTop: Spacing.lg,
     marginBottom: Spacing.xs,
