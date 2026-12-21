@@ -328,7 +328,12 @@ export default function HomeScreen() {
 
 function LinkText({label, onPress}: {label: string; onPress: () => void}) {
   return (
-    <Pressable accessibilityRole="link" onPress={onPress} hitSlop={8}>
+    <Pressable
+      accessibilityRole="link"
+      onPress={onPress}
+      hitSlop={8}
+      style={styles.linkHit}
+    >
       <AppText style={styles.link}>{label}</AppText>
     </Pressable>
   );
@@ -422,5 +427,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  // hitSlop does nothing on web, so the text link itself is 44 high (#39).
+  linkHit: {minHeight: 44, paddingHorizontal: 4, justifyContent: 'center'},
   link: {fontSize: 14, fontWeight: '600', color: Colors.textSecondary},
 });

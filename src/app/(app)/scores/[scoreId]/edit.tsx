@@ -581,6 +581,7 @@ function Editor({
                 accessibilityRole="button"
                 onPress={() => setTool('correct')}
                 hitSlop={8}
+                style={styles.uncertainHit}
               >
                 <AppText style={styles.uncertain}>
                   인식이 불확실한 음표 {uncertainCount}개 · 확인하기
@@ -906,6 +907,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.lg,
   },
+  uncertainHit: {minHeight: 44, justifyContent: 'center'},
   uncertain: {
     fontSize: 14,
     fontWeight: '700',
@@ -968,7 +970,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: Spacing.sm,
-    minHeight: 40,
+    minHeight: 44,
   },
   changesText: {fontSize: 14, fontWeight: '700'},
 });

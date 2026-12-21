@@ -94,7 +94,8 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     borderWidth: 1.5,
   },
-  sm: {minHeight: 36, paddingHorizontal: 12},
+  // Small keeps its tighter padding and text, but not a smaller touch target (#39).
+  sm: {minHeight: 44, paddingHorizontal: 12},
   md: {minHeight: 44, paddingHorizontal: 16},
   lg: {minHeight: 54, paddingHorizontal: 20},
   primary: {backgroundColor: Colors.text, borderColor: Colors.text},
