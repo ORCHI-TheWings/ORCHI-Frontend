@@ -12,6 +12,7 @@ import {GestureDetector, usePinchGesture} from 'react-native-gesture-handler';
 
 import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
+import {useCurrentUser} from '@/auth/session';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {OriginalPages} from '@/components/score/original-pages';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
@@ -33,7 +34,7 @@ import {
   Spacing,
   WIDE_LAYOUT_MIN_WIDTH,
 } from '@/constants/theme';
-import {listAnnotations} from '@/data/editor';
+import {listAnnotations, manageableScoreGroups} from '@/data/editor';
 import {
   getActiveVersion,
   getScore,
@@ -41,7 +42,7 @@ import {
   listScoreParts,
   loadPartNotation,
 } from '@/data/scores';
-import {useAsync} from '@/hooks/use-async';
+import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay} from '@/lib/format';
 import {
   readMemo,
@@ -81,6 +82,7 @@ async function loadViewer(scoreId: string) {
  */
 export default function ScoreViewerScreen() {
   const {scoreId} = useLocalSearchParams<{scoreId: string}>();
+  const user = useCurrentUser();
   const base = useAsync(scoreId ? `viewer|${scoreId}` : null, () =>
     loadViewer(scoreId ?? ''),
   );
@@ -96,6 +98,19 @@ export default function ScoreViewerScreen() {
         selectedPartId ?? '',
       ),
   );
+  // 편집 only for a MANAGER of the score's group; hidden while unknown, while rechecking (focus,
+  // retry) or on failure (the server still checks).
+  const groupId = base.data?.score.groupId;
+  const managed = useAsync(
+    groupId ? `viewer-manager|${user.userId}|${groupId}` : null,
+    () => manageableScoreGroups(user.userId, [groupId ?? '']),
+  );
+  useReloadOnFocus(managed.reload);
+  const canEdit = !!groupId && !managed.loading && !!managed.data?.has(groupId);
+  const reloadBase = () => {
+    base.reload();
+    managed.reload();
+  };
 
   if (base.data && !base.data.version) {
     const {score} = base.data;
@@ -110,11 +125,13 @@ export default function ScoreViewerScreen() {
         <EmptyView
           title="아직 배포하지 않은 악보예요"
           action={
-            <Button
-              label="편집기에서 확인"
-              variant="primary"
-              onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
-            />
+            canEdit ? (
+              <Button
+                label="편집기에서 확인"
+                variant="primary"
+                onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+              />
+            ) : undefined
           }
         />
       </>
@@ -130,6 +147,7 @@ export default function ScoreViewerScreen() {
         onRetry={() => {
           base.reload();
           notation.reload();
+          managed.reload();
         }}
       />
     );
@@ -142,7 +160,8 @@ export default function ScoreViewerScreen() {
       onPartChange={setPartId}
       measures={notation.data.measures}
       elements={notation.data.elements}
-      onReloadFiles={base.reload}
+      onReloadFiles={reloadBase}
+      canEdit={canEdit}
     />
   );
 }
@@ -158,6 +177,7 @@ function Viewer({
   elements,
   files,
   onReloadFiles,
+  canEdit,
 }: Omit<Awaited<ReturnType<typeof loadViewer>>, 'version'> & {
   version: Schemas['ScoreVersion'];
   partId: string;
@@ -165,6 +185,7 @@ function Viewer({
   measures: Schemas['Measure'][];
   elements: Schemas['MusicElement'][];
   onReloadFiles: () => void;
+  canEdit: boolean;
 }) {
   const [showNotes, setShowNotes] = useState(true);
   const [pdfOpen, setPdfOpen] = useState(false);
@@ -263,13 +284,13 @@ function Viewer({
             </View>
           </View>
           <View style={styles.actions}>
-            {/* TODO(needs confirmation: api-spec §1.4 MANAGER): no permission field on the
-                score, so 편집 is shown to everyone and the server decides. */}
             <Button label="PDF" onPress={() => setPdfOpen(true)} />
-            <Button
-              label="편집"
-              onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
-            />
+            {canEdit ? (
+              <Button
+                label="편집"
+                onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+              />
+            ) : null}
             <Button
               label="연습하기"
               variant="primary"

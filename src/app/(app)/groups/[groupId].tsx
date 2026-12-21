@@ -483,7 +483,7 @@ function GroupPanel({
     setNameError(null);
   };
 
-  const memberCount = members?.length ?? node.memberCount;
+  const memberCount = members?.length ?? node.directMemberCount;
   const blocked = node.childCount > 0 || memberCount >= 2;
 
   return (
@@ -1166,7 +1166,7 @@ function ReadOnlyGroup({node}: {node: GroupNode}) {
         ) : null}
         <View style={styles.card}>
           <AppText style={styles.cardTitle}>
-            구성원 {members.data?.length ?? node.memberCount}명
+            구성원 {members.data?.length ?? node.directMemberCount}명
           </AppText>
           {members.loading && !members.data ? (
             <LoadingView />

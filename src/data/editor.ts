@@ -3,7 +3,7 @@ import {api, type Schemas} from '@/api/client';
 import {ApiError, unwrap} from '@/api/errors';
 import {isDemoSession} from '@/auth/demo';
 import {USE_MOCKS} from '@/config';
-import {listGroupMemberships} from '@/data/groups';
+import {manageableGroupIds, treeMemberCount} from '@/data/group-tree';
 import {getActiveVersion, listVersions} from '@/data/scores';
 import * as mock from '@/mocks/api';
 
@@ -191,13 +191,36 @@ export function createAnnouncement(
   );
 }
 
+/**
+ * Distinct members of the group and its subgroups, for the publish dialog. Throws when a
+ * subgroup cannot be read, so the dialog shows no number rather than a wrong one.
+ */
 export async function groupMemberCount(groupId: string): Promise<number> {
   // Demo session: the mock groups know the members of groups the demo user manages; other
   // mock score groups fall back to fixed counts.
   if (isDemoSession()) {
-    const {total} = await listGroupMemberships(groupId);
-    if (total > 0) return total;
+    const count = await completeTreeCount(groupId);
+    if (count > 0) return count;
   }
   if (USE_MOCKS) return mock.groupMemberCount(groupId);
-  return (await listGroupMemberships(groupId)).total;
+  return completeTreeCount(groupId);
+}
+
+async function completeTreeCount(groupId: string): Promise<number> {
+  const {count, complete} = await treeMemberCount(groupId);
+  if (!complete) throw new Error('Some subgroups could not be read.');
+  return count;
+}
+
+/**
+ * Of the score groups `groupIds`, those whose scores the user may edit (MANAGER: LEADER of
+ * the group or of an ancestor). Mock scores with a real login carry mock group ids the group
+ * API cannot resolve, so all of them count, as before.
+ */
+export async function manageableScoreGroups(
+  userId: string,
+  groupIds: string[],
+): Promise<Set<string>> {
+  if (USE_MOCKS && !isDemoSession()) return new Set(groupIds);
+  return manageableGroupIds(userId, groupIds);
 }

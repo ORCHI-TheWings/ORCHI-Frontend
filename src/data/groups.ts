@@ -9,19 +9,37 @@ import * as mock from '@/mocks/groups';
 
 type S = Schemas;
 
-// TODO(needs confirmation: api-spec §1.1 pagination): only the first 100 rows are read.
-const PAGE = {page: 0, size: 100};
+// Membership lists read every page of this size (api-spec §1.1).
+// TODO(needs confirmation: api-spec §1.1 pagination): searchUsersByEmail still reads only its
+// first page (20 rows).
+const PAGE_SIZE = 100;
+
+type Paged<T> = {content: T[]; page: S['PageMeta']};
+
+/** Every row of a paged list: requests page 0, 1, 2… until the last page (api-spec §1.1). */
+async function readAllPages<T>(
+  read: (query: {page: number; size: number}) => Promise<Paged<T>>,
+): Promise<T[]> {
+  const rows: T[] = [];
+  for (let page = 0; ; page++) {
+    const result = await read({page, size: PAGE_SIZE});
+    rows.push(...result.content);
+    if (page + 1 >= result.page.totalPages) return rows;
+  }
+}
 
 export async function listMyMemberships(
   userId: string,
 ): Promise<S['Membership'][]> {
   if (isDemoSession()) return mock.listMyMemberships(userId);
-  const page = await unwrap(
-    api.GET('/users/{userId}/memberships', {
-      params: {path: {userId}, query: PAGE},
-    }),
+  const memberships = await readAllPages(query =>
+    unwrap(
+      api.GET('/users/{userId}/memberships', {
+        params: {path: {userId}, query},
+      }),
+    ),
   );
-  return page.content.filter(m => m.membershipStatus === 'ACTIVE');
+  return memberships.filter(m => m.membershipStatus === 'ACTIVE');
 }
 
 export function getGroup(groupId: string): Promise<S['PartGroup']> {
@@ -43,14 +61,16 @@ export async function listGroupMemberships(
     const memberships = await mock.listGroupMemberships(groupId);
     return {memberships, total: memberships.length};
   }
-  const page = await unwrap(
-    api.GET('/part-groups/{groupId}/memberships', {
-      params: {path: {groupId}, query: PAGE},
-    }),
+  const all = await readAllPages(query =>
+    unwrap(
+      api.GET('/part-groups/{groupId}/memberships', {
+        params: {path: {groupId}, query},
+      }),
+    ),
   );
   // TODO(needs confirmation: api-spec §5.3): whether the list includes WITHDRAWN rows is not
   // stated; only ACTIVE members are shown and counted.
-  const memberships = page.content.filter(m => m.membershipStatus === 'ACTIVE');
+  const memberships = all.filter(m => m.membershipStatus === 'ACTIVE');
   return {memberships, total: memberships.length};
 }
 

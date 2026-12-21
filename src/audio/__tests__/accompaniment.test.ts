@@ -67,7 +67,7 @@ describe('buildTrack', () => {
           elementType: 'NOTE',
           beatOffset: 1,
           duration: 2,
-          valuePayload: {pitch: 'A4'},
+          valuePayload: {pitch: {step: 'A', alter: 0, octave: 4}},
         } as unknown as MusicElement,
       ],
     );

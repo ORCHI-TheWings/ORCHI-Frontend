@@ -19,6 +19,7 @@ import {
   RowIconButton,
 } from '@/components/ui/list-row';
 import {Routes} from '@/constants/routes';
+import {manageableScoreGroups} from '@/data/editor';
 import {
   getActiveVersion,
   hasOpenVersion,
@@ -54,6 +55,14 @@ export default function ScoresScreen() {
     () => loadScores(user.userId),
   );
   useReloadOnFocus(reload);
+  const groupIds = [...new Set(data?.map(row => row.score.groupId) ?? [])];
+  const managed = useAsync(
+    groupIds.length > 0
+      ? `scores-manager|${user.userId}|${groupIds.join(',')}`
+      : null,
+    () => manageableScoreGroups(user.userId, groupIds),
+  );
+  useReloadOnFocus(managed.reload);
 
   return (
     <>
@@ -70,7 +79,13 @@ export default function ScoresScreen() {
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
-        <ErrorView message={errorMessage(error)} onRetry={reload} />
+        <ErrorView
+          message={errorMessage(error)}
+          onRetry={() => {
+            reload();
+            managed.reload();
+          }}
+        />
       ) : (
         <ScreenBody>
           {data.length === 0 ? (
@@ -106,16 +121,15 @@ export default function ScoresScreen() {
                   }`}
                   actions={
                     <>
-                      {/* TODO(needs confirmation: api-spec §1.4 MANAGER): the list has no
-                        permission field, so 편집 is shown to everyone and the server
-                        decides. */}
-                      <RowIconButton
-                        name="edit"
-                        label={`${score.title} 편집하기`}
-                        onPress={() =>
-                          router.push(Routes.scoreEditor(score.scoreId))
-                        }
-                      />
+                      {!managed.loading && managed.data?.has(score.groupId) ? (
+                        <RowIconButton
+                          name="edit"
+                          label={`${score.title} 편집하기`}
+                          onPress={() =>
+                            router.push(Routes.scoreEditor(score.scoreId))
+                          }
+                        />
+                      ) : null}
                       {active ? (
                         <Button
                           label="연습하기"

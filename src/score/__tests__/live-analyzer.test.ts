@@ -16,22 +16,45 @@ const MEASURE_START_MS = 1000;
 
 const measure = {measureId: 'm1', playOrder: 1} as Measure;
 
+function specPitch(pitch: string): {
+  step: string;
+  alter: number;
+  octave: number;
+} {
+  const step = pitch[0];
+  const octave = Number(pitch.slice(-1));
+  const accidental = pitch.slice(1, -1);
+  const alter =
+    accidental === '#'
+      ? 1
+      : accidental === '##'
+        ? 2
+        : accidental === 'b'
+          ? -1
+          : accidental === 'bb'
+            ? -2
+            : 0;
+  return {step, alter, octave};
+}
+
 function note(id: string, beat: number, pitch: string): MusicElement {
   return {
     elementId: id,
     elementType: 'NOTE',
     beatOffset: beat,
     duration: 1,
-    valuePayload: {pitch},
+    valuePayload: {pitch: specPitch(pitch)},
   } as unknown as MusicElement;
 }
 
-const written = [
-  note('n1', 0, 'C5'),
-  note('n2', 1, 'D5'),
-  note('n3', 2, 'E5'),
-  note('n4', 3, 'G5'),
-];
+const writtenFixtures = [
+  {id: 'n1', beat: 0, pitch: 'C5'},
+  {id: 'n2', beat: 1, pitch: 'D5'},
+  {id: 'n3', beat: 2, pitch: 'E5'},
+  {id: 'n4', beat: 3, pitch: 'G5'},
+] as const;
+
+const written = writtenFixtures.map(f => note(f.id, f.beat, f.pitch));
 
 type Played = {
   pitch: string;
@@ -44,9 +67,9 @@ type Played = {
 
 /** Quarter notes as written, each released a little early (tonguing). */
 function asWritten(): Played[] {
-  return written.map(n => ({
-    pitch: (n.valuePayload as {pitch: string}).pitch,
-    atMs: MEASURE_START_MS + n.beatOffset * BEAT_MS,
+  return writtenFixtures.map(f => ({
+    pitch: f.pitch,
+    atMs: MEASURE_START_MS + f.beat * BEAT_MS,
     lengthMs: BEAT_MS * 0.85,
   }));
 }

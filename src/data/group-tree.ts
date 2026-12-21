@@ -14,7 +14,10 @@ export type GroupNode = {
   /** Names from the root down to the parent, e.g. ["OO 오케스트라", "플루트 파트"]. */
   path: string[];
   depth: number;
+  /** Distinct ACTIVE users in the group and its ACTIVE descendants. */
   memberCount: number;
+  /** ACTIVE memberships of exactly this group. */
+  directMemberCount: number;
   childCount: number;
   /** The signed-in user leads this group or one of its ancestors (MANAGER). */
   manageable: boolean;
@@ -53,14 +56,62 @@ async function ancestorNames(
   return names;
 }
 
+/** ACTIVE memberships of exactly one group. */
+async function activeMemberships(groupId: string): Promise<S['Membership'][]> {
+  const {memberships} = await listGroupMemberships(groupId);
+  return memberships.filter(m => m.membershipStatus === 'ACTIVE');
+}
+
 /**
- * Member count shown next to a group.
- * TODO(needs confirmation: plan.md 5.1 #27): the mockup shows 11명 for 플루트 파트 with 6 and 5
- * in its subgroups, so the count may include subgroups. Direct members only for now.
+ * Distinct ACTIVE users in the group and its ACTIVE descendants (`count`), and ACTIVE
+ * memberships of the group alone (`direct`). Throws when the group's own members cannot be
+ * read. A descendant that cannot be listed or read sets `complete` to false; `count` then
+ * holds what was readable.
  */
-async function memberCount(groupId: string): Promise<number> {
-  const {total} = await listGroupMemberships(groupId).catch(() => ({total: 0}));
-  return total;
+export async function treeMemberCount(
+  groupId: string,
+): Promise<{count: number; direct: number; complete: boolean}> {
+  const users = new Set<string>();
+  let complete = true;
+  const visit = async (parentId: string, depth: number): Promise<void> => {
+    if (depth >= MAX_DEPTH) return;
+    const children = await listSubGroups(parentId).catch(() => null);
+    if (!children) {
+      complete = false;
+      return;
+    }
+    await Promise.all(
+      children
+        .filter(g => g.groupStatus === 'ACTIVE')
+        .map(async child => {
+          const [members] = await Promise.all([
+            activeMemberships(child.groupId).catch(() => null),
+            visit(child.groupId, depth + 1),
+          ]);
+          if (members) for (const m of members) users.add(m.userId);
+          else complete = false;
+        }),
+    );
+  };
+  const [direct] = await Promise.all([
+    activeMemberships(groupId),
+    visit(groupId, 0),
+  ]);
+  for (const m of direct) users.add(m.userId);
+  return {count: users.size, direct: direct.length, complete};
+}
+
+/**
+ * Counts for a row outside a managed tree. A member may not be allowed to list subgroups, so
+ * when the subtree cannot be read fully the row shows the direct count, as before.
+ */
+async function rowCounts(
+  groupId: string,
+): Promise<Pick<GroupNode, 'memberCount' | 'directMemberCount'>> {
+  const {count, direct, complete} = await treeMemberCount(groupId).catch(
+    () => ({count: 0, direct: 0, complete: true}),
+  );
+  return {memberCount: complete ? count : direct, directMemberCount: direct};
 }
 
 /** A group and every active descendant, depth first, as rows. */
@@ -70,28 +121,46 @@ export async function loadSubtree(
   manageable: boolean,
 ): Promise<GroupNode[]> {
   const rows: GroupNode[] = [];
+  /**
+   * Adds the rows of `group`'s subtree. Returns the distinct users in it, and whether every
+   * read in it succeeded.
+   */
   const visit = async (
     group: S['PartGroup'],
     path: string[],
     depth: number,
-  ): Promise<void> => {
-    const children =
+  ): Promise<{users: Set<string>; complete: boolean}> => {
+    const [children, members] = await Promise.all([
       depth < MAX_DEPTH
-        ? (await listSubGroups(group.groupId).catch(() => [])).filter(
-            g => g.groupStatus === 'ACTIVE',
+        ? listSubGroups(group.groupId).then(
+            list => list.filter(g => g.groupStatus === 'ACTIVE'),
+            () => null,
           )
-        : [];
-    rows.push({
+        : [],
+      activeMemberships(group.groupId).catch(() => null),
+    ]);
+    const row: GroupNode = {
       group,
       path,
       depth,
-      memberCount: await memberCount(group.groupId),
-      childCount: children.length,
+      // Set below, once the subtree is counted; the row is pushed first to keep the order.
+      memberCount: 0,
+      directMemberCount: members?.length ?? 0,
+      childCount: children?.length ?? 0,
       manageable,
-    });
-    for (const child of children) {
-      await visit(child, [...path, group.name], depth + 1);
+    };
+    rows.push(row);
+    const users = new Set(members?.map(m => m.userId));
+    let complete = children !== null && members !== null;
+    for (const child of children ?? []) {
+      const sub = await visit(child, [...path, group.name], depth + 1);
+      for (const userId of sub.users) users.add(userId);
+      if (!sub.complete) complete = false;
     }
+    // A failed read in the subtree would undercount; show the direct count instead, as the
+    // rows outside a managed tree do.
+    row.memberCount = complete ? users.size : row.directMemberCount;
+    return {users, complete};
   };
   await visit(root, rootPath, 0);
   return rows;
@@ -142,7 +211,7 @@ export async function loadMyGroups(userId: string): Promise<MyGroups> {
       group,
       path: await ancestorNames(group, get),
       depth: 0,
-      memberCount: await memberCount(group.groupId),
+      ...(await rowCounts(group.groupId)),
       childCount: 0,
       manageable: false,
       myMembership: membership,
@@ -187,7 +256,7 @@ export async function loadManagedTree(
           group,
           path: await ancestorNames(group, get),
           depth: 0,
-          memberCount: await memberCount(group.groupId),
+          ...(await rowCounts(group.groupId)),
           childCount: 0,
           manageable: false,
           myMembership: memberships.find(m => m.groupId === group.groupId),
@@ -207,4 +276,44 @@ export async function loadManagedTree(
     manageable: true,
     memberships,
   };
+}
+
+/** Of `groupIds`, those the user leads directly or through an ancestor (MANAGER). */
+export async function manageableGroupIds(
+  userId: string,
+  groupIds: string[],
+): Promise<Set<string>> {
+  const leaderIds = new Set(
+    (await listMyMemberships(userId))
+      .filter(m => m.role === 'LEADER' && m.membershipStatus === 'ACTIVE')
+      .map(m => m.groupId),
+  );
+  const manageable = new Set<string>();
+  if (leaderIds.size === 0) return manageable;
+  const get = groupCache();
+  await Promise.all(
+    [...new Set(groupIds)].map(async groupId => {
+      if (await leadsGroupOrAncestor(groupId, leaderIds, get)) {
+        manageable.add(groupId);
+      }
+    }),
+  );
+  return manageable;
+}
+
+/** `groupId` or one of its ancestors is in `leaderIds`; a failed read counts as no. */
+async function leadsGroupOrAncestor(
+  groupId: string,
+  leaderIds: Set<string>,
+  get: (groupId: string) => Promise<S['PartGroup']>,
+): Promise<boolean> {
+  if (leaderIds.has(groupId)) return true;
+  let cursorId = groupId;
+  for (let i = 0; i < MAX_DEPTH; i++) {
+    const parentId = (await get(cursorId).catch(() => null))?.parentGroupId;
+    if (!parentId) return false;
+    if (leaderIds.has(parentId)) return true;
+    cursorId = parentId;
+  }
+  return false;
 }
