@@ -284,22 +284,24 @@ function Viewer({
             </View>
           </View>
           <View style={styles.actions}>
-            <Button label="PDF" onPress={() => setPdfOpen(true)} />
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="PDF로 내보내기"
+              onPress={() => setPdfOpen(true)}
+              style={({pressed}) => [
+                styles.iconButton,
+                pressed && styles.pressed,
+              ]}
+            >
+              <Icon name="export" />
+            </Pressable>
+            {/* Practice starts from the 연습 tab, not from the viewer. */}
             {canEdit ? (
               <Button
                 label="편집"
                 onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
               />
             ) : null}
-            <Button
-              label="연습하기"
-              variant="primary"
-              onPress={() =>
-                router.push(
-                  Routes.practiceSetup({scoreId: score.scoreId, partId}),
-                )
-              }
-            />
           </View>
         </View>
         <View style={styles.headerRow}>

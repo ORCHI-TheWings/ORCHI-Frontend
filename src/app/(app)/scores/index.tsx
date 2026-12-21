@@ -1,5 +1,11 @@
 import {router} from 'expo-router';
-import {Pressable, StyleSheet, View} from 'react-native';
+import {type ReactNode, useState} from 'react';
+import {
+  type LayoutChangeEvent,
+  Pressable,
+  StyleSheet,
+  View,
+} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
@@ -14,11 +20,7 @@ import {
   ScreenBody,
   ScreenHeader,
 } from '@/components/ui/layout';
-import {
-  LIST_THUMB_WIDTH,
-  ListRow,
-  RowIconButton,
-} from '@/components/ui/list-row';
+import {RowIconButton} from '@/components/ui/list-row';
 import {Routes} from '@/constants/routes';
 import {Colors, Radius, Spacing} from '@/constants/theme';
 import {manageableScoreGroups} from '@/data/editor';
@@ -31,8 +33,13 @@ import {
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay} from '@/lib/format';
 
+const CARD_MIN_WIDTH = 220;
+const CARD_GAP = Spacing.lg;
+
 /**
- * Score list (N5), in the same row format as the home score list. A score without an active
+ * Score list (N5) as a grid of cards: a preview of the first page, then the title and
+ * details. Practice starts from the 연습 tab, so cards carry no practice button. Thumbnails appear only on score screens so this list doesn't look like the
+ * practice and history lists. A score without an active
  * version (uploaded, not yet published) can be opened in the editor but not practiced.
  */
 async function loadScores(userId: string) {
@@ -65,6 +72,15 @@ export default function ScoresScreen() {
     () => manageableScoreGroups(user.userId, groupIds),
   );
   useReloadOnFocus(managed.reload);
+  const [gridWidth, setGridWidth] = useState(0);
+  // As many columns as fit at about 220px each; one on phones.
+  const columns = Math.max(
+    1,
+    Math.floor((gridWidth + CARD_GAP) / (CARD_MIN_WIDTH + CARD_GAP)),
+  );
+  const cardWidth = Math.floor(
+    (gridWidth - CARD_GAP * (columns - 1)) / columns,
+  );
 
   return (
     <>
@@ -81,6 +97,7 @@ export default function ScoresScreen() {
           ) : undefined
         }
       />
+
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
@@ -97,57 +114,113 @@ export default function ScoresScreen() {
             <UploadCard />
           ) : (
             <View>
-              {data.map(({score, active, firstPartId}) => (
-                <ListRow
-                  key={score.scoreId}
-                  onPress={() => router.push(Routes.scoreViewer(score.scoreId))}
-                  accessibilityLabel={`${score.title} 악보 보기`}
-                  thumbnail={
-                    <ScoreThumbnail
-                      versionId={active?.versionId}
-                      scorePartId={firstPartId}
-                      width={LIST_THUMB_WIDTH}
-                    />
-                  }
-                  title={score.title}
-                  badge={active ? undefined : <Chip label="배포 전" />}
-                  subtitle={`${score.group.name}${
-                    active
-                      ? ` · ${formatRelativeDay(active.createdAt)} 업데이트`
-                      : ''
-                  }`}
-                  actions={
-                    <>
-                      {!managed.loading && managed.data?.has(score.groupId) ? (
-                        <RowIconButton
-                          name="edit"
-                          label={`${score.title} 편집하기`}
-                          onPress={() =>
-                            router.push(Routes.scoreEditor(score.scoreId))
-                          }
-                        />
-                      ) : null}
-                      {active ? (
-                        <Button
-                          label="연습하기"
-                          variant="primary"
-                          accessibilityLabel={`${score.title} 연습하기`}
-                          onPress={() =>
-                            router.push(
-                              Routes.practiceSetup({scoreId: score.scoreId}),
-                            )
-                          }
-                        />
-                      ) : null}
-                    </>
-                  }
-                />
-              ))}
+              <View
+                style={styles.grid}
+                onLayout={(event: LayoutChangeEvent) =>
+                  setGridWidth(event.nativeEvent.layout.width)
+                }
+              >
+                {gridWidth > 0
+                  ? data.map(({score, active, firstPartId}) => (
+                      <ScoreCard
+                        key={score.scoreId}
+                        width={cardWidth}
+                        title={score.title}
+                        subtitle={`${score.group.name}${
+                          active
+                            ? ` · ${formatRelativeDay(active.createdAt)} 업데이트`
+                            : ''
+                        }`}
+                        thumbnail={
+                          <ScoreThumbnail
+                            versionId={active?.versionId}
+                            scorePartId={firstPartId}
+                            width={cardWidth}
+                            framed={false}
+                          />
+                        }
+                        published={Boolean(active)}
+                        editable={
+                          !managed.loading &&
+                          Boolean(managed.data?.has(score.groupId))
+                        }
+                        onOpen={() =>
+                          router.push(Routes.scoreViewer(score.scoreId))
+                        }
+                        onEdit={() =>
+                          router.push(Routes.scoreEditor(score.scoreId))
+                        }
+                      />
+                    ))
+                  : null}
+              </View>
             </View>
           )}
         </ScreenBody>
       )}
     </>
+  );
+}
+
+/** One score: preview on top, title and details below; tapping the card opens the viewer. */
+function ScoreCard({
+  width,
+  title,
+  subtitle,
+  thumbnail,
+  published,
+  editable,
+  onOpen,
+  onEdit,
+}: {
+  width: number;
+  title: string;
+  subtitle: string;
+  thumbnail: ReactNode;
+  published: boolean;
+  editable: boolean;
+  onOpen: () => void;
+  onEdit: () => void;
+}) {
+  return (
+    <View style={[styles.card, {width}]}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${title} 악보 보기`}
+        onPress={onOpen}
+        style={({pressed}) => pressed && styles.pressed}
+      >
+        {/* The top of the first page, cropped to a landscape strip. */}
+        <View
+          style={[
+            styles.preview,
+            {height: Math.min(Math.round(width * 0.62), 180)},
+          ]}
+        >
+          {thumbnail}
+        </View>
+        <View style={styles.cardText}>
+          <View style={styles.cardTitleRow}>
+            <AppText style={styles.cardTitle} numberOfLines={1}>
+              {title}
+            </AppText>
+            {published ? null : <Chip label="배포 전" />}
+          </View>
+          <AppText variant="caption" numberOfLines={1}>
+            {subtitle}
+          </AppText>
+        </View>
+      </Pressable>
+      {editable ? (
+        <View style={styles.editButton}>
+          <RowIconButton
+            name="edit"
+            label={`${title} 편집하기`}
+            onPress={onEdit}
+          />
+        </View>
+      ) : null}
+    </View>
   );
 }
 
@@ -178,6 +251,32 @@ function UploadCard() {
 }
 
 const styles = StyleSheet.create({
+  flex: {flex: 1},
+  grid: {flexDirection: 'row', flexWrap: 'wrap', gap: CARD_GAP},
+  card: {
+    borderWidth: 1.5,
+    borderColor: Colors.line,
+    borderRadius: Radius.xl,
+    overflow: 'hidden',
+    backgroundColor: Colors.background,
+  },
+  preview: {
+    overflow: 'hidden',
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
+  },
+  cardText: {gap: 2, padding: Spacing.lg, paddingTop: Spacing.md},
+  cardTitleRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  cardTitle: {flexShrink: 1, fontSize: 17, lineHeight: 24, fontWeight: '700'},
+  editButton: {
+    position: 'absolute',
+    top: Spacing.sm,
+    right: Spacing.sm,
+    borderRadius: 22,
+    backgroundColor: Colors.background,
+    borderWidth: 1,
+    borderColor: Colors.line,
+  },
   emptyArea: {
     flexGrow: 1,
     minHeight: 600,
