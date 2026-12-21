@@ -1,6 +1,6 @@
 /** Practice session, run, feedback, and report calls (mock or API, see src/data/scores.ts). */
 import {api, type Schemas} from '@/api/client';
-import {unwrap} from '@/api/errors';
+import {ApiError, unwrap} from '@/api/errors';
 import {USE_MOCKS} from '@/config';
 import * as mock from '@/mocks/api';
 
@@ -66,14 +66,23 @@ export async function listPracticeSessions(
   return page.content;
 }
 
-/** Hard-deletes one of my sessions with its runs, feedback and report (api-spec §5.15). */
+/**
+ * Hard-deletes one of my sessions with its runs, feedback and report (api-spec §5.15). A 404
+ * means it is already gone (deleted on another device, or an earlier try that did reach the
+ * server), which is what the user wanted.
+ */
 export async function deletePracticeSession(sessionId: string): Promise<void> {
-  if (USE_MOCKS) return mock.deletePracticeSession(sessionId);
-  await unwrap(
-    api.DELETE('/practice-sessions/{sessionId}', {
-      params: {path: {sessionId}},
-    }),
-  );
+  try {
+    if (USE_MOCKS) return await mock.deletePracticeSession(sessionId);
+    await unwrap(
+      api.DELETE('/practice-sessions/{sessionId}', {
+        params: {path: {sessionId}},
+      }),
+    );
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return;
+    throw error;
+  }
 }
 
 export function getPracticeReport(

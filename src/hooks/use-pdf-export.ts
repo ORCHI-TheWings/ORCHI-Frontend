@@ -27,6 +27,13 @@ export function usePdfExport(versionId: string) {
   const settle = useCallback((job: Schemas['ProcessingJob']) => {
     if (job.status === 'SUCCEEDED' && job.downloadUrl) {
       setState({phase: 'ready', url: job.downloadUrl});
+    } else if (job.status === 'SUCCEEDED') {
+      // Finished without a file address: polling has nothing more to wait for.
+      setState({
+        phase: 'failed',
+        message:
+          'PDF는 만들었지만 받을 주소를 받지 못했어요. 다시 시도해 주세요.',
+      });
     } else if (job.status === 'FAILED') {
       setState({
         phase: 'failed',
