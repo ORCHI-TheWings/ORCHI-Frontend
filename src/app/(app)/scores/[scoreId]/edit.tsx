@@ -554,7 +554,8 @@ function Editor({
             />
             <Button label="초안 저장" onPress={saveDraft} loading={saving} />
             <Button
-              label="배포"
+              // Someone practicing alone has nobody to publish to (see PublishDialog).
+              label={memberCount === 1 ? '적용' : '배포'}
               variant="primary"
               onPress={() => setPublishOpen(true)}
             />

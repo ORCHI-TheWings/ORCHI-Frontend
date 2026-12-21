@@ -19,6 +19,13 @@ type Stage = 'form' | 'announceFailed' | 'done';
 
 /**
  * "변경사항 배포" (S7). Decision #22: the target is always the score's group, shown by name.
+ *
+ * A group whose only member is me is someone practicing alone: there is nobody to share
+ * with, so the same publish call is shown as "적용" (apply my edits to my score), without
+ * the target, the members note and the announcement.
+ * TODO(needs confirmation: api-spec §5.2 PartGroup): the API has no personal/ensemble
+ * kind, so "alone" is read from the member count. A new ensemble with no members yet also
+ * reads as alone; it has nobody to share with either.
  */
 export function PublishDialog({
   visible,
@@ -39,7 +46,8 @@ export function PublishDialog({
   changes: string[];
   onPublished: () => void;
 }) {
-  const [sendNotice, setSendNotice] = useState(true);
+  const solo = memberCount === 1;
+  const [sendNotice, setSendNotice] = useState(!solo);
   const [notice, setNotice] = useState(
     changes[0] ? `${changes[0]} 지시를 확인해 주세요` : '악보가 업데이트됐어요',
   );
@@ -101,7 +109,7 @@ export function PublishDialog({
     return (
       <Dialog
         visible={visible}
-        title="배포했어요"
+        title={solo ? '적용했어요' : '배포했어요'}
         onClose={onPublished}
         footer={
           <Button
@@ -112,8 +120,9 @@ export function PublishDialog({
         }
       >
         <AppText>
-          {groupName} 구성원에게 새 악보가 적용돼요. 연습 중인 단원은 연습을
-          마친 뒤 적용돼요.
+          {solo
+            ? '이제 연습할 때 바뀐 악보로 연습해요.'
+            : `${groupName} 구성원에게 새 악보가 적용돼요. 연습 중인 단원은 연습을 마친 뒤 적용돼요.`}
         </AppText>
       </Dialog>
     );
@@ -122,7 +131,7 @@ export function PublishDialog({
   return (
     <Dialog
       visible={visible}
-      title="변경사항 배포"
+      title={solo ? '편집한 내용 적용' : '변경사항 배포'}
       onClose={stage === 'announceFailed' ? onPublished : onClose}
       footer={
         stage === 'announceFailed' ? (
@@ -139,7 +148,7 @@ export function PublishDialog({
           <>
             <Button label="취소" onPress={onClose} disabled={submitting} />
             <Button
-              label="배포하기"
+              label={solo ? '적용하기' : '배포하기'}
               variant="primary"
               onPress={publish}
               loading={submitting}
@@ -151,17 +160,21 @@ export function PublishDialog({
     >
       {recognizing ? (
         <AppText variant="bodyBold">
-          악보를 아직 읽는 중이라 배포할 수 없어요. 인식이 끝난 뒤 다시 열어
-          주세요.
+          악보를 아직 읽는 중이라 {solo ? '적용' : '배포'}할 수 없어요. 인식이
+          끝난 뒤 다시 열어 주세요.
         </AppText>
       ) : null}
-      <View style={styles.section}>
-        <AppText variant="bodyBold">배포 대상</AppText>
-        <AppText>
-          {groupName}
-          {memberCount !== null ? ` (${memberCount}명)` : ''}
-        </AppText>
-      </View>
+      {solo ? (
+        <AppText>편집한 내용을 내 악보에 적용할까요?</AppText>
+      ) : (
+        <View style={styles.section}>
+          <AppText variant="bodyBold">배포 대상</AppText>
+          <AppText>
+            {groupName}
+            {memberCount !== null ? ` (${memberCount}명)` : ''}
+          </AppText>
+        </View>
+      )}
 
       <View style={styles.section}>
         <AppText variant="bodyBold">포함되는 변경</AppText>
@@ -174,13 +187,15 @@ export function PublishDialog({
         )}
       </View>
 
-      <View style={styles.info}>
-        <AppText variant="caption">
-          연습 중인 단원에게는 연습 종료 후 적용됩니다
-        </AppText>
-      </View>
+      {solo ? null : (
+        <View style={styles.info}>
+          <AppText variant="caption">
+            연습 중인 단원에게는 연습 종료 후 적용됩니다
+          </AppText>
+        </View>
+      )}
 
-      <View style={styles.section}>
+      <View style={[styles.section, solo && styles.hidden]}>
         <Checkbox
           checked={sendNotice}
           onChange={setSendNotice}
@@ -200,6 +215,7 @@ export function PublishDialog({
 
 const styles = StyleSheet.create({
   section: {gap: Spacing.sm},
+  hidden: {display: 'none'},
   info: {
     padding: Spacing.md,
     backgroundColor: Colors.surface,
