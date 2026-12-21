@@ -54,16 +54,29 @@ export function getPracticeSession(
   );
 }
 
+/**
+ * My practice sessions, without the ones that were never played: leaving the practice screen
+ * before the count-in ended still makes a session (0 seconds, no runs), and those only clutter
+ * the history (#40). The practice-time stats come from their own endpoint, so nothing is lost.
+ */
 export async function listPracticeSessions(
   userId: string,
 ): Promise<S['PracticeSession'][]> {
-  if (USE_MOCKS) return (await mock.listUserPracticeSessions()).content;
-  const page = await unwrap(
-    api.GET('/users/{userId}/practice-sessions', {
-      params: {path: {userId}, query: {page: 0, size: 50}},
-    }),
-  );
-  return page.content;
+  const sessions = USE_MOCKS
+    ? (await mock.listUserPracticeSessions()).content
+    : (
+        await unwrap(
+          api.GET('/users/{userId}/practice-sessions', {
+            params: {path: {userId}, query: {page: 0, size: 50}},
+          }),
+        )
+      ).content;
+  return sessions.filter(wasPlayed);
+}
+
+/** A session with practice time recorded, i.e. at least one run was played. */
+export function wasPlayed(session: S['PracticeSession']): boolean {
+  return session.creditedSeconds > 0;
 }
 
 /**
