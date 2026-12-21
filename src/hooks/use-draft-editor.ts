@@ -265,6 +265,21 @@ export function useDraftEditor(initial: {
       apply({kind: 'correctElement', label, before, patch}),
     setExcluded: (label: string, measureId: string, excluded: boolean) =>
       apply({kind: 'setExcluded', label, measureId, excluded}),
+    /**
+     * Accepts notes as recognized (they become CORRECTED), all in one undo step. Undo sends
+     * the same values again, so the notes stay checked: only the recognizer marks UNCERTAIN.
+     */
+    confirmMany: (label: string, notes: Element[]) =>
+      apply({
+        kind: 'batch',
+        label,
+        ops: notes.map((before): Op => ({
+          kind: 'correctElement',
+          label,
+          before,
+          patch: {valuePayload: before.valuePayload, duration: before.duration},
+        })),
+      }),
     removeMany: (
       label: string,
       items: {annotations: Annotation[]; elements: Element[]},

@@ -1,5 +1,12 @@
 import {router, useLocalSearchParams} from 'expo-router';
-import {useEffect, useMemo, useRef, useState, type ComponentRef} from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
 import {
   Animated,
   type LayoutChangeEvent,
@@ -37,12 +44,7 @@ import {
   SwitchToggle,
 } from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
-import {
-  EmptyView,
-  ErrorView,
-  LoadingView,
-  ScreenHeader,
-} from '@/components/ui/layout';
+import {ErrorView, LoadingView, ScreenHeader} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
@@ -238,13 +240,13 @@ function EditorGate({
     <View style={styles.root}>
       <ScreenHeader title={title} onBack={back} />
       {entry.kind === 'othersDraft' ? (
-        <EmptyView
+        <GateMessage
           title="다른 관리자가 편집 중이에요"
           body="한 악보에는 초안이 하나만 열려요. 그 초안이 배포되거나 버려진 뒤에 편집할 수 있어요."
           action={<Button label="돌아가기" onPress={back} />}
         />
       ) : (
-        <EmptyView
+        <GateMessage
           title="악보를 편집할까요?"
           body="편집을 시작하면 지금 악보를 바탕으로 초안이 만들어져요. 배포하기 전까지 구성원에게는 바뀐 내용이 보이지 않아요."
           action={
@@ -263,6 +265,31 @@ function EditorGate({
           }
         />
       )}
+    </View>
+  );
+}
+
+/** The gate's question, centered on the empty editor screen. */
+function GateMessage({
+  title,
+  body,
+  action,
+}: {
+  title: string;
+  body: string;
+  action: ReactNode;
+}) {
+  return (
+    <View style={styles.gate}>
+      <View style={styles.gateBox}>
+        <AppText variant="heading" style={styles.gateText}>
+          {title}
+        </AppText>
+        <AppText variant="caption" style={styles.gateText}>
+          {body}
+        </AppText>
+        <View style={styles.gateAction}>{action}</View>
+      </View>
     </View>
   );
 }
@@ -315,6 +342,7 @@ function Editor({
   const [zoom, setZoom] = useState(1);
   // The measure whose recognized notes are being checked (인식 확인 tool).
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const [confirmAllOpen, setConfirmAllOpen] = useState(false);
 
   // Notes the recognizer was unsure of carry a "?" until checked (READ-008).
   const uncertainMarks = useMemo(() => {
@@ -589,18 +617,6 @@ function Editor({
             onChange={onPartChange}
           />
           <View style={styles.headerRight}>
-            {uncertainCount > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setTool('correct')}
-                hitSlop={8}
-                style={styles.uncertainHit}
-              >
-                <AppText style={styles.uncertain}>
-                  인식이 불확실한 음표 {uncertainCount}개 · 확인하기
-                </AppText>
-              </Pressable>
-            ) : null}
             <SwitchToggle
               label="필기 보기"
               value={showNotes}
@@ -609,6 +625,33 @@ function Editor({
           </View>
         </View>
       </View>
+
+      {uncertainCount > 0 ? (
+        <View style={styles.uncertainBar} accessibilityLiveRegion="polite">
+          <AppText style={[styles.uncertain, styles.flex]}>
+            이 파트에 인식이 불확실한 음표가 {uncertainCount}개 있어요. 악보의 ?
+            표시를 확인해 주세요.
+          </AppText>
+          <Button
+            label="하나씩 확인"
+            size="sm"
+            disabled={editor.busy}
+            onPress={() => {
+              setTool('correct');
+              const first = editor.elements.find(
+                e => e.recognitionStatus === 'UNCERTAIN',
+              );
+              if (first) setCorrecting(first.measureId);
+            }}
+          />
+          <Button
+            label="모두 맞아요"
+            size="sm"
+            disabled={editor.busy}
+            onPress={() => setConfirmAllOpen(true)}
+          />
+        </View>
+      ) : null}
 
       <View
         style={styles.canvas}
@@ -782,6 +825,21 @@ function Editor({
           : null}
       </View>
 
+      {confirmAllOpen ? (
+        <ConfirmDialog
+          title={`불확실한 음표 ${uncertainCount}개를 모두 맞다고 할까요?`}
+          body="인식된 음높이와 길이를 그대로 두고 확인한 것으로 표시해요. 틀린 음표가 있으면 '하나씩 확인'으로 먼저 고쳐 주세요."
+          confirmLabel="모두 맞아요"
+          onClose={() => setConfirmAllOpen(false)}
+          onConfirm={async () => {
+            await editor.confirmMany(
+              `불확실한 음표 ${uncertainCount}개 인식 확인`,
+              editor.elements.filter(e => e.recognitionStatus === 'UNCERTAIN'),
+            );
+            setConfirmAllOpen(false);
+          }}
+        />
+      ) : null}
       {discardOpen ? (
         <ConfirmDialog
           title="이 초안을 버릴까요?"
@@ -896,6 +954,15 @@ function IconButton({
 }
 
 const styles = StyleSheet.create({
+  gate: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: Spacing.xl,
+  },
+  gateBox: {maxWidth: 440, alignItems: 'center', gap: Spacing.sm},
+  gateText: {textAlign: 'center'},
+  gateAction: {marginTop: Spacing.md},
   gateActions: {alignItems: 'center', gap: Spacing.sm},
   gateError: {fontWeight: '700', textAlign: 'center'},
   root: {flex: 1, backgroundColor: Colors.background},
@@ -920,12 +987,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: Spacing.lg,
   },
-  uncertainHit: {minHeight: 44, justifyContent: 'center'},
+  uncertainBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.sm,
+    backgroundColor: '#FFF6DC',
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.line,
+  },
   uncertain: {
     fontSize: 14,
     fontWeight: '700',
     color: JudgmentColors.uncertain,
-    textDecorationLine: 'underline',
   },
   titleRow: {
     flexDirection: 'row',
