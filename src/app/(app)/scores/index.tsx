@@ -1,10 +1,12 @@
 import {router} from 'expo-router';
-import {View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
+import {Icon} from '@/components/ui/icon';
+import {AppText} from '@/components/ui/text';
 import {Chip} from '@/components/ui/controls';
 import {
   EmptyView,
@@ -19,6 +21,7 @@ import {
   RowIconButton,
 } from '@/components/ui/list-row';
 import {Routes} from '@/constants/routes';
+import {Colors, Radius, Spacing} from '@/constants/theme';
 import {manageableScoreGroups} from '@/data/editor';
 import {
   getActiveVersion,
@@ -66,16 +69,7 @@ export default function ScoresScreen() {
 
   return (
     <>
-      <ScreenHeader
-        title="악보"
-        right={
-          <Button
-            label="악보 올리기"
-            variant="primary"
-            onPress={() => router.push(Routes.scoreUpload)}
-          />
-        }
-      />
+      <ScreenHeader title="악보" />
       {loading ? (
         <LoadingView />
       ) : error || !data ? (
@@ -91,15 +85,19 @@ export default function ScoresScreen() {
           {data.length === 0 ? (
             <EmptyView
               title="아직 악보가 없어요"
+              body="악보 사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게 만들어요."
               action={
                 <Button
                   label="악보 올리기"
+                  variant="primary"
+                  size="lg"
                   onPress={() => router.push(Routes.scoreUpload)}
                 />
               }
             />
           ) : (
             <View>
+              <UploadCard />
               {data.map(({score, active, firstPartId}) => (
                 <ListRow
                   key={score.scoreId}
@@ -153,3 +151,56 @@ export default function ScoresScreen() {
     </>
   );
 }
+
+/**
+ * Uploading is the first thing a new user does, so it leads the list as a wide card instead
+ * of a small header button (#36).
+ */
+function UploadCard() {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="악보 올리기"
+      onPress={() => router.push(Routes.scoreUpload)}
+      style={({pressed}) => [styles.upload, pressed && styles.pressed]}
+    >
+      <View style={styles.uploadIcon}>
+        <Icon name="plus" size={24} color={Colors.onPrimary} />
+      </View>
+      <View style={styles.uploadText}>
+        <AppText style={styles.uploadTitle}>악보 올리기</AppText>
+        <AppText variant="caption">
+          사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게 만들어요
+        </AppText>
+      </View>
+      <Icon name="next" size={20} color={Colors.textSecondary} />
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  upload: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.md,
+    minHeight: 72,
+    padding: Spacing.lg,
+    marginBottom: Spacing.lg,
+    borderRadius: Radius.lg,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.background,
+  },
+  pressed: {opacity: 0.7},
+  uploadIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+  },
+  uploadText: {flex: 1, gap: 2},
+  uploadTitle: {fontSize: 17, lineHeight: 24, fontWeight: '700'},
+});
