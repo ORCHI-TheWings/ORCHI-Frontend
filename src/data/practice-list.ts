@@ -53,11 +53,15 @@ function accompanimentIdsOf(snapshot: Record<string, unknown>): string[] {
  * "내 연습": past sessions grouped by their settings (score version, part, range, tempo,
  * accompaniment), newest first. The API stores settings only as session snapshots, so a
  * practice is "edited" by starting a new session from them.
+ * Only the newest `limit` settings are read, since each needs its score's notation. A
+ * setting whose score cannot be read is left out instead of failing the whole list; the
+ * list fails only when none can be read.
  * TODO(needs confirmation: api-spec §5.C): there is no saved practice preset resource;
  * this list is built from the practice history.
  */
 export async function loadPracticeList(
   userId: string,
+  limit: number,
 ): Promise<PracticeListItem[]> {
   const sessions = [...(await listPlayedSessions(userId))].sort((a, b) =>
     b.startedAt.localeCompare(a.startedAt),
@@ -75,9 +79,17 @@ export async function loadPracticeList(
   }
 
   const caches = newCaches();
-  return Promise.all(
-    [...groups.values()].map(group => describeGroup(group, caches)),
+  const results = await Promise.allSettled(
+    [...groups.values()]
+      .slice(0, limit)
+      .map(group => describeGroup(group, caches)),
   );
+  const items = results.flatMap(r =>
+    r.status === 'fulfilled' ? [r.value] : [],
+  );
+  const failed = results.find(r => r.status === 'rejected');
+  if (items.length === 0 && failed) throw failed.reason;
+  return items;
 }
 
 function newCaches() {

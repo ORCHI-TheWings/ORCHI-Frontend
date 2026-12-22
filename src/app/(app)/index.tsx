@@ -4,7 +4,10 @@ import {Pressable, StyleSheet, View} from 'react-native';
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {ContinueCards} from '@/components/practice/continue-cards';
+import {
+  CONTINUE_CARD_COUNT,
+  ContinueCards,
+} from '@/components/practice/continue-cards';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
 import {Chip, ErrorText} from '@/components/ui/controls';
@@ -165,7 +168,7 @@ export default function HomeScreen() {
   );
   // Same cards as the practice tab's "이어서 연습": tap to start again as before.
   const recent = useAsync(`practice-list|${user.userId}`, () =>
-    loadPracticeList(user.userId),
+    loadPracticeList(user.userId, CONTINUE_CARD_COUNT),
   );
   const {startAgain, startingKey, startError} = useStartAgain();
   useReloadOnFocus(stats.reload);

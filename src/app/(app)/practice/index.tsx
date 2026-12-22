@@ -4,7 +4,10 @@ import {StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {ContinueCards} from '@/components/practice/continue-cards';
+import {
+  CONTINUE_CARD_COUNT,
+  ContinueCards,
+} from '@/components/practice/continue-cards';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Chip, ErrorText} from '@/components/ui/controls';
@@ -45,7 +48,7 @@ export default function PracticeScreen() {
     () => loadHistory(user.userId),
   );
   const practices = useAsync(`practice-list|${user.userId}`, () =>
-    loadPracticeList(user.userId),
+    loadPracticeList(user.userId, CONTINUE_CARD_COUNT),
   );
   const reloadPractices = practices.reload;
   useReloadOnFocus(
