@@ -1,21 +1,18 @@
 import {router, useLocalSearchParams} from 'expo-router';
-import {useEffect, useMemo, useState} from 'react';
+import {useMemo, useState} from 'react';
 import {
-  Animated,
   type LayoutChangeEvent,
   Pressable,
   ScrollView,
   StyleSheet,
   View,
 } from 'react-native';
-import {GestureDetector, usePinchGesture} from 'react-native-gesture-handler';
 
 import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {OriginalPages} from '@/components/score/original-pages';
-import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
+import {ScoreScroll} from '@/components/score/score-scroll';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
 import {PartTabs, SwitchToggle} from '@/components/ui/controls';
@@ -28,12 +25,7 @@ import {
 } from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {
-  Colors,
-  Radius,
-  Spacing,
-  WIDE_LAYOUT_MIN_WIDTH,
-} from '@/constants/theme';
+import {Colors, Radius, Spacing} from '@/constants/theme';
 import {listAnnotations, manageableScoreGroups} from '@/data/editor';
 import {
   getActiveVersion,
@@ -51,11 +43,6 @@ import {
   type Stroke,
 } from '@/score/annotations';
 import {symbolOf, type DynamicSymbol} from '@/score/notation';
-
-const ZOOM_MIN = 0.5;
-const ZOOM_MAX = 4;
-const clampZoom = (value: number) =>
-  Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
 
 async function loadViewer(scoreId: string) {
   const [score, version, parts] = await Promise.all([
@@ -198,19 +185,6 @@ function Viewer({
   );
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [canvasHeight, setCanvasHeight] = useState(0);
-  const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
-  const [zoom, setZoom] = useState(1);
-  const [pinchScale] = useState(() => new Animated.Value(1));
-
-  const wideCanvas = canvasWidth >= WIDE_LAYOUT_MIN_WIDTH - 120;
-  const layout = useMemo(
-    () =>
-      layoutScore(measures, elements, {
-        perSystem: wideCanvas ? 4 : 2,
-        systemsPerPage: 8,
-      }),
-    [measures, elements, wideCanvas],
-  );
   const partMeasureIds = useMemo(
     () => new Set(measures.map(m => m.measureId)),
     [measures],
@@ -242,19 +216,6 @@ function Viewer({
   );
 
   const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);
-  const pageWidth = fitWidth * zoom;
-  const gap = (wideCanvas ? 7 : 5) * zoom;
-
-  const pinch = usePinchGesture({
-    runOnJS: true,
-    onUpdate: event => {
-      pinchScale.setValue(clampZoom(zoom * event.scale) / zoom);
-    },
-    onDeactivate: event => {
-      setZoom(clampZoom(zoom * event.scale));
-    },
-    onFinalize: () => pinchScale.setValue(1),
-  });
 
   return (
     <View style={styles.root}>
@@ -368,72 +329,13 @@ function Viewer({
             body="악보 읽기가 끝나면 여기에 보여요."
           />
         ) : (
-          <GestureDetector gesture={pinch}>
-            <ScrollView style={styles.flex}>
-              <ScrollView
-                horizontal
-                contentContainerStyle={[
-                  styles.canvasContent,
-                  {minWidth: canvasWidth},
-                ]}
-              >
-                <Animated.View
-                  style={[styles.pages, {transform: [{scale: pinchScale}]}]}
-                >
-                  {canvasWidth > 0
-                    ? layout.pages.map((systems, pageIndex) => (
-                        <View
-                          key={systems[0]?.[0]?.measure.measureId ?? pageIndex}
-                          // Overlap the previous page's bottom padding so the seam is
-                          // as tall as one page padding, not two.
-                          style={
-                            pageIndex > 0
-                              ? {marginTop: -Math.max(12, pageWidth * 0.05)}
-                              : undefined
-                          }
-                          onLayout={(event: LayoutChangeEvent) => {
-                            const height = event.nativeEvent.layout.height;
-                            setPageHeights(prev =>
-                              prev[pageIndex] === height
-                                ? prev
-                                : {...prev, [pageIndex]: height},
-                            );
-                          }}
-                        >
-                          <ScorePage
-                            tempo={pageIndex === 0 ? tempoText(elements) : null}
-                            systems={systems}
-                            width={pageWidth}
-                            gap={gap}
-                            seamless
-                            marks={marks}
-                          />
-                          {showNotes && pageHeights[pageIndex] ? (
-                            <StrokeLayer
-                              width={pageWidth}
-                              height={pageHeights[pageIndex]}
-                              strokes={strokes.filter(
-                                s => s.page === pageIndex,
-                              )}
-                              drawTool={null}
-                              onStrokeEnd={() => {}}
-                            />
-                          ) : null}
-                        </View>
-                      ))
-                    : null}
-                </Animated.View>
-              </ScrollView>
-            </ScrollView>
-          </GestureDetector>
-        )}
-        {mode === 'score' ? (
-          <ZoomBadge
-            zoom={zoom}
-            pinchScale={pinchScale}
-            onReset={() => setZoom(1)}
+          <ScoreScroll
+            measures={measures}
+            elements={elements}
+            marks={marks}
+            strokes={showNotes ? strokes : undefined}
           />
-        ) : null}
+        )}
       </View>
       <PdfExportDialog
         visible={pdfOpen}
@@ -442,41 +344,6 @@ function Viewer({
         version={version}
       />
     </View>
-  );
-}
-
-/** "150%" while pinching; when zoomed, tapping it goes back to fit width. */
-function ZoomBadge({
-  zoom,
-  pinchScale,
-  onReset,
-}: {
-  zoom: number;
-  pinchScale: Animated.Value;
-  onReset: () => void;
-}) {
-  const [live, setLive] = useState<number | null>(null);
-  useEffect(() => {
-    const id = pinchScale.addListener(({value}) =>
-      setLive(value === 1 ? null : value),
-    );
-    return () => pinchScale.removeListener(id);
-  }, [pinchScale]);
-  const percent = Math.round(zoom * (live ?? 1) * 100);
-  if (live === null && zoom === 1) return null;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`확대 ${percent}%, 눌러서 화면 폭에 맞추기`}
-      disabled={live !== null}
-      onPress={onReset}
-      style={styles.zoomBadge}
-    >
-      <AppText style={styles.zoomText}>{percent}%</AppText>
-      {live === null ? (
-        <AppText style={styles.zoomHint}>· 폭 맞춤</AppText>
-      ) : null}
-    </Pressable>
   );
 }
 
@@ -516,17 +383,6 @@ const styles = StyleSheet.create({
   },
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
   canvasContent: {padding: Spacing.xl, justifyContent: 'center'},
-  pages: {
-    alignItems: 'center',
-    transformOrigin: 'top',
-    backgroundColor: Colors.background,
-    borderRadius: 4,
-    shadowColor: '#000000',
-    shadowOpacity: 0.12,
-    shadowRadius: 3,
-    shadowOffset: {width: 0, height: 1},
-    elevation: 2,
-  },
   iconButton: {
     width: 44,
     height: 44,
@@ -535,23 +391,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pressed: {opacity: 0.7},
-  zoomBadge: {
-    position: 'absolute',
-    right: Spacing.lg,
-    bottom: Spacing.lg,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: Radius.pill,
-    backgroundColor: 'rgba(17,17,17,0.82)',
-  },
-  zoomText: {
-    color: Colors.onPrimary,
-    fontSize: 15,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  zoomHint: {color: Colors.onPrimary, fontSize: 13},
 });
