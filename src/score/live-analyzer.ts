@@ -50,9 +50,18 @@ export const EXIT_TOLERANCE_MS = 150;
 /** A rest at least this long (beats) after a note makes its end an exit. */
 export const EXIT_MIN_REST_BEATS = 1;
 /**
- * Level change a p↔f mark needs, and a crescendo/decrescendo needs over its span. Other pairs
- * of levels need this in proportion to how many levels apart they are (p and f are 3 apart).
- * sf, sfz, fz and the drop inside fp need the p↔f change.
+ * Level change a p↔f mark needs, and a crescendo/decrescendo needs over its span.
+ *
+ * Dynamics are judged by a fixed rule on the microphone level, not by a trained model, and
+ * the rule cannot tell how loud a level is in itself (it never says "this was ppp"). It only
+ * checks that the level moved the way the mark asks.
+ * - Kept from the first p/f judgment: comparing the two beats before and after the mark,
+ *   4 dB between p and f, 2 dB over a hairpin, and no verdict for a mark with no level
+ *   before it.
+ * - Added with the other levels, chosen arbitrarily and not measured on real playing: pairs of
+ *   levels need the p↔f change in proportion to how many levels apart they are (p and f are
+ *   3 apart, so one level is about 1.3 dB); sf, sfz and fz need the marked beat to be 4 dB
+ *   above the two beats before it; fp needs a 4 dB drop after the first half beat.
  */
 export const DYNAMIC_CHANGE_DB = 4;
 export const HAIRPIN_CHANGE_DB = 2;
