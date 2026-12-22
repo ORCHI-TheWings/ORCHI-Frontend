@@ -2,9 +2,9 @@ import {router, useFocusEffect} from 'expo-router';
 import {useCallback, useMemo, useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
+import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Chip} from '@/components/ui/controls';
@@ -16,37 +16,93 @@ import {
   ScreenBody,
   ScreenHeader,
 } from '@/components/ui/layout';
-import {LIST_THUMB_WIDTH, ListRow} from '@/components/ui/list-row';
+import {ListRow} from '@/components/ui/list-row';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
 import {deletePracticeSession, listPracticeSessions} from '@/data/practice';
-import {getScore, getScorePart, getVersion} from '@/data/scores';
+import {
+  getScore,
+  getScorePart,
+  getVersion,
+  loadPartNotation,
+} from '@/data/scores';
+import {parseRangeSnapshot} from '@/data/snapshots';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatDuration, formatRelativeDay} from '@/lib/format';
 
 /**
- * Practice history list (N6), newest first and grouped by day. Each row opens its result.
+ * Practice history list (N6), newest first and grouped by day, laid out like an agenda: the
+ * start time in a column on the left, the score with part · range · tempo in the middle, and
+ * how long on the right. No thumbnail, so it doesn't look like the score list. Each row
+ * opens its result.
+ * TODO(needs confirmation: api-spec §5.C): sessions carry no result summary, so scores
+ * (음정 92% …) are not shown here; reading every report would be one call per row.
  * "선택" switches to selection mode (check circles, select all, delete the selected), the
  * same pattern as the system Photos and Mail apps.
  * TODO(needs confirmation: plan.md 1.2 N6): no mockup for the history list yet.
  */
 async function loadHistory(userId: string) {
   const sessions = await listPracticeSessions(userId);
-  // Sessions only carry ids, so each row looks up its score and part.
+  const versions = new Map<string, Promise<Schemas['ScoreVersion']>>();
+  const scores = new Map<string, Promise<Schemas['Score']>>();
+  const parts = new Map<string, Promise<Schemas['ScorePart']>>();
+  const notations = new Map<string, ReturnType<typeof loadPartNotation>>();
+  const once = <T,>(
+    map: Map<string, Promise<T>>,
+    key: string,
+    load: () => Promise<T>,
+  ) => {
+    let value = map.get(key);
+    if (!value) {
+      value = load();
+      map.set(key, value);
+    }
+    return value;
+  };
+  // Sessions only carry ids, so each row looks up its score, part and measure numbers
+  // (shared between sessions of the same score and part).
   const rows = await Promise.all(
     sessions.map(async session => {
-      const version = await getVersion(session.versionId);
-      const [score, part] = await Promise.all([
-        getScore(version.scoreId),
-        getScorePart(session.scorePartId),
+      const version = await once(versions, session.versionId, () =>
+        getVersion(session.versionId),
+      );
+      const [score, part, rangeLabel] = await Promise.all([
+        once(scores, version.scoreId, () => getScore(version.scoreId)),
+        once(parts, session.scorePartId, () =>
+          getScorePart(session.scorePartId),
+        ),
+        rangeLabelOf(session, () =>
+          once(notations, `${session.versionId}|${session.scorePartId}`, () =>
+            loadPartNotation(session.versionId, session.scorePartId),
+          ),
+        ),
       ]);
-      return {session, score, part};
+      return {session, score, part, rangeLabel};
     }),
   );
   return rows.sort((a, b) =>
     b.session.startedAt.localeCompare(a.session.startedAt),
   );
+}
+
+/** "전체", "9–48마디", "B 17–32마디"; null when the range can't be read. */
+async function rangeLabelOf(
+  session: Schemas['PracticeSession'],
+  notation: () => ReturnType<typeof loadPartNotation>,
+): Promise<string | null> {
+  const range = parseRangeSnapshot(session.rangeSnapshot);
+  if (!range) return null;
+  if (range.mode === 'ALL') return '전체';
+  const {measures} = await notation().catch(() => ({measures: []}));
+  const number = (id: string) =>
+    measures.find(m => m.measureId === id)?.displayNumber;
+  const start = number(range.startMeasureId);
+  const end = number(range.endMeasureId);
+  const span = start && end ? `${start}–${end}마디` : '';
+  const label =
+    range.mode === 'LETTER' ? `${range.letter ?? ''} ${span}`.trim() : span;
+  return label || null;
 }
 
 type HistoryRow = Awaited<ReturnType<typeof loadHistory>>[number];
@@ -175,15 +231,15 @@ export default function HistoryScreen() {
           {days.map(day => (
             <View key={day.label}>
               <AppText style={styles.dayLabel}>{day.label}</AppText>
-              {day.rows.map(({session, score, part}) => (
+              {day.rows.map(({session, score, part, rangeLabel}) => (
                 <ListRow
                   key={session.sessionId}
-                  thumbnail={
-                    <ScoreThumbnail
-                      versionId={session.versionId}
-                      scorePartId={session.scorePartId}
-                      width={LIST_THUMB_WIDTH}
-                    />
+                  // Agenda layout: the time in a fixed column on the left, the score in
+                  // the middle, how long on the right; reads as a log, not a score list.
+                  leading={
+                    <AppText style={styles.time}>
+                      {timeOf(session.startedAt)}
+                    </AppText>
                   }
                   title={score.title}
                   badge={
@@ -191,10 +247,9 @@ export default function HistoryScreen() {
                       <Chip label="중단됨" />
                     ) : undefined
                   }
-                  subtitle={`${part.partName} · ♩=${session.bpm}`}
-                  meta={`${timeOf(session.startedAt)} · ${formatDuration(
-                    session.creditedSeconds,
-                  )} 연습`}
+                  subtitle={[part.partName, rangeLabel, `♩${session.bpm}`]
+                    .filter(Boolean)
+                    .join(' · ')}
                   accessibilityLabel={`${day.label} ${timeOf(session.startedAt)} ${score.title} ${part.partName}`}
                   selected={
                     selecting ? selected.has(session.sessionId) : undefined
@@ -204,14 +259,19 @@ export default function HistoryScreen() {
                       ? toggle(session.sessionId)
                       : router.push(Routes.practiceResult(session.sessionId))
                   }
-                  actions={
-                    selecting ? undefined : (
-                      <Icon
-                        name="next"
-                        size={20}
-                        color={Colors.textSecondary}
-                      />
-                    )
+                  trailing={
+                    <View style={styles.trailing}>
+                      <AppText style={styles.duration}>
+                        {formatDuration(session.creditedSeconds)}
+                      </AppText>
+                      {selecting ? null : (
+                        <Icon
+                          name="next"
+                          size={20}
+                          color={Colors.textSecondary}
+                        />
+                      )}
+                    </View>
                   }
                 />
               ))}
@@ -252,6 +312,14 @@ export default function HistoryScreen() {
 }
 
 const styles = StyleSheet.create({
+  time: {
+    width: 52,
+    fontSize: 16,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  trailing: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  duration: {fontSize: 17, fontWeight: '700', fontVariant: ['tabular-nums']},
   dayLabel: {
     marginTop: Spacing.lg,
     marginBottom: Spacing.xs,

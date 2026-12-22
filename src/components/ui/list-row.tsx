@@ -16,6 +16,7 @@ export function ListRow({
   badge,
   subtitle,
   meta,
+  trailing,
   actions,
   indent = 0,
   onPress,
@@ -30,10 +31,13 @@ export function ListRow({
   subtitle?: ReactNode;
   /** Second, quieter caption line. */
   meta?: ReactNode;
+  /** Shown at the right end inside the touch target, e.g. a duration and a chevron. */
+  trailing?: ReactNode;
+  /** Separate buttons after the touch target. */
   actions?: ReactNode;
   /** Nesting level, for sub-groups. */
   indent?: number;
-  /** Opens the item (the thumbnail and text area are the touch target). */
+  /** Opens the item (everything but `actions` is the touch target). */
   onPress?: () => void;
   accessibilityLabel?: string;
   /** Selection mode: a check circle before the thumbnail. Undefined outside the mode. */
@@ -68,6 +72,7 @@ export function ListRow({
           </AppText>
         ) : null}
       </View>
+      {trailing}
     </>
   );
   return (
