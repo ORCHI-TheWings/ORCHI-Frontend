@@ -120,14 +120,39 @@ async function loadAnnouncements(userId: string) {
     .map(a => ({...a, groupName: names.get(a.groupId) ?? '그룹'}));
 }
 
-/** Monday of the current week, as an API date. */
-function weekStartLocalDate(): string {
+/** The days of the current week up to today, Monday first, as API dates. */
+function weekDaysSoFar(): string[] {
   // TODO(needs confirmation: api-spec §5.C 연습시간 통계): the week is assumed to start on
   // Monday in the device time zone.
-  const date = new Date();
-  const offset = (date.getDay() + 6) % 7;
-  date.setDate(date.getDate() - offset);
-  return localDate(date);
+  const today = new Date();
+  const offset = (today.getDay() + 6) % 7;
+  return Array.from({length: offset + 1}, (_, i) => {
+    const day = new Date(today);
+    day.setDate(today.getDate() - offset + i);
+    return localDate(day);
+  });
+}
+
+/**
+ * This week's practice time. `from` may not be before the sign-up date (api-spec §5.C, 400),
+ * and the app doesn't know that date (User has no createdAt). So after a 400 the week is
+ * asked again from each later day: the first day the server accepts is on or after sign-up,
+ * and nothing was practiced before it. Any other failure, or no day accepted, is a failure.
+ * TODO(needs confirmation: api-spec §5.C): asked the backend for User.createdAt or for `from`
+ * to be clamped to the sign-up date, which would make this a single call.
+ */
+async function loadWeekSeconds(userId: string, today: string): Promise<number> {
+  const days = weekDaysSoFar();
+  let lastError: unknown = null;
+  for (const from of days) {
+    try {
+      return (await getPracticeStats(userId, from, today)).totalSeconds;
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 400)) throw error;
+      lastError = error;
+    }
+  }
+  throw lastError;
 }
 
 /**
@@ -138,24 +163,18 @@ async function loadStats(userId: string) {
   const today = todayLocalDate();
   const [daily, weekly, lifetime] = await Promise.allSettled([
     getPracticeStats(userId, today, today),
-    getPracticeStats(userId, weekStartLocalDate(), today),
+    loadWeekSeconds(userId, today),
     getLifetimeStats(userId),
   ]);
-  const seconds = (
-    result: PromiseSettledResult<{totalSeconds: number}>,
+  const seconds = <T,>(
+    result: PromiseSettledResult<T>,
+    read: (value: T) => number,
   ): number | undefined =>
-    result.status === 'fulfilled' ? result.value.totalSeconds : undefined;
-  const totalSeconds = seconds(lifetime);
-  // `from` may not be before the sign-up date (api-spec §5.C, 400). An account made after this
-  // Monday has practiced only this week, so its week equals its lifetime total.
-  const signedUpThisWeek =
-    weekly.status === 'rejected' &&
-    weekly.reason instanceof ApiError &&
-    weekly.reason.status === 400;
+    result.status === 'fulfilled' ? read(result.value) : undefined;
   return {
-    todaySeconds: seconds(daily),
-    weekSeconds: signedUpThisWeek ? totalSeconds : seconds(weekly),
-    totalSeconds,
+    todaySeconds: seconds(daily, v => v.totalSeconds),
+    weekSeconds: seconds(weekly, v => v),
+    totalSeconds: seconds(lifetime, v => v.totalSeconds),
   };
 }
 
