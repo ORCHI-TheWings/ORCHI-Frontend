@@ -1,7 +1,11 @@
 import type {PitchFrame} from '@/audio/frames';
 import {createFramer, HOP} from '@/audio/framer';
 import {pitchToFrequency} from '@/audio/pitch';
-import {judgeMeasureFromFrames} from '@/score/live-analyzer';
+import {
+  DYNAMIC_CHANGE_DB,
+  judgeMeasureFromFrames,
+  levelChangeDb,
+} from '@/score/live-analyzer';
 import type {Measure, MusicElement} from '@/score/notation';
 
 /*
@@ -256,5 +260,100 @@ describe('dynamics (EVAL-005)', () => {
 
   it('does not judge the first mark without a level to compare with', () => {
     expect(judgeForte(0.3, null)?.judgmentStatus).toBe('UNSUPPORTED');
+  });
+
+  const mark = (symbol: string): MusicElement =>
+    ({...forte, valuePayload: {symbol}}) as unknown as MusicElement;
+
+  /** Beats 0-1 at `beforeAmp`, beats 2-3 at `afterAmp`, with `symbol` on beat 2. */
+  const judgeMark = (
+    symbol: string,
+    amps: {before: number; after: number},
+    dynamicBefore: Parameters<
+      typeof judgeMeasureFromFrames
+    >[0]['dynamicBefore'],
+  ) =>
+    judgeMeasureFromFrames({
+      measure,
+      elements: [...written, mark(symbol)],
+      frames: framesOf(
+        asWritten().map((p, i) => ({
+          ...p,
+          amp: i < 2 ? amps.before : amps.after,
+        })),
+      ),
+      timing: {startMs: MEASURE_START_MS, beatMs: BEAT_MS},
+      previousWasRest: false,
+      noiseFloor: 0.0006,
+      dynamicBefore,
+    }).find(r => r.metricType === 'DYNAMICS');
+
+  it('asks more of a wider step between levels', () => {
+    expect(levelChangeDb('p', 'f')).toBe(DYNAMIC_CHANGE_DB);
+    expect(levelChangeDb('f', 'p')).toBe(-DYNAMIC_CHANGE_DB);
+    expect(levelChangeDb('ppp', 'fff')).toBeGreaterThan(
+      levelChangeDb('mp', 'mf'),
+    );
+  });
+
+  it('passes fff after ppp only when it is much louder', () => {
+    // 0.03 → 0.3 is 20 dB; 0.03 → 0.06 is 6 dB, under what ppp → fff asks.
+    const loud = judgeMark('fff', {before: 0.03, after: 0.3}, 'ppp');
+    expect(loud?.judgmentStatus).toBe('WITHIN');
+    const weak = judgeMark('fff', {before: 0.03, after: 0.06}, 'ppp');
+    expect(weak?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(weak?.observationPayload).toMatchObject({direction: 'TOO_SOFT'});
+  });
+
+  it('judges ppp after mf as getting softer', () => {
+    const soft = judgeMark('ppp', {before: 0.3, after: 0.03}, 'mf');
+    expect(soft?.judgmentStatus).toBe('WITHIN');
+    const same = judgeMark('ppp', {before: 0.3, after: 0.3}, 'mf');
+    expect(same?.judgmentStatus).toBe('OUT_OF_RANGE');
+    expect(same?.observationPayload).toMatchObject({direction: 'TOO_LOUD'});
+  });
+
+  it('skips a level that repeats the one in effect', () => {
+    expect(judgeMark('mp', {before: 0.1, after: 0.1}, 'mp')).toBeUndefined();
+  });
+
+  it.each(['sf', 'sfz', 'fz'])(
+    'judges %s as the marked beat standing out, with no level in effect',
+    symbol => {
+      const strong = judgeMark(symbol, {before: 0.06, after: 0.3}, null);
+      expect(strong?.judgmentStatus).toBe('WITHIN');
+      const flat = judgeMark(symbol, {before: 0.06, after: 0.06}, null);
+      expect(flat?.judgmentStatus).toBe('OUT_OF_RANGE');
+    },
+  );
+
+  it('judges fp as a drop after the start of the note', () => {
+    const judgeFp = (laterAmp: number) =>
+      judgeMeasureFromFrames({
+        measure,
+        elements: [...written, mark('fp')],
+        frames: framesOf([
+          ...asWritten().slice(0, 2),
+          // Beat 2: a loud half beat, then the rest of the two beats at `laterAmp`.
+          {
+            pitch: 'E5',
+            atMs: MEASURE_START_MS + 2 * BEAT_MS,
+            lengthMs: BEAT_MS * 0.5,
+            amp: 0.3,
+          },
+          {
+            pitch: 'E5',
+            atMs: MEASURE_START_MS + 2.5 * BEAT_MS,
+            lengthMs: BEAT_MS * 1.4,
+            amp: laterAmp,
+          },
+        ]),
+        timing: {startMs: MEASURE_START_MS, beatMs: BEAT_MS},
+        previousWasRest: false,
+        noiseFloor: 0.0006,
+        dynamicBefore: null,
+      }).find(r => r.metricType === 'DYNAMICS');
+    expect(judgeFp(0.05)?.judgmentStatus).toBe('WITHIN');
+    expect(judgeFp(0.3)?.judgmentStatus).toBe('OUT_OF_RANGE');
   });
 });

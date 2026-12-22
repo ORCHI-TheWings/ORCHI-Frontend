@@ -13,9 +13,9 @@ export type MusicElement = Schemas['MusicElement'];
 /**
  * Dynamic levels written as letters under the staff, soft to loud, then the accented ones
  * (sforzando family). The value is stored as written in `valuePayload.symbol`.
- * TODO(needs confirmation: requirements DEC-05): which of these count in judgment. Of the
- * levels only p and f are judged today (live-analyzer DYNAMIC_KINDS); the others are stored
- * and drawn.
+ * All of them are judged (live-analyzer judgeDynamics).
+ * TODO(needs confirmation: requirements DEC-05): which marks count in judgment is not decided
+ * in the requirements.
  */
 export const DYNAMIC_LEVELS = [
   'ppp',
@@ -290,21 +290,48 @@ export function sectionLetterAt(
   return current;
 }
 
-/** The last p or f marked in the measures before `index` of the play list. */
+/** The levels that stay in effect until the next one, soft to loud. */
+export const STEADY_LEVELS = [
+  'ppp',
+  'pp',
+  'p',
+  'mp',
+  'mf',
+  'f',
+  'ff',
+  'fff',
+] as const;
+
+export type SteadyLevel = (typeof STEADY_LEVELS)[number];
+
+/**
+ * The level in effect after a mark: the level itself, p after fp, and null for marks that
+ * change one note only (sf, sfz, fz) or are not levels.
+ */
+export function steadyLevelAfter(
+  symbol: DynamicSymbol | null,
+): SteadyLevel | null {
+  if (symbol === 'fp') return 'p';
+  return (STEADY_LEVELS as readonly unknown[]).includes(symbol)
+    ? (symbol as SteadyLevel)
+    : null;
+}
+
+/** The level in effect at the start of measure `index` of the play list. */
 export function dynamicBefore(
   playList: Measure[],
   byMeasure: Map<string, MusicElement[]>,
   index: number,
-): 'p' | 'f' | null {
+): SteadyLevel | null {
   for (let i = index - 1; i >= 0; i -= 1) {
-    const marks = (byMeasure.get(playList[i].measureId) ?? [])
-      .filter(e => {
-        const symbol = symbolOf(e);
-        return symbol === 'p' || symbol === 'f';
-      })
+    const levels = (byMeasure.get(playList[i].measureId) ?? [])
+      .map(e => ({
+        beatOffset: e.beatOffset,
+        level: steadyLevelAfter(symbolOf(e)),
+      }))
+      .filter(m => m.level !== null)
       .sort((a, b) => b.beatOffset - a.beatOffset);
-    const symbol = marks[0] ? symbolOf(marks[0]) : null;
-    if (symbol === 'p' || symbol === 'f') return symbol;
+    if (levels[0]) return levels[0].level;
   }
   return null;
 }

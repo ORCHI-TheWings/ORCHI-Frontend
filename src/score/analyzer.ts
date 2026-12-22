@@ -4,7 +4,7 @@ import {USE_MOCKS} from '@/config';
 import type {MeasureSpan} from '@/hooks/use-practice-clock';
 import {judgeMeasure} from '@/mocks/simulated-analyzer';
 import {judgeMeasureFromFrames} from '@/score/live-analyzer';
-import type {Measure, MusicElement} from '@/score/notation';
+import type {Measure, MusicElement, SteadyLevel} from '@/score/notation';
 
 type FeedbackRequest = Schemas['ComprehensiveFeedbackCreateRequest'];
 
@@ -25,8 +25,8 @@ export function analyzeMeasure(args: {
   microphone: {frames: PitchFrame[]; noiseFloor: number} | null;
   /** The measure before, for judging the end of its last note (EXIT). */
   previous?: {measure: Measure; elements: MusicElement[]} | null;
-  /** p or f in effect before this measure (DYNAMICS). */
-  dynamicBefore?: 'p' | 'f' | null;
+  /** Level in effect before this measure (DYNAMICS). */
+  dynamicBefore?: SteadyLevel | null;
 }): FeedbackRequest[] {
   const {measure, elements, runNumber, previousWasRest, span, microphone} =
     args;
