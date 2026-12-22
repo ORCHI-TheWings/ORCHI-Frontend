@@ -303,3 +303,16 @@ export function problemLabel(problem: ProblemItem): string {
 export function metricOfProblem(kind: ProblemKind): MetricKey {
   return kind === 'EXIT' ? 'RHYTHM' : kind;
 }
+
+/**
+ * Why a result has no judged note, or null when some note was judged.
+ * - `deferred`: notes were heard but every one stayed 판정 보류 (no analyzer result in time,
+ *   api-spec §5.C E-21). The microphone worked, so it must not be blamed.
+ * - `silent`: nothing reached judgment at all: the microphone didn't open or no sound came in.
+ */
+export function noJudgmentReason(
+  view: ReportView,
+): 'deferred' | 'silent' | null {
+  if (Object.keys(view.metrics).length > 0) return null;
+  return view.coverage.deferred > 0 ? 'deferred' : 'silent';
+}

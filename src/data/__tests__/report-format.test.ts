@@ -1,5 +1,9 @@
 import type {Schemas} from '@/api/client';
-import {buildReportView, readServerReport} from '@/data/report-format';
+import {
+  buildReportView,
+  noJudgmentReason,
+  readServerReport,
+} from '@/data/report-format';
 import {buildReportPayloads} from '@/mocks/report-builder';
 
 const measures = new Map(
@@ -144,5 +148,35 @@ describe('readServerReport (schemaVersion 1)', () => {
     );
     expect(view?.metrics.PITCH?.withinRatio).toBe(0.5);
     expect(view?.problems.map(p => p.measureId)).toEqual(['m2']);
+  });
+});
+
+describe('noJudgmentReason', () => {
+  const view = (
+    metrics: object,
+    coverage: {judged: number; deferred: number; unsupported: number},
+  ) =>
+    ({metrics, coverage, problems: []}) as Parameters<
+      typeof noJudgmentReason
+    >[0];
+
+  it('is null when some note was judged', () => {
+    expect(
+      noJudgmentReason(
+        view({PITCH: {}}, {judged: 0.9, deferred: 0.1, unsupported: 0}),
+      ),
+    ).toBeNull();
+  });
+
+  it('does not blame the microphone when every note was held back', () => {
+    expect(
+      noJudgmentReason(view({}, {judged: 0, deferred: 1, unsupported: 0})),
+    ).toBe('deferred');
+  });
+
+  it('points at the microphone or sound when nothing reached judgment', () => {
+    expect(
+      noJudgmentReason(view({}, {judged: 0, deferred: 0, unsupported: 0})),
+    ).toBe('silent');
   });
 });

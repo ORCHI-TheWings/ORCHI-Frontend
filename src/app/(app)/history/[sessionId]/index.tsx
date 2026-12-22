@@ -29,6 +29,7 @@ import {deletePracticeSession} from '@/data/practice';
 import {
   METRIC_LABELS,
   metricOfProblem,
+  noJudgmentReason,
   problemLabel,
   type MetricKey,
   type ProblemItem,
@@ -114,7 +115,8 @@ function Result({summary}: {summary: SessionSummary}) {
   }
   // Runs were saved but no note was judged: usually no microphone. Without this the empty
   // result read as "no problems".
-  const judgedNothing = Object.keys(view.metrics).length === 0;
+  const noJudgment = noJudgmentReason(view);
+  const judgedNothing = noJudgment !== null;
   const worst = (metric: MetricKey) =>
     view.problems
       .filter(p => metricOfProblem(p.metricType) === metric)
@@ -132,8 +134,9 @@ function Result({summary}: {summary: SessionSummary}) {
         <View style={styles.noJudgment} accessibilityRole="alert">
           <AppText style={styles.noJudgmentTitle}>판정한 음이 없어요</AppText>
           <AppText style={styles.noJudgmentBody}>
-            마이크가 열리지 않았거나 연주 소리가 들리지 않아 이번 연습은
-            판정하지 못했어요. 연습시간은 기록에 남아요.
+            {noJudgment === 'deferred'
+              ? '연주 소리는 들어왔지만 모든 음이 판정 보류로 남았어요. 분석이 제때 끝나지 않은 음은 판정하지 않아요. 연습시간은 기록에 남아요.'
+              : '마이크가 열리지 않았거나 연주 소리가 들리지 않아 이번 연습은 판정하지 못했어요. 연습시간은 기록에 남아요.'}
           </AppText>
         </View>
       ) : null}
