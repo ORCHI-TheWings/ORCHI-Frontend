@@ -259,7 +259,7 @@ export default function HistoryScreen() {
                       ? toggle(session.sessionId)
                       : router.push(Routes.practiceResult(session.sessionId))
                   }
-                  actions={
+                  trailing={
                     <View style={styles.trailing}>
                       <AppText style={styles.duration}>
                         {formatDuration(session.creditedSeconds)}
