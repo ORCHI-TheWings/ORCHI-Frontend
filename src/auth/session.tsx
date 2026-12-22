@@ -94,10 +94,25 @@ async function ensurePersonalGroup(user: User): Promise<void> {
   }
 }
 
-/** Retries a personal group that sign-up could not create, only for that same account. */
+/**
+ * The pending mark when sign-up worked but the sign-in right after it failed: the user id is
+ * not known yet then, so the account is remembered by its email.
+ */
+const pendingByEmail = (email: string) => `email:${email.trim().toLowerCase()}`;
+
+/**
+ * Retries a personal group that sign-up could not create, only for that same account: marked
+ * by user id (group creation failed) or by email (sign-in after sign-up failed).
+ */
 async function finishPendingPersonalGroup(user: User): Promise<void> {
   const pending = await loadPendingPersonalGroup().catch(() => null);
-  if (pending === user.userId) await ensurePersonalGroup(user);
+  if (!pending) return;
+  if (
+    pending === user.userId ||
+    (user.email !== null && pending === pendingByEmail(user.email))
+  ) {
+    await ensurePersonalGroup(user);
+  }
 }
 
 async function loadCurrentUser(): Promise<User> {
@@ -203,6 +218,10 @@ export function SessionProvider({children}: {children: ReactNode}) {
       try {
         user = await authenticate(input.email, input.password);
       } catch (error) {
+        // The account exists but has no group yet: the next sign-in with this email makes it.
+        await savePendingPersonalGroup(pendingByEmail(input.email)).catch(
+          () => {},
+        );
         throw new SignedUpButLoginFailed(error);
       }
       // Team decision #26: the app creates the personal group. It runs before the state

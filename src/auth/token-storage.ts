@@ -30,15 +30,16 @@ export async function loadPendingPersonalGroup(): Promise<string | null> {
   return SecureStore.getItemAsync(PENDING_GROUP_KEY);
 }
 
+/** `mark` is the user id, or `email:<address>` when the id is not known yet; null clears it. */
 export async function savePendingPersonalGroup(
-  userId: string | null,
+  mark: string | null,
 ): Promise<void> {
   if (useWebStorage) {
-    if (userId) globalThis.localStorage?.setItem(PENDING_GROUP_KEY, userId);
+    if (mark) globalThis.localStorage?.setItem(PENDING_GROUP_KEY, mark);
     else globalThis.localStorage?.removeItem(PENDING_GROUP_KEY);
     return;
   }
-  if (userId) await SecureStore.setItemAsync(PENDING_GROUP_KEY, userId);
+  if (mark) await SecureStore.setItemAsync(PENDING_GROUP_KEY, mark);
   else await SecureStore.deleteItemAsync(PENDING_GROUP_KEY);
 }
 
