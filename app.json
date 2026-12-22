@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "ORCI",
-    "slug": "orci-app",
+    "name": "ORCHI",
+    "slug": "orchi-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "orciapp",
+    "scheme": "orchiapp",
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true

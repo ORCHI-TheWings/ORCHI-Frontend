@@ -1,6 +1,6 @@
-# ORCI Frontend
+# ORCHI Frontend
 
-합주온(ORCI) 모바일 앱 저장소입니다. (Expo + React Native + TypeScript, iPad 우선)
+합주온(ORCHI) 모바일 앱 저장소입니다. (Expo + React Native + TypeScript, iPad 우선)
 
 | 항목          | 내용                                                                                                |
 | ------------- | --------------------------------------------------------------------------------------------------- |
