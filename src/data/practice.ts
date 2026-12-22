@@ -54,29 +54,39 @@ export function getPracticeSession(
   );
 }
 
-/**
- * My practice sessions, without the ones that were never played: leaving the practice screen
- * before the count-in ended still makes a session (0 seconds, no runs), and those only clutter
- * the history (#40). The practice-time stats come from their own endpoint, so nothing is lost.
- */
+/** All my practice sessions, as the server lists them (newest 50). */
 export async function listPracticeSessions(
   userId: string,
 ): Promise<S['PracticeSession'][]> {
-  const sessions = USE_MOCKS
-    ? (await mock.listUserPracticeSessions()).content
-    : (
-        await unwrap(
-          api.GET('/users/{userId}/practice-sessions', {
-            params: {path: {userId}, query: {page: 0, size: 50}},
-          }),
-        )
-      ).content;
-  return sessions.filter(wasPlayed);
+  if (USE_MOCKS) return (await mock.listUserPracticeSessions()).content;
+  const page = await unwrap(
+    api.GET('/users/{userId}/practice-sessions', {
+      params: {path: {userId}, query: {page: 0, size: 50}},
+    }),
+  );
+  return page.content;
 }
 
-/** A session with practice time recorded, i.e. at least one run was played. */
+/**
+ * My practice sessions for the lists (history, 이어서 연습, home), without the ones that were
+ * never played (#40): leaving the practice screen before any run was saved closes the session
+ * as ABORTED, and an aborted session is credited only up to its last record, so 0 seconds.
+ * A session still IN_PROGRESS (the app was killed before closing it) stays: it may hold runs.
+ * Practice-time stats come from their own endpoints, so nothing is lost there.
+ * TODO(needs confirmation: entities §2.1 credited_seconds): that an ABORTED session with no
+ * run is credited 0 seconds by the server.
+ */
+export async function listPlayedSessions(
+  userId: string,
+): Promise<S['PracticeSession'][]> {
+  return (await listPracticeSessions(userId)).filter(wasPlayed);
+}
+
+/** False only for a session closed without any run (ABORTED, 0 seconds credited). */
 export function wasPlayed(session: S['PracticeSession']): boolean {
-  return session.creditedSeconds > 0;
+  return !(
+    session.sessionStatus === 'ABORTED' && session.creditedSeconds === 0
+  );
 }
 
 /**

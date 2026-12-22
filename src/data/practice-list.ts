@@ -1,6 +1,6 @@
 import type {Schemas} from '@/api/client';
 import type {PracticeSetupParams} from '@/constants/routes';
-import {listPracticeSessions} from '@/data/practice';
+import {listPlayedSessions} from '@/data/practice';
 import {
   getActiveVersion,
   getScore,
@@ -59,7 +59,7 @@ function accompanimentIdsOf(snapshot: Record<string, unknown>): string[] {
 export async function loadPracticeList(
   userId: string,
 ): Promise<PracticeListItem[]> {
-  const sessions = [...(await listPracticeSessions(userId))].sort((a, b) =>
+  const sessions = [...(await listPlayedSessions(userId))].sort((a, b) =>
     b.startedAt.localeCompare(a.startedAt),
   );
   const groups = new Map<string, Schemas['PracticeSession'][]>();

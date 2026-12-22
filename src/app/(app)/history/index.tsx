@@ -20,7 +20,7 @@ import {ListRow} from '@/components/ui/list-row';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
-import {deletePracticeSession, listPracticeSessions} from '@/data/practice';
+import {deletePracticeSession, listPlayedSessions} from '@/data/practice';
 import {
   getScore,
   getScorePart,
@@ -43,7 +43,7 @@ import {formatDuration, formatRelativeDay} from '@/lib/format';
  * TODO(needs confirmation: plan.md 1.2 N6): no mockup for the history list yet.
  */
 async function loadHistory(userId: string) {
-  const sessions = await listPracticeSessions(userId);
+  const sessions = await listPlayedSessions(userId);
   const versions = new Map<string, Promise<Schemas['ScoreVersion']>>();
   const scores = new Map<string, Promise<Schemas['Score']>>();
   const parts = new Map<string, Promise<Schemas['ScorePart']>>();
