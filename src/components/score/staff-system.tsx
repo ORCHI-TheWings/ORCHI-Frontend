@@ -24,7 +24,9 @@ import {
   type DynamicSymbol,
   type Measure,
   type MusicElement,
+  type PlacedSymbol,
 } from '@/score/notation';
+import {systemGeometry, systemHeight} from '@/score/staff-geometry';
 import {JudgmentColors} from '@/constants/theme';
 
 export type MeasureView = {measure: Measure; elements: MusicElement[]};
@@ -50,7 +52,7 @@ const NOTE_MARK_SYMBOL = {
 } as const;
 
 export type MeasureMarks = {
-  symbols?: DynamicSymbol[];
+  symbols?: PlacedSymbol[];
   memos?: string[];
 };
 
@@ -78,9 +80,7 @@ type Props = {
 
 const INK = '#111111';
 
-export function systemHeight(gap: number): number {
-  return gap * 13;
-}
+export {systemHeight};
 
 /** Simple G-clef outline in a 10 × 32 box; the staff spans y = 8…24. */
 const CLEF_PATH =
@@ -101,15 +101,9 @@ function StaffSystemImpl({
   selectedMeasureId,
   onMeasurePress,
 }: Props) {
-  const height = systemHeight(gap);
-  const staffTop = gap * 5;
-  const staffBottom = staffTop + gap * 4;
-  const clefWidth = showClef ? gap * 4.2 : gap * 0.5;
-  const left = 1;
-  const usable = Math.max(1, width - clefWidth - left - 1);
-  const measureWidth = usable / Math.max(1, measures.length);
-  const xOf = (index: number) => left + clefWidth + index * measureWidth;
-  const stepY = (step: number) => staffBottom - (step * gap) / 2;
+  const geometry = systemGeometry(width, gap, measures.length, showClef);
+  const {height, staffTop, staffBottom, left, measureWidth, xOf, stepY} =
+    geometry;
 
   const nodes: ReactElement[] = [];
 
@@ -192,8 +186,6 @@ function StaffSystemImpl({
   measures.forEach((view, index) => {
     const x = xOf(index);
     const {measure, elements} = view;
-    const innerLeft = x + gap * 1.4;
-    const innerWidth = measureWidth - gap * 2.4;
 
     // Bar line at the end of the measure.
     nodes.push(
@@ -241,7 +233,7 @@ function StaffSystemImpl({
     const notes = elements.filter(
       e => e.elementType === 'NOTE' || e.elementType === 'REST',
     );
-    const xAtBeat = (beat: number) => innerLeft + (beat / 4) * innerWidth;
+    const xAtBeat = (beat: number) => geometry.xAtBeat(index, beat);
 
     notes.forEach((element, i) => {
       if (element.elementType === 'REST') {
@@ -442,17 +434,17 @@ function StaffSystemImpl({
 
     // Dynamics and other symbols below the staff; memos above.
     const measureMarks = marks?.[measure.measureId];
-    measureMarks?.symbols?.forEach((symbol, i) => {
-      const sx = x + gap * 1.2 + i * gap * 3.2;
-      const sy = staffBottom + gap * 2.6;
+    const symbols = measureMarks?.symbols ?? [];
+    geometry.symbolSlots(index, symbols).forEach((slot, i) => {
       nodes.push(
         <SymbolMark
           key={`${measure.measureId}-sym-${i}`}
-          symbol={symbol}
-          x={sx}
-          y={sy}
+          symbol={symbols[i].symbol}
+          x={slot.x}
+          y={geometry.symbolY}
           gap={gap}
-          width={measureWidth - gap * 2}
+          width={slot.width}
+          centered={slot.centered}
         />,
       );
     });
@@ -553,8 +545,7 @@ function StaffSystemImpl({
 
   if (!onMeasurePress) return svg;
   const handlePress = (x: number, y: number) => {
-    const index = Math.floor((x - left - clefWidth) / measureWidth);
-    const target = measures[Math.min(measures.length - 1, Math.max(0, index))];
+    const target = measures[geometry.measureIndexAt(x)];
     if (target) onMeasurePress(target.measure.measureId, {x, y});
   };
   return (
@@ -713,31 +704,21 @@ function SymbolMark({
   y,
   gap,
   width,
+  centered,
 }: {
   symbol: DynamicSymbol;
   x: number;
   y: number;
   gap: number;
+  /** Width of a crescendo or decrescendo. */
   width: number;
+  /** Letters centered on x (a symbol placed at a beat). */
+  centered: boolean;
 }) {
   switch (symbol) {
-    case 'p':
-    case 'f':
-      return (
-        <SvgText
-          x={x}
-          y={y + gap * 0.5}
-          fontSize={gap * 2.2}
-          fontWeight="bold"
-          fontStyle="italic"
-          fill={INK}
-        >
-          {symbol}
-        </SvgText>
-      );
     case 'crescendo':
     case 'decrescendo': {
-      const w = Math.min(width, gap * 9);
+      const w = width;
       const open = gap * 0.8;
       const d =
         symbol === 'crescendo'
@@ -763,6 +744,21 @@ function SymbolMark({
           ry={gap * 0.3}
           fill={INK}
         />
+      );
+    default:
+      // Dynamic levels (p, mf, sfz, …) are written as their letters.
+      return (
+        <SvgText
+          x={x}
+          y={y + gap * 0.5}
+          fontSize={gap * 2.2}
+          fontWeight="bold"
+          fontStyle="italic"
+          fill={INK}
+          textAnchor={centered ? 'middle' : 'start'}
+        >
+          {symbol}
+        </SvgText>
       );
   }
 }

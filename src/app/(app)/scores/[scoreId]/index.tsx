@@ -46,7 +46,7 @@ import {
   readSymbol,
   type Stroke,
 } from '@/score/annotations';
-import {symbolOf, type DynamicSymbol} from '@/score/notation';
+import {placedSymbolOf, type PlacedSymbol} from '@/score/notation';
 
 async function loadViewer(scoreId: string) {
   const [score, version, parts] = await Promise.all([
@@ -202,19 +202,19 @@ function Viewer({
     [measures],
   );
   const marks = useMemo(() => {
-    const result: Record<string, {symbols: DynamicSymbol[]; memos: string[]}> =
+    const result: Record<string, {symbols: PlacedSymbol[]; memos: string[]}> =
       {};
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
     for (const element of elements) {
-      const symbol = symbolOf(element);
-      if (symbol) entry(element.measureId).symbols.push(symbol);
+      const placed = placedSymbolOf(element);
+      if (placed) entry(element.measureId).symbols.push(placed);
     }
     for (const annotation of visibleNotes) {
       if (!annotation.measureId || !partMeasureIds.has(annotation.measureId))
         continue;
       const symbol = readSymbol(annotation);
-      if (symbol) entry(annotation.measureId).symbols.push(symbol);
+      if (symbol) entry(annotation.measureId).symbols.push({symbol});
       const memo = readMemo(annotation);
       if (memo) entry(annotation.measureId).memos.push(memo);
     }

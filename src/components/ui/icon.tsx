@@ -158,6 +158,13 @@ const SHAPES = {
     </>
   ),
   pen: <Path d="M4 20l4-1 11-11-3-3L5 16z" />,
+  // The pen with a spark: its strokes are turned into symbols.
+  smartPen: (
+    <>
+      <Path d="M4 20l4-1 11-11-3-3L5 16z" />
+      <Path d="M6 3v5M3.5 5.5h5" />
+    </>
+  ),
   marker: (
     <>
       <Path d="M9 14l-4 4v2h4l4-4" />

@@ -211,7 +211,7 @@ export function useDraftEditor(initial: {
     [versionId],
   );
 
-  /** Runs one change; resolves true when it all reached the server. */
+  /** Resolves to whether the task ran and was saved: false while another one is running or on an error. */
   const run = useCallback(async (task: () => Promise<void>) => {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -287,6 +287,18 @@ export function useDraftEditor(initial: {
     redo,
     addAnnotation: (label: string, body: AnnotationBody) =>
       apply({kind: 'addAnnotation', label, body, id: ''}),
+    /** Several annotations as one change (one undo step). */
+    addAnnotations: (label: string, bodies: AnnotationBody[]) =>
+      apply({
+        kind: 'batch',
+        label,
+        ops: bodies.map((body): Op => ({
+          kind: 'addAnnotation',
+          label,
+          body,
+          id: '',
+        })),
+      }),
     addElement: (label: string, measureId: string, body: ElementBody) =>
       apply({kind: 'addElement', label, measureId, body, id: ''}),
     correctElement: (label: string, before: Element, patch: ElementPatch) =>

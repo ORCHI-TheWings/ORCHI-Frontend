@@ -10,8 +10,32 @@ export type MusicElement = Schemas['MusicElement'];
  * back. The SYMBOL and REHEARSAL_LETTER readers follow the shape used by src/mocks/.
  */
 
+/**
+ * Dynamic levels written as letters under the staff, soft to loud, then the accented ones
+ * (sforzando family). The value is stored as written in `valuePayload.symbol`.
+ * TODO(needs confirmation: requirements DEC-05): which of these count in judgment. Of the
+ * levels only p and f are judged today (live-analyzer DYNAMIC_KINDS); the others are stored
+ * and drawn.
+ */
+export const DYNAMIC_LEVELS = [
+  'ppp',
+  'pp',
+  'p',
+  'mp',
+  'mf',
+  'f',
+  'ff',
+  'fff',
+  'sf',
+  'sfz',
+  'fz',
+  'fp',
+] as const;
+
+export type DynamicLevel = (typeof DYNAMIC_LEVELS)[number];
+
 export type DynamicSymbol =
-  'p' | 'f' | 'crescendo' | 'decrescendo' | 'accent' | 'staccato';
+  DynamicLevel | 'crescendo' | 'decrescendo' | 'accent' | 'staccato';
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
 
@@ -148,10 +172,13 @@ export function symbolOf(element: MusicElement): DynamicSymbol | null {
   return isDynamicSymbol(symbol) ? symbol : null;
 }
 
+export function isDynamicLevel(value: unknown): value is DynamicLevel {
+  return (DYNAMIC_LEVELS as readonly unknown[]).includes(value);
+}
+
 export function isDynamicSymbol(value: unknown): value is DynamicSymbol {
   return (
-    value === 'p' ||
-    value === 'f' ||
+    isDynamicLevel(value) ||
     value === 'crescendo' ||
     value === 'decrescendo' ||
     value === 'accent' ||
@@ -159,9 +186,48 @@ export function isDynamicSymbol(value: unknown): value is DynamicSymbol {
   );
 }
 
+/** A symbol and where it applies inside its measure. */
+export type PlacedSymbol = {
+  symbol: DynamicSymbol;
+  /** Beats from the start of the measure. Absent for a mark tied only to the measure. */
+  beatOffset?: number;
+  /** Beats covered (crescendo, decrescendo); 0 for a mark at one point. */
+  duration?: number;
+};
+
+/**
+ * True when a symbol belongs to its whole measure rather than to a beat: the symbol buttons
+ * store beatOffset 0 and duration 4 (api-spec §5.12 leaves the beat fields of a symbol open),
+ * and an annotation symbol has no beat at all. Such symbols are drawn side by side from the
+ * start of the measure; the others are drawn at their beat.
+ */
+export function coversWholeMeasure(placed: PlacedSymbol): boolean {
+  return (
+    placed.beatOffset === undefined ||
+    (placed.beatOffset === 0 && (placed.duration ?? 0) >= 4)
+  );
+}
+
+export function placedSymbolOf(element: MusicElement): PlacedSymbol | null {
+  const symbol = symbolOf(element);
+  return symbol
+    ? {symbol, beatOffset: element.beatOffset, duration: element.duration}
+    : null;
+}
+
 export const SYMBOL_LABELS: Record<DynamicSymbol, string> = {
+  ppp: 'ppp',
+  pp: 'pp',
   p: 'p',
+  mp: 'mp',
+  mf: 'mf',
   f: 'f',
+  ff: 'ff',
+  fff: 'fff',
+  sf: 'sf',
+  sfz: 'sfz',
+  fz: 'fz',
+  fp: 'fp',
   crescendo: '크레센도',
   decrescendo: '데크레센도',
   accent: '악센트',
