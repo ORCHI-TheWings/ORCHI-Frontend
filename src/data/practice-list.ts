@@ -74,68 +74,85 @@ export async function loadPracticeList(
     groups.set(key, [...(groups.get(key) ?? []), session]);
   }
 
-  const versions = new Map<string, Promise<Schemas['ScoreVersion']>>();
-  const scores = new Map<string, Promise<Schemas['Score']>>();
-  const actives = new Map<string, Promise<Schemas['ScoreVersion'] | null>>();
-  const parts = new Map<string, Promise<Schemas['ScorePart']>>();
-  const notations = new Map<string, ReturnType<typeof loadPartNotation>>();
-
+  const caches = newCaches();
   return Promise.all(
-    [...groups.values()].map(async group => {
-      const session = group[0];
-      const version = await cached(versions, session.versionId, () =>
-        getVersion(session.versionId),
-      );
-      const [score, active, part, notation] = await Promise.all([
-        cached(scores, version.scoreId, () => getScore(version.scoreId)),
-        cached(actives, version.scoreId, () =>
-          getActiveVersion(version.scoreId).catch(() => null),
-        ),
-        cached(parts, session.scorePartId, () =>
-          getScorePart(session.scorePartId),
-        ),
-        cached(notations, `${session.versionId}|${session.scorePartId}`, () =>
-          loadPartNotation(session.versionId, session.scorePartId),
-        ),
-      ]);
-      const range = parseRangeSnapshot(session.rangeSnapshot);
-      const number = (measureId: string | undefined) =>
-        notation.measures.find(m => m.measureId === measureId)?.displayNumber;
-      const start = number(range?.startMeasureId);
-      const end = number(range?.endMeasureId);
-      const span = start && end ? `${start}–${end}마디` : '';
-      const rangeLabel = !range
-        ? '범위 정보 없음'
-        : range.mode === 'ALL'
-          ? '전체'
-          : range.mode === 'LETTER'
-            ? `${range.letter ?? ''} ${span}`.trim()
-            : span;
-      const accompanimentIds = accompanimentIdsOf(
-        session.accompanimentSnapshot,
-      );
-      return {
-        session,
-        count: group.length,
-        score,
-        partName: part.partName,
-        rangeLabel,
-        loop: range?.loop ?? false,
-        accompanimentCount: accompanimentIds.length,
-        isLatest: active?.versionId === session.versionId,
-        blockedReason: practiceBlockedReason(active),
-        setupParams: {
-          scoreId: score.scoreId,
-          partId: session.scorePartId,
-          mode: range?.mode,
-          start: range?.mode === 'MEASURES' ? start : undefined,
-          end: range?.mode === 'MEASURES' ? end : undefined,
-          letter: range?.mode === 'LETTER' ? range.letter : undefined,
-          loop: range?.loop ? '1' : '0',
-          bpm: String(session.bpm),
-          acc: accompanimentIds.join(',') || undefined,
-        },
-      };
-    }),
+    [...groups.values()].map(group => describeGroup(group, caches)),
   );
+}
+
+function newCaches() {
+  return {
+    versions: new Map<string, Promise<Schemas['ScoreVersion']>>(),
+    scores: new Map<string, Promise<Schemas['Score']>>(),
+    actives: new Map<string, Promise<Schemas['ScoreVersion'] | null>>(),
+    parts: new Map<string, Promise<Schemas['ScorePart']>>(),
+    notations: new Map<string, ReturnType<typeof loadPartNotation>>(),
+  };
+}
+
+/** One practice's settings, for starting it again from its record. */
+export function loadPracticeItem(
+  session: Schemas['PracticeSession'],
+): Promise<PracticeListItem> {
+  return describeGroup([session], newCaches());
+}
+
+async function describeGroup(
+  group: Schemas['PracticeSession'][],
+  caches: ReturnType<typeof newCaches>,
+): Promise<PracticeListItem> {
+  const session = group[0];
+  const version = await cached(caches.versions, session.versionId, () =>
+    getVersion(session.versionId),
+  );
+  const [score, active, part, notation] = await Promise.all([
+    cached(caches.scores, version.scoreId, () => getScore(version.scoreId)),
+    cached(caches.actives, version.scoreId, () =>
+      getActiveVersion(version.scoreId).catch(() => null),
+    ),
+    cached(caches.parts, session.scorePartId, () =>
+      getScorePart(session.scorePartId),
+    ),
+    cached(
+      caches.notations,
+      `${session.versionId}|${session.scorePartId}`,
+      () => loadPartNotation(session.versionId, session.scorePartId),
+    ),
+  ]);
+  const range = parseRangeSnapshot(session.rangeSnapshot);
+  const number = (measureId: string | undefined) =>
+    notation.measures.find(m => m.measureId === measureId)?.displayNumber;
+  const start = number(range?.startMeasureId);
+  const end = number(range?.endMeasureId);
+  const span = start && end ? `${start}–${end}마디` : '';
+  const rangeLabel = !range
+    ? '범위 정보 없음'
+    : range.mode === 'ALL'
+      ? '전체'
+      : range.mode === 'LETTER'
+        ? `${range.letter ?? ''} ${span}`.trim()
+        : span;
+  const accompanimentIds = accompanimentIdsOf(session.accompanimentSnapshot);
+  return {
+    session,
+    count: group.length,
+    score,
+    partName: part.partName,
+    rangeLabel,
+    loop: range?.loop ?? false,
+    accompanimentCount: accompanimentIds.length,
+    isLatest: active?.versionId === session.versionId,
+    blockedReason: practiceBlockedReason(active),
+    setupParams: {
+      scoreId: score.scoreId,
+      partId: session.scorePartId,
+      mode: range?.mode,
+      start: range?.mode === 'MEASURES' ? start : undefined,
+      end: range?.mode === 'MEASURES' ? end : undefined,
+      letter: range?.mode === 'LETTER' ? range.letter : undefined,
+      loop: range?.loop ? '1' : '0',
+      bpm: String(session.bpm),
+      acc: accompanimentIds.join(',') || undefined,
+    },
+  };
 }

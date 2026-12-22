@@ -4,9 +4,10 @@ import {Pressable, StyleSheet, View} from 'react-native';
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
+import {ContinueCards} from '@/components/practice/continue-cards';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
-import {Chip} from '@/components/ui/controls';
+import {Chip, ErrorText} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
 import {
   LIST_THUMB_WIDTH,
@@ -34,22 +35,17 @@ import {
   todayLocalDate,
 } from '@/data/home';
 import {listPlayedSessions} from '@/data/practice';
+import {loadPracticeList} from '@/data/practice-list';
 import {
   getActiveVersion,
   hasOpenVersion,
-  getScore,
-  getScorePart,
   getVersion,
   listScoreParts,
   listUserScores,
 } from '@/data/scores';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
-import {
-  formatDuration,
-  formatHours,
-  formatRelativeDay,
-  localDate,
-} from '@/lib/format';
+import {useStartAgain} from '@/hooks/use-start-again';
+import {formatHours, formatRelativeDay, localDate} from '@/lib/format';
 
 type ScoreCardData = {
   score: Schemas['UserScoreItem'];
@@ -144,24 +140,6 @@ async function loadStats(userId: string) {
   };
 }
 
-/** Last few practice sessions with their score title and part name. */
-async function loadRecent(userId: string) {
-  const sessions = (await listPlayedSessions(userId))
-    .slice()
-    .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
-    .slice(0, 3);
-  return Promise.all(
-    sessions.map(async session => {
-      const version = await getVersion(session.versionId);
-      const [score, part] = await Promise.all([
-        getScore(version.scoreId),
-        getScorePart(session.scorePartId).catch(() => null),
-      ]);
-      return {session, title: score.title, partName: part?.partName};
-    }),
-  );
-}
-
 export default function HomeScreen() {
   const user = useCurrentUser();
   const label = useAsync(`membership|${user.userId}`, () =>
@@ -185,9 +163,11 @@ export default function HomeScreen() {
   const stats = useAsync(`home-stats|${user.userId}`, () =>
     loadStats(user.userId),
   );
-  const recent = useAsync(`home-recent|${user.userId}`, () =>
-    loadRecent(user.userId),
+  // Same cards as the practice tab's "이어서 연습": tap to start again as before.
+  const recent = useAsync(`practice-list|${user.userId}`, () =>
+    loadPracticeList(user.userId),
   );
+  const {startAgain, startingKey, startError} = useStartAgain();
   useReloadOnFocus(stats.reload);
   useReloadOnFocus(scores.reload);
   useReloadOnFocus(managed.reload);
@@ -310,11 +290,11 @@ export default function HomeScreen() {
         </Section>
 
         <Section
-          title="최근 연습"
+          title="이어서 연습"
           right={
             <LinkText
-              label="기록 전체"
-              onPress={() => router.navigate(Routes.history)}
+              label="연습 전체"
+              onPress={() => router.navigate(Routes.practice)}
             />
           }
         >
@@ -326,36 +306,14 @@ export default function HomeScreen() {
               onRetry={recent.reload}
             />
           ) : recent.data && recent.data.length > 0 ? (
-            <View>
-              {recent.data.map(({session, title, partName}) => (
-                <Pressable
-                  key={session.sessionId}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${title} 연습 결과 보기`}
-                  onPress={() =>
-                    router.push(Routes.practiceResult(session.sessionId))
-                  }
-                  style={({pressed}) => [
-                    styles.recentRow,
-                    pressed && styles.pressed,
-                  ]}
-                >
-                  <AppText style={styles.recentDate}>
-                    {formatRelativeDay(session.startedAt)}
-                  </AppText>
-                  <AppText style={styles.recentTitle} numberOfLines={1}>
-                    {title}
-                    {partName ? (
-                      <AppText style={styles.recentPart}> · {partName}</AppText>
-                    ) : null}
-                  </AppText>
-                  <AppText variant="caption">
-                    {formatDuration(session.creditedSeconds)}
-                  </AppText>
-                  <Icon name="next" size={18} color={Colors.textSecondary} />
-                </Pressable>
-              ))}
-            </View>
+            <>
+              <ErrorText message={startError} />
+              <ContinueCards
+                items={recent.data}
+                startingKey={startingKey}
+                onStart={startAgain}
+              />
+            </>
           ) : (
             <AppText variant="caption">아직 연습 기록이 없어요.</AppText>
           )}
@@ -462,20 +420,4 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   link: {fontSize: 14, fontWeight: '600', color: Colors.textSecondary},
-  recentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.line,
-  },
-  recentDate: {
-    width: 64,
-    fontSize: 13,
-    color: Colors.textSecondary,
-    fontVariant: ['tabular-nums'],
-  },
-  recentTitle: {flex: 1, minWidth: 0, fontSize: 15, fontWeight: '600'},
-  recentPart: {fontWeight: '400', color: Colors.textSecondary},
 });

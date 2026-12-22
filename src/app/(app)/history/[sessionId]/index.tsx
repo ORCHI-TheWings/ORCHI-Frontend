@@ -7,11 +7,13 @@ import {
   View,
 } from 'react-native';
 
+import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {CoverageBar, SessionChips} from '@/components/practice/summary-parts';
 import {StaffSystem, type MeasureView} from '@/components/score/staff-system';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
+import {ErrorText} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
 import {
   EmptyView,
@@ -34,8 +36,10 @@ import {
   type MetricKey,
   type ProblemItem,
 } from '@/data/report-format';
+import {loadPracticeItem} from '@/data/practice-list';
 import {loadSessionSummary, type SessionSummary} from '@/data/session-summary';
 import {useAsync} from '@/hooks/use-async';
+import {useStartAgain} from '@/hooks/use-start-again';
 import {percent} from '@/lib/format';
 import {sessionMarks} from '@/score/judgment';
 import {elementsByMeasure, sortByPlayOrder} from '@/score/notation';
@@ -47,7 +51,7 @@ export default function PracticeResultScreen() {
     () => loadSessionSummary(sessionId ?? ''),
   );
   const back = () =>
-    router.canGoBack() ? router.back() : router.navigate(Routes.history);
+    router.canGoBack() ? router.back() : router.navigate(Routes.practice);
   const [deleting, setDeleting] = useState(false);
 
   return (
@@ -70,7 +74,10 @@ export default function PracticeResultScreen() {
       ) : error || !data ? (
         <ErrorView message={errorMessage(error)} onRetry={reload} />
       ) : (
-        <Result summary={data} />
+        <>
+          <Result summary={data} />
+          <PracticeAgainBar session={data.session} />
+        </>
       )}
       {deleting && sessionId ? (
         <ConfirmDialog
@@ -82,11 +89,46 @@ export default function PracticeResultScreen() {
           onConfirm={async () => {
             await deletePracticeSession(sessionId);
             setDeleting(false);
-            router.replace(Routes.history);
+            router.replace(Routes.practice);
           }}
         />
       ) : null}
     </>
+  );
+}
+
+/**
+ * Bottom bar of a record: start the same practice again at once, or open practice setup
+ * filled with it to change something first.
+ */
+function PracticeAgainBar({session}: {session: Schemas['PracticeSession']}) {
+  const item = useAsync(`practice-item|${session.sessionId}`, () =>
+    loadPracticeItem(session),
+  );
+  const {startAgain, startingKey, startError} = useStartAgain();
+  const ready = item.data ?? null;
+  const blockedReason = ready?.blockedReason ?? null;
+  return (
+    <View style={styles.againBar}>
+      <View style={styles.againText}>
+        <ErrorText message={startError ?? blockedReason} />
+        {item.error ? <ErrorText message={errorMessage(item.error)} /> : null}
+      </View>
+      <Button
+        label="조건 바꿔서 연습"
+        disabled={!ready || startingKey !== null}
+        onPress={() =>
+          ready && router.push(Routes.practiceSetup(ready.setupParams))
+        }
+      />
+      <Button
+        label="같은 조건으로 다시 연습"
+        variant="primary"
+        loading={startingKey !== null}
+        disabled={!ready || blockedReason !== null}
+        onPress={() => ready && startAgain(ready)}
+      />
+    </View>
   );
 }
 
@@ -349,6 +391,19 @@ const styles = StyleSheet.create({
   },
   noJudgmentTitle: {fontSize: 17, fontWeight: '700', color: Colors.warning},
   noJudgmentBody: {fontSize: 15, lineHeight: 22, color: Colors.text},
+  againBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.xl,
+    paddingVertical: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+    backgroundColor: Colors.background,
+  },
+  againText: {flex: 1, minWidth: 160},
   pressed: {opacity: 0.7},
   problem: {borderBottomWidth: 1, borderBottomColor: Colors.line},
   problemToggle: {
