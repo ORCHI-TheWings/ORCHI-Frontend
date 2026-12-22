@@ -832,10 +832,17 @@ function Editor({
           confirmLabel="모두 맞아요"
           onClose={() => setConfirmAllOpen(false)}
           onConfirm={async () => {
-            await editor.confirmMany(
+            const ok = await editor.confirmMany(
               `불확실한 음표 ${uncertainCount}개 인식 확인`,
               editor.elements.filter(e => e.recognitionStatus === 'UNCERTAIN'),
             );
+            // Partway failures keep the dialog open; the notes already confirmed are in the
+            // change list, so pressing again confirms only the rest.
+            if (!ok) {
+              throw new Error(
+                '일부 음표를 확인하지 못했어요. 다시 누르면 남은 음표만 확인해요.',
+              );
+            }
             setConfirmAllOpen(false);
           }}
         />
