@@ -4,7 +4,7 @@ import {StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {SessionChips} from '@/components/practice/summary-parts';
-import {ScoreScroll} from '@/components/score/score-scroll';
+import {ScorePager} from '@/components/score/score-pager';
 import {ErrorView, LoadingView, ScreenHeader} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
@@ -15,8 +15,8 @@ import {sessionMarks} from '@/score/judgment';
 
 /**
  * "악보에서 모아보기": the whole part with every wrong note marked the same way as during
- * practice, shown the same way as the score viewer (one sheet scrolling down, pinch zoom,
- * page number while scrolling). Only the bar above differs.
+ * practice, shown the same way as the score viewer (pages turned sideways, thumbnails to
+ * jump to a page, pinch zoom). Only the bar above differs.
  */
 export default function ProblemMeasuresScreen() {
   const {sessionId} = useLocalSearchParams<{sessionId: string}>();
@@ -69,7 +69,7 @@ function MarkedScore({summary}: {summary: SessionSummary}) {
           </AppText>
         </View>
       </View>
-      <ScoreScroll
+      <ScorePager
         measures={notation.measures}
         elements={notation.elements}
         noteMarks={noteMarks}

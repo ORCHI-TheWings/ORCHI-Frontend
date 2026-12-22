@@ -12,7 +12,7 @@ import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {OriginalPages} from '@/components/score/original-pages';
-import {ScoreScroll} from '@/components/score/score-scroll';
+import {ScorePager} from '@/components/score/score-pager';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
 import {PartTabs, SwitchToggle} from '@/components/ui/controls';
@@ -64,9 +64,9 @@ async function loadViewer(scoreId: string) {
 }
 
 /**
- * Score viewer (SCORE-003): the current version of a score with its notes, on one sheet
- * scrolled top to bottom. Pages keep the editor's layout so strokes drawn per page land
- * in the same place, but they are stacked without gaps or page numbers.
+ * Score viewer (SCORE-003): the current version of a score with its notes, one page at a
+ * time, turned sideways. Pages keep the editor's layout so strokes drawn per page land in
+ * the same place.
  * Opens from the score lists; practice and editing start from here.
  */
 export default function ScoreViewerScreen() {
@@ -329,7 +329,7 @@ function Viewer({
             body="악보 읽기가 끝나면 여기에 보여요."
           />
         ) : (
-          <ScoreScroll
+          <ScorePager
             measures={measures}
             elements={elements}
             marks={marks}
