@@ -4,6 +4,7 @@ import {ApiError, unwrap} from '@/api/errors';
 import {isDemoSession} from '@/auth/demo';
 import {USE_MOCKS} from '@/config';
 import {manageableGroupIds, treeMemberCount} from '@/data/group-tree';
+import {getGroup, listGroupMemberships} from '@/data/groups';
 import {getActiveVersion, listVersions} from '@/data/scores';
 import * as mock from '@/mocks/api';
 
@@ -204,6 +205,28 @@ export async function groupMemberCount(groupId: string): Promise<number> {
   }
   if (USE_MOCKS) return mock.groupMemberCount(groupId);
   return completeTreeCount(groupId);
+}
+
+/**
+ * The score's group is the user's own solo group: a top-level group whose only member is
+ * the user. Only then is publishing "applying to my score" with no announcement. A
+ * one-member subgroup still gets an announcement: a conductor above it publishes to that
+ * member. Anything that cannot be read counts as not solo, so the announcement stays.
+ */
+export async function isOwnSoloGroup(
+  groupId: string,
+  userId: string,
+  memberCount: number | null,
+): Promise<boolean> {
+  if (memberCount !== 1) return false;
+  try {
+    const group = await getGroup(groupId);
+    if (group.parentGroupId) return false;
+    const {memberships} = await listGroupMemberships(groupId);
+    return memberships.length === 1 && memberships[0].userId === userId;
+  } catch {
+    return false;
+  }
 }
 
 async function completeTreeCount(groupId: string): Promise<number> {

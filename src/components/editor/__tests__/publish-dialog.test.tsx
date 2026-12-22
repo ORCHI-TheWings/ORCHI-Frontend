@@ -12,7 +12,7 @@ jest.mock('@/data/scores', () => ({
   VERSION_NOT_READY_MESSAGE: '',
 }));
 
-const open = async (memberCount: number | null) =>
+const open = async (memberCount: number | null, solo = false) =>
   await render(
     <PublishDialog
       visible
@@ -21,6 +21,7 @@ const open = async (memberCount: number | null) =>
       groupId="g"
       groupName="플루트 1st"
       memberCount={memberCount}
+      solo={solo}
       changes={['3마디 p 추가']}
       onPublished={() => {}}
     />,
@@ -35,7 +36,7 @@ describe('PublishDialog', () => {
   });
 
   it('shows "적용" with no target or announcement when I am the only member', async () => {
-    await open(1);
+    await open(1, true);
     expect(await screen.findByText('편집한 내용 적용')).toBeTruthy();
     expect(
       screen.getByText('편집한 내용을 내 악보에 적용할까요?'),
@@ -45,5 +46,12 @@ describe('PublishDialog', () => {
     expect(
       screen.queryByText('연습 중인 단원에게는 연습 종료 후 적용됩니다'),
     ).toBeNull();
+  });
+
+  it('announces to a one-member subgroup published from above', async () => {
+    await open(1, false);
+    expect(await screen.findByText('변경사항 배포')).toBeTruthy();
+    expect(screen.getByText('플루트 1st (1명)')).toBeTruthy();
+    expect(screen.getByText('배포하기')).toBeTruthy();
   });
 });

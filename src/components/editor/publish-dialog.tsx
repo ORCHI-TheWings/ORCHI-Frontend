@@ -34,6 +34,7 @@ export function PublishDialog({
   groupId,
   groupName,
   memberCount,
+  solo,
   changes,
   onPublished,
 }: {
@@ -43,10 +44,11 @@ export function PublishDialog({
   groupId: string;
   groupName: string;
   memberCount: number | null;
+  /** The user's own top-level one-member group: apply without an announcement. */
+  solo: boolean;
   changes: string[];
   onPublished: () => void;
 }) {
-  const solo = memberCount === 1;
   const [sendNotice, setSendNotice] = useState(!solo);
   const [notice, setNotice] = useState(
     changes[0] ? `${changes[0]} 지시를 확인해 주세요` : '악보가 업데이트됐어요',

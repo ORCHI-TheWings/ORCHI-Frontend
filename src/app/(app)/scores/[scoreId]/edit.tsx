@@ -56,6 +56,7 @@ import {
   groupMemberCount,
   findDraft,
   listAnnotations,
+  isOwnSoloGroup,
   startDraft,
   updateChangeSummary,
 } from '@/data/editor';
@@ -127,10 +128,11 @@ async function loadEditor(scoreId: string, userId: string) {
     groupMemberCount(score.groupId).catch(() => null),
     listAnnotations(draft.versionId),
   ]);
+  const solo = await isOwnSoloGroup(score.groupId, userId, memberCount);
   return {
     score,
     entry,
-    editing: {score, parts, draft, groupName, memberCount, annotations},
+    editing: {score, parts, draft, groupName, memberCount, solo, annotations},
   };
 }
 
@@ -265,6 +267,7 @@ function Editor({
   draft,
   groupName,
   memberCount,
+  solo,
   annotations: initialAnnotations,
   partId,
   onPartChange,
@@ -555,7 +558,7 @@ function Editor({
             <Button label="초안 저장" onPress={saveDraft} loading={saving} />
             <Button
               // Someone practicing alone has nobody to publish to (see PublishDialog).
-              label={memberCount === 1 ? '적용' : '배포'}
+              label={solo ? '적용' : '배포'}
               variant="primary"
               onPress={() => setPublishOpen(true)}
             />
@@ -790,6 +793,7 @@ function Editor({
           groupId={score.groupId}
           groupName={groupName}
           memberCount={memberCount}
+          solo={solo}
           changes={editor.changes}
           onPublished={() => {
             setPublishOpen(false);
