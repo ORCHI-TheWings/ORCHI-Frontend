@@ -239,6 +239,12 @@ function ManageGroups({
             const action = pending;
             setPending(null);
             if (action.kind === 'deleteGroup') {
+              // This screen was opened on the group just deleted: its tree can't be read
+              // again, so open the top group instead of reloading into an error.
+              if (action.groupId === initialGroupId && failures.length === 0) {
+                router.replace(Routes.groupManage(root.group.groupId));
+                return;
+              }
               setSelectedId(root.group.groupId);
             }
             changed({text: doneTextOf(action), failures});
