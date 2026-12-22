@@ -1,5 +1,5 @@
 import {Fragment, useRef, useState, type ComponentRef} from 'react';
-import {Animated, Pressable, StyleSheet, View} from 'react-native';
+import {Animated, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {GestureDetector, usePanGesture} from 'react-native-gesture-handler';
 
 import {Icon, type IconName} from '@/components/ui/icon';
@@ -21,6 +21,25 @@ export type DockTool<K extends string> = {
 };
 
 const EDGE_GAP = 16;
+const BAR_THICKNESS = {vertical: 64, horizontal: 60};
+
+/**
+ * Room the bar takes at its edge, so the score can start beside it instead of under it (#30).
+ * The score stays scrollable and zoomable underneath; this only sets where it begins.
+ */
+export function dockInset(side: DockSide): {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+} {
+  const inset = {left: 0, right: 0, top: 0, bottom: 0};
+  inset[side] =
+    side === 'left' || side === 'right'
+      ? BAR_THICKNESS.vertical + EDGE_GAP
+      : BAR_THICKNESS.horizontal + 12;
+  return inset;
+}
 
 /**
  * Editing tools on a bar that floats over the score; the score never moves for it.
@@ -131,19 +150,30 @@ export function ToolDock<K extends string>({
               </View>
             </View>
           </GestureDetector>
-          {tools.map(tool => (
-            <Fragment key={tool.key}>
-              <ToolButton
-                tool={tool}
-                selected={selected === tool.key}
-                vertical={vertical}
-                onPress={() => onSelect(tool.key)}
-              />
-              {tool.endsGroup ? (
-                <View style={vertical ? styles.dividerH : styles.dividerV} />
-              ) : null}
-            </Fragment>
-          ))}
+          {/* A bar longer than the screen scrolls instead of running under the footer. */}
+          <ScrollView
+            horizontal={!vertical}
+            style={styles.tools}
+            contentContainerStyle={
+              vertical ? styles.toolsVertical : styles.toolsHorizontal
+            }
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
+          >
+            {tools.map(tool => (
+              <Fragment key={tool.key}>
+                <ToolButton
+                  tool={tool}
+                  selected={selected === tool.key}
+                  vertical={vertical}
+                  onPress={() => onSelect(tool.key)}
+                />
+                {tool.endsGroup ? (
+                  <View style={vertical ? styles.dividerH : styles.dividerV} />
+                ) : null}
+              </Fragment>
+            ))}
+          </ScrollView>
         </Animated.View>
       </View>
     </View>
@@ -191,10 +221,24 @@ function ToolButton<K extends string>({
 
 const styles = StyleSheet.create({
   anchor: {position: 'absolute'},
-  anchor_left: {left: EDGE_GAP, top: EDGE_GAP},
-  anchor_right: {right: EDGE_GAP, top: EDGE_GAP},
-  anchor_top: {left: 0, right: 0, top: 12, alignItems: 'center'},
-  anchor_bottom: {left: 0, right: 0, bottom: 12, alignItems: 'center'},
+  // Each anchor is bounded on both ends so the bar can never be longer than the canvas.
+  anchor_left: {left: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP},
+  anchor_right: {right: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP},
+  anchor_top: {
+    left: EDGE_GAP,
+    right: EDGE_GAP,
+    top: 12,
+    alignItems: 'center',
+  },
+  anchor_bottom: {
+    left: EDGE_GAP,
+    right: EDGE_GAP,
+    bottom: 12,
+    alignItems: 'center',
+  },
+  tools: {flexShrink: 1},
+  toolsVertical: {alignItems: 'center', gap: 2},
+  toolsHorizontal: {flexDirection: 'row', alignItems: 'center', gap: 2},
   bar: {
     backgroundColor: Colors.background,
     borderRadius: Radius.xl,
@@ -206,10 +250,16 @@ const styles = StyleSheet.create({
     shadowOffset: {width: 0, height: 2},
     elevation: 4,
   },
-  barVertical: {width: 64, paddingTop: 4, paddingBottom: 8},
+  barVertical: {
+    width: BAR_THICKNESS.vertical,
+    maxHeight: '100%',
+    paddingTop: 4,
+    paddingBottom: 8,
+  },
   barHorizontal: {
     flexDirection: 'row',
-    height: 60,
+    height: BAR_THICKNESS.horizontal,
+    maxWidth: '100%',
     paddingLeft: 4,
     paddingRight: 8,
   },
