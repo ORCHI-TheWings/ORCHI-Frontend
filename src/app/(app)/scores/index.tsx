@@ -1,13 +1,14 @@
 import {router} from 'expo-router';
-import {View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {ScoreThumbnail} from '@/components/score/score-thumbnail';
 import {Button} from '@/components/ui/button';
+import {Icon} from '@/components/ui/icon';
+import {AppText} from '@/components/ui/text';
 import {Chip} from '@/components/ui/controls';
 import {
-  EmptyView,
   ErrorView,
   LoadingView,
   ScreenBody,
@@ -19,6 +20,7 @@ import {
   RowIconButton,
 } from '@/components/ui/list-row';
 import {Routes} from '@/constants/routes';
+import {Colors, Radius, Spacing} from '@/constants/theme';
 import {manageableScoreGroups} from '@/data/editor';
 import {
   getActiveVersion,
@@ -69,11 +71,14 @@ export default function ScoresScreen() {
       <ScreenHeader
         title="악보"
         right={
-          <Button
-            label="악보 올리기"
-            variant="primary"
-            onPress={() => router.push(Routes.scoreUpload)}
-          />
+          data && data.length > 0 ? (
+            <Button
+              label="악보 올리기"
+              icon="plus"
+              variant="primary"
+              onPress={() => router.push(Routes.scoreUpload)}
+            />
+          ) : undefined
         }
       />
       {loading ? (
@@ -89,15 +94,7 @@ export default function ScoresScreen() {
       ) : (
         <ScreenBody>
           {data.length === 0 ? (
-            <EmptyView
-              title="아직 악보가 없어요"
-              action={
-                <Button
-                  label="악보 올리기"
-                  onPress={() => router.push(Routes.scoreUpload)}
-                />
-              }
-            />
+            <UploadCard />
           ) : (
             <View>
               {data.map(({score, active, firstPartId}) => (
@@ -153,3 +150,63 @@ export default function ScoresScreen() {
     </>
   );
 }
+
+/**
+ * With no scores yet, uploading is the only thing to do: a large dashed box in the middle of
+ * the screen. Once there is a score, "악보 올리기" sits in the header instead (#36).
+ */
+function UploadCard() {
+  return (
+    <View style={styles.emptyArea}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="악보 올리기"
+        onPress={() => router.push(Routes.scoreUpload)}
+        style={({pressed}) => [styles.upload, pressed && styles.pressed]}
+      >
+        <View style={styles.uploadIcon}>
+          <Icon name="plus" size={28} color={Colors.onPrimary} />
+        </View>
+        <AppText style={styles.uploadTitle}>악보 올리기</AppText>
+        <AppText variant="caption" style={styles.uploadBody}>
+          아직 악보가 없어요. 사진이나 PDF를 올리면 음표를 읽어 연습할 수 있게
+          만들어요.
+        </AppText>
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  emptyArea: {
+    flexGrow: 1,
+    minHeight: 600,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  upload: {
+    width: '100%',
+    maxWidth: 480,
+    alignItems: 'center',
+    gap: Spacing.sm,
+    paddingVertical: Spacing.xl * 2,
+    paddingHorizontal: Spacing.xl,
+    borderRadius: Radius.xl,
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: Colors.borderStrong,
+    backgroundColor: Colors.background,
+  },
+  pressed: {opacity: 0.7},
+  uploadIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.primary,
+    marginBottom: Spacing.sm,
+  },
+  uploadTitle: {fontSize: 19, lineHeight: 26, fontWeight: '700'},
+  uploadBody: {textAlign: 'center'},
+});

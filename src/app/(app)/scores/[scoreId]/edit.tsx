@@ -22,6 +22,7 @@ import {MemoInput} from '@/components/editor/memo-input';
 import {PublishDialog} from '@/components/editor/publish-dialog';
 import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
 import {
+  dockInset,
   ToolDock,
   type DockSide,
   type DockTool,
@@ -359,7 +360,11 @@ function Editor({
   );
 
   // 100% fits the page to the screen width; pinching re-lays the page out at the new size.
-  const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);
+  const inset = dockInset(dockSide);
+  const fitWidth = Math.min(
+    Math.max(canvasWidth - Spacing.xl * 2 - inset.left - inset.right, 280),
+    760,
+  );
   const pageWidth = fitWidth * zoom;
   const gap = (wideCanvas ? 7 : 5) * zoom;
   const drawTool: StrokeTool | null =
@@ -617,7 +622,13 @@ function Editor({
               }}
               contentContainerStyle={[
                 styles.canvasContent,
-                {minWidth: canvasWidth},
+                {
+                  minWidth: canvasWidth,
+                  paddingLeft: Spacing.xl + inset.left,
+                  paddingRight: Spacing.xl + inset.right,
+                  paddingTop: Spacing.xl + inset.top,
+                  paddingBottom: Spacing.xl + inset.bottom,
+                },
               ]}
             >
               <Animated.View

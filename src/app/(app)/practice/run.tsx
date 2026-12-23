@@ -39,6 +39,7 @@ import {
   TextField,
   ToggleChip,
 } from '@/components/ui/controls';
+import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Icon, type IconName} from '@/components/ui/icon';
 import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
@@ -379,6 +380,13 @@ function PracticeRun({
     [accompanimentNotation, playList],
   );
   const [playing, setPlaying] = useState<ReadonlySet<string>>(new Set());
+  const otherAccompaniments = accompaniments.filter(
+    a => a.scorePartId !== session.scorePartId,
+  );
+  const chosenIds = readAccompanimentIds(session.accompanimentSnapshot);
+  const mixable = otherAccompaniments.filter(a =>
+    chosenIds.includes(a.accompanimentId),
+  );
   const enabledIds = useMemo(
     () => new Set(tracks.map(t => t.id).filter(id => playing.has(id))),
     [tracks, playing],
@@ -484,6 +492,17 @@ function PracticeRun({
     },
     [],
   );
+
+  // "종료" sits in the same row as play: while playing it asks first (#37).
+  const [confirmEnd, setConfirmEnd] = useState(false);
+  const askToFinish = () => {
+    if (state.status === 'playing' || state.status === 'countIn') {
+      clock.pause();
+      setConfirmEnd(true);
+    } else {
+      void finish();
+    }
+  };
 
   const finish = async () => {
     if (ending) return;
@@ -743,16 +762,31 @@ function PracticeRun({
             !wide && styles.footerSideNarrow,
           ]}
         >
-          <IconButton
-            name="phones"
-            label="반주 믹서"
-            outlined
-            onPress={() => setMixerOpen(true)}
-          />
-          <Button label="종료" onPress={finish} loading={ending} />
+          {/* Only accompaniments chosen in the setup can be played (#37). */}
+          {mixable.length > 0 ? (
+            <IconButton
+              name="phones"
+              label="반주 믹서"
+              outlined
+              onPress={() => setMixerOpen(true)}
+            />
+          ) : null}
+          <Button label="종료" onPress={askToFinish} loading={ending} />
         </View>
       </View>
 
+      {confirmEnd ? (
+        <ConfirmDialog
+          title="연습을 끝낼까요?"
+          body="지금까지 연주한 부분까지 저장하고 결과를 보여 줘요. 계속하려면 취소한 뒤 재생을 누르세요."
+          confirmLabel="종료"
+          onClose={() => setConfirmEnd(false)}
+          onConfirm={async () => {
+            setConfirmEnd(false);
+            await finish();
+          }}
+        />
+      ) : null}
       <JumpDialog
         visible={jumpOpen}
         onClose={() => setJumpOpen(false)}
@@ -768,9 +802,7 @@ function PracticeRun({
       <MixerDialog
         visible={mixerOpen}
         onClose={() => setMixerOpen(false)}
-        accompaniments={accompaniments.filter(
-          a => a.scorePartId !== session.scorePartId,
-        )}
+        accompaniments={otherAccompaniments}
         selectedIds={readAccompanimentIds(session.accompanimentSnapshot)}
         playing={playing}
         onToggle={id =>
@@ -894,8 +926,15 @@ function JumpDialog({
 }) {
   const [text, setText] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const first = measures[0];
+  const last = measures[measures.length - 1];
+  const range =
+    first && last ? `${first.displayNumber}–${last.displayNumber}마디` : null;
   return (
     <Dialog visible={visible} title="마디·레터 이동" onClose={onClose}>
+      {range ? (
+        <AppText variant="caption">{range} 안에서 이동할 수 있어요.</AppText>
+      ) : null}
       {sections.length > 0 ? (
         <View style={styles.dialogSection}>
           <AppText variant="bodyBold">레터</AppText>
@@ -915,6 +954,7 @@ function JumpDialog({
             keyboardType="number-pad"
             containerStyle={styles.jumpField}
             accessibilityLabel="이동할 마디 번호"
+            placeholder={first?.displayNumber}
           />
           <Button
             label="이동"
@@ -923,7 +963,11 @@ function JumpDialog({
                 m => m.displayNumber === text.trim(),
               );
               if (!target) {
-                setError('연습 범위 안의 마디 번호를 입력해 주세요.');
+                setError(
+                  range
+                    ? `${range} 안의 마디 번호를 입력해 주세요.`
+                    : '연습 범위 안의 마디 번호를 입력해 주세요.',
+                );
                 return;
               }
               setError(null);
