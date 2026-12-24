@@ -17,6 +17,8 @@ import {Colors, Spacing} from '@/constants/theme';
 
 type Step = 1 | 2 | 3;
 
+const PASSWORD_MAX_BYTES = 72;
+
 const TITLES: Record<Step, string> = {
   1: '이메일을 입력해 주세요',
   2: '비밀번호를 정해 주세요',
@@ -102,6 +104,13 @@ export default function SignUpScreen() {
         passwordConfirm === '' ? 'passwordConfirm' : null,
       ].filter((f): f is string => f !== null);
       if (empty.length > 0) return fail(empty, '비밀번호를 입력해 주세요');
+      // The server hashes passwords with bcrypt, which reads only the first 72 bytes.
+      if (new TextEncoder().encode(password).length > PASSWORD_MAX_BYTES) {
+        return fail(
+          ['password'],
+          '비밀번호가 너무 길어요. 영문 기준 72자, 한글은 24자까지 쓸 수 있어요.',
+        );
+      }
       if (!confirmMatches) {
         return fail(['passwordConfirm'], '비밀번호가 일치하지 않아요');
       }
