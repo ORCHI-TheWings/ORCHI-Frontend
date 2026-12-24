@@ -33,7 +33,7 @@ import {
   listMyAnnouncements,
   todayLocalDate,
 } from '@/data/home';
-import {listPracticeSessions} from '@/data/practice';
+import {listPlayedSessions} from '@/data/practice';
 import {
   getActiveVersion,
   hasOpenVersion,
@@ -62,7 +62,7 @@ type ScoreCardData = {
 async function loadScores(userId: string): Promise<ScoreCardData[]> {
   const [scores, sessions] = await Promise.all([
     listUserScores(userId),
-    listPracticeSessions(userId).catch(() => []),
+    listPlayedSessions(userId).catch(() => []),
   ]);
   // Last practice per score, to mark scores updated since then.
   const versionScore = new Map<string, string>();
@@ -146,7 +146,7 @@ async function loadStats(userId: string) {
 
 /** Last few practice sessions with their score title and part name. */
 async function loadRecent(userId: string) {
-  const sessions = (await listPracticeSessions(userId))
+  const sessions = (await listPlayedSessions(userId))
     .slice()
     .sort((a, b) => (a.startedAt < b.startedAt ? 1 : -1))
     .slice(0, 3);

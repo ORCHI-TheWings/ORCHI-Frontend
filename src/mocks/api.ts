@@ -181,6 +181,23 @@ export function listUserAnnouncements(): Promise<S['AnnouncementPage']> {
 
 const BASE_LIFETIME_SECONDS = 12 * 3600;
 
+/**
+ * Up to when a session is credited (entities §2.1): an ended one to its end, an aborted one
+ * only to its last record, i.e. the end of its last run, or its start when it has none.
+ */
+function creditedUntil(
+  session: S['PracticeSession'],
+  body: {status: S['SessionStatus']; endedAt?: string},
+): string {
+  const endedAt = body.endedAt ?? new Date().toISOString();
+  if (body.status !== 'ABORTED') return endedAt;
+  const lastRunEnd = (runs.get(session.sessionId) ?? [])
+    .map(run => run.endedAt)
+    .sort()
+    .pop();
+  return lastRunEnd ?? session.startedAt;
+}
+
 function sessionSeconds(session: S['PracticeSession']): number {
   if (!session.endedAt) return 0;
   return Math.max(
@@ -278,7 +295,9 @@ export function endPracticeSession(
     ...session,
     sessionStatus: body.status,
     endedAt,
-    creditedSeconds: Math.round(sessionSeconds({...session, endedAt})),
+    creditedSeconds: Math.round(
+      sessionSeconds({...session, endedAt: creditedUntil(session, body)}),
+    ),
   };
   sessions.set(sessionId, ended);
   const sessionRuns = runs.get(sessionId) ?? [];

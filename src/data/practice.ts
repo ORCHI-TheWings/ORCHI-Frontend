@@ -54,6 +54,7 @@ export function getPracticeSession(
   );
 }
 
+/** All my practice sessions, as the server lists them (newest 50). */
 export async function listPracticeSessions(
   userId: string,
 ): Promise<S['PracticeSession'][]> {
@@ -64,6 +65,28 @@ export async function listPracticeSessions(
     }),
   );
   return page.content;
+}
+
+/**
+ * My practice sessions for the lists (history, 이어서 연습, home), without the ones that were
+ * never played (#40): leaving the practice screen before any run was saved closes the session
+ * as ABORTED, and an aborted session is credited only up to its last record, so 0 seconds.
+ * A session still IN_PROGRESS (the app was killed before closing it) stays: it may hold runs.
+ * Practice-time stats come from their own endpoints, so nothing is lost there.
+ * TODO(needs confirmation: entities §2.1 credited_seconds): that an ABORTED session with no
+ * run is credited 0 seconds by the server.
+ */
+export async function listPlayedSessions(
+  userId: string,
+): Promise<S['PracticeSession'][]> {
+  return (await listPracticeSessions(userId)).filter(wasPlayed);
+}
+
+/** False only for a session closed without any run (ABORTED, 0 seconds credited). */
+export function wasPlayed(session: S['PracticeSession']): boolean {
+  return !(
+    session.sessionStatus === 'ABORTED' && session.creditedSeconds === 0
+  );
 }
 
 /**
