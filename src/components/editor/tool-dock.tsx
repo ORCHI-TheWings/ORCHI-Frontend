@@ -16,6 +16,8 @@ export type DockTool<K extends string> = {
   glyph?: string;
   /** Icon without the caption below it (music marks). */
   hideLabel?: boolean;
+  /** Short text under the icon or glyph instead of the label (marks that look alike). */
+  caption?: string;
   /** Tools after this one start a new group (a divider is drawn). */
   endsGroup?: boolean;
 };
@@ -210,9 +212,9 @@ function ToolButton<K extends string>({
       ) : (
         <AppText style={[styles.glyph, {color}]}>{tool.glyph}</AppText>
       )}
-      {tool.icon && !tool.hideLabel ? (
+      {tool.caption || (tool.icon && !tool.hideLabel) ? (
         <AppText style={[styles.toolLabel, {color}]} numberOfLines={1}>
-          {tool.label}
+          {tool.caption ?? tool.label}
         </AppText>
       ) : null}
     </Pressable>

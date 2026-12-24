@@ -92,15 +92,22 @@ const TOOLS: DockTool<Tool>[] = [
   {key: 'text', label: '글자', icon: 'text', endsGroup: true},
   {key: 'p', label: '여리게 p', glyph: 'p'},
   {key: 'f', label: '세게 f', glyph: 'f'},
-  {key: 'crescendo', label: '크레센도', icon: 'crescendo', hideLabel: true},
+  // The two wedges and the accent all look like ">", so each gets a caption (#38).
+  {key: 'crescendo', label: '크레센도', icon: 'crescendo', caption: 'cresc.'},
   {
     key: 'decrescendo',
     label: '데크레센도',
     icon: 'decrescendo',
-    hideLabel: true,
+    caption: 'decresc.',
   },
-  {key: 'accent', label: '악센트', glyph: '>'},
-  {key: 'staccato', label: '스타카토', glyph: '·', endsGroup: true},
+  {key: 'accent', label: '악센트', glyph: '>', caption: '악센트'},
+  {
+    key: 'staccato',
+    label: '스타카토',
+    glyph: '·',
+    caption: '스타카토',
+    endsGroup: true,
+  },
   {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
   {key: 'correct', label: '인식 확인', icon: 'check'},
 ];
