@@ -6,7 +6,7 @@ import {
   getVersion,
   loadPartNotation,
 } from '@/data/scores';
-import {parseRangeSnapshot} from '@/data/snapshots';
+import {parseRangeSnapshot, rangeDisplayNumbers} from '@/data/snapshots';
 import {formatRelativeDay} from '@/lib/format';
 
 /**
@@ -65,12 +65,10 @@ async function rangeLabelOf(
   const range = parseRangeSnapshot(session.rangeSnapshot);
   if (!range) return null;
   if (range.mode === 'ALL') return '전체';
-  const {measures} = await notation().catch(() => ({measures: []}));
-  const number = (id: string) =>
-    measures.find(m => m.measureId === id)?.displayNumber;
-  const start = number(range.startMeasureId);
-  const end = number(range.endMeasureId);
-  const span = start && end ? `${start}–${end}마디` : '';
+  const numbers = await rangeDisplayNumbers(range, () =>
+    notation().then(n => n.measures),
+  ).catch(() => null);
+  const span = numbers ? `${numbers.start}–${numbers.end}마디` : '';
   const label =
     range.mode === 'LETTER' ? `${range.letter ?? ''} ${span}`.trim() : span;
   return label || null;

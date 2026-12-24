@@ -245,6 +245,8 @@ function PracticeRun({
           startMeasureId: playList[0]?.measureId ?? '',
           endMeasureId: playList[playList.length - 1]?.measureId ?? '',
           loop: false,
+          startDisplayNumber: playList[0]?.displayNumber,
+          endDisplayNumber: playList[playList.length - 1]?.displayNumber,
         },
       ),
       startedAt: startedAt.toISOString(),
