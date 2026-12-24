@@ -578,7 +578,13 @@ function PracticeRun({
   const rangeText =
     first && last ? `${first.displayNumber}–${last.displayNumber}마디` : '';
   const micNotice = microphoneNotice(mic.status, state.status !== 'ready');
-  const notice = saveError ?? micNotice ?? lastStatus ?? headline;
+  // Practicing without judgment is shown as a banner; the caption line was easy to miss.
+  const micFailed =
+    mic.status === 'denied' ||
+    mic.status === 'error' ||
+    (mic.status === 'unsupported' && micNotice !== null);
+  const notice =
+    saveError ?? (micFailed ? null : micNotice) ?? lastStatus ?? headline;
   const judging = SIMULATED_ANALYZER || mic.status === 'listening';
 
   return (
@@ -668,6 +674,11 @@ function PracticeRun({
           </View>
         ) : null}
         <PageIndicator page={page} pageCount={pageCount} onTurn={turnPage} />
+        {micFailed && micNotice ? (
+          <View style={styles.micWarning} accessibilityRole="alert">
+            <AppText style={styles.micWarningText}>{micNotice}</AppText>
+          </View>
+        ) : null}
         {judging && enabledIds.size > 0 && accompaniment.supported ? (
           <View style={styles.earphone} accessibilityRole="alert">
             <AppText style={styles.earphoneText}>
@@ -1066,6 +1077,22 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: Spacing.lg,
+  },
+  micWarning: {
+    marginHorizontal: Spacing.xl,
+    marginBottom: Spacing.sm,
+    paddingVertical: Spacing.sm,
+    paddingHorizontal: Spacing.md,
+    borderRadius: 8,
+    borderWidth: 2,
+    borderColor: Colors.warning,
+    backgroundColor: Colors.warningSurface,
+  },
+  micWarningText: {
+    fontSize: 15,
+    fontWeight: '700',
+    textAlign: 'center',
+    color: Colors.warning,
   },
   earphone: {
     marginHorizontal: Spacing.xl,

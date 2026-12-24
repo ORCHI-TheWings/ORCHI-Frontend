@@ -21,6 +21,9 @@ export const Colors = {
   textSecondary: '#5F5F63',
   /** Hairlines and outlined cards/buttons (mockup canvas). */
   line: '#E4E4E7',
+  /** Warnings that must not be missed mid-practice (no microphone, no judgment). */
+  warning: '#8A6400',
+  warningSurface: '#FFF6DC',
   /** Sidebar and score backdrop. */
   sidebar: '#F7F7F8',
   /** Selected menu item background. */

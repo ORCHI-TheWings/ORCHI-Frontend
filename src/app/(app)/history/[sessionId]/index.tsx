@@ -29,6 +29,7 @@ import {deletePracticeSession} from '@/data/practice';
 import {
   METRIC_LABELS,
   metricOfProblem,
+  noJudgmentReason,
   problemLabel,
   type MetricKey,
   type ProblemItem,
@@ -112,6 +113,10 @@ function Result({summary}: {summary: SessionSummary}) {
       </ScreenBody>
     );
   }
+  // Runs were saved but no note was judged: usually no microphone. Without this the empty
+  // result read as "no problems".
+  const noJudgment = noJudgmentReason(view);
+  const judgedNothing = noJudgment !== null;
   const worst = (metric: MetricKey) =>
     view.problems
       .filter(p => metricOfProblem(p.metricType) === metric)
@@ -124,6 +129,17 @@ function Result({summary}: {summary: SessionSummary}) {
         <AppText style={styles.part}>{part.partName}</AppText>
         <SessionChips summary={summary} />
       </View>
+
+      {judgedNothing ? (
+        <View style={styles.noJudgment} accessibilityRole="alert">
+          <AppText style={styles.noJudgmentTitle}>판정한 음이 없어요</AppText>
+          <AppText style={styles.noJudgmentBody}>
+            {noJudgment === 'deferred'
+              ? '연주 소리는 들어왔지만 모든 음이 판정 보류로 남았어요. 분석이 제때 끝나지 않은 음은 판정하지 않아요. 연습시간은 기록에 남아요.'
+              : '마이크가 열리지 않았거나 연주 소리가 들리지 않아 이번 연습은 판정하지 못했어요. 연습시간은 기록에 남아요.'}
+          </AppText>
+        </View>
+      ) : null}
 
       <View style={styles.cards}>
         {(['PITCH', 'RHYTHM', 'DYNAMICS'] as MetricKey[])
@@ -150,14 +166,16 @@ function Result({summary}: {summary: SessionSummary}) {
                 </AppText>
                 <AppText variant="caption">
                   {summaryOfMetric
-                    ? '기준 안에 들었어요'
+                    ? `판정한 음 ${summaryOfMetric.judgedCount}개 중 기준 안`
                     : '판정한 음이 없어요'}
                 </AppText>
                 <View style={styles.cardFooter}>
                   <AppText variant="caption">
                     {problem
                       ? `가장 많이 틀린 곳 · ${problem.displayNumber}마디 ${problemLabel(problem)}`
-                      : '기록된 문제 없음'}
+                      : summaryOfMetric
+                        ? '기록된 문제 없음'
+                        : '–'}
                   </AppText>
                 </View>
               </View>
@@ -190,7 +208,11 @@ function Result({summary}: {summary: SessionSummary}) {
         }
       >
         {view.problems.length === 0 ? (
-          <AppText variant="caption">기준을 벗어난 마디가 없어요.</AppText>
+          <AppText variant="caption">
+            {judgedNothing
+              ? '판정한 음이 없어 문제 마디를 찾지 못했어요.'
+              : '기준을 벗어난 마디가 없어요.'}
+          </AppText>
         ) : (
           <ProblemList summary={summary} problems={view.problems} />
         )}
@@ -317,6 +339,16 @@ function ProblemList({
 }
 
 const styles = StyleSheet.create({
+  noJudgment: {
+    padding: Spacing.lg,
+    gap: Spacing.xs,
+    borderRadius: 12,
+    borderWidth: 2,
+    borderColor: Colors.warning,
+    backgroundColor: Colors.warningSurface,
+  },
+  noJudgmentTitle: {fontSize: 17, fontWeight: '700', color: Colors.warning},
+  noJudgmentBody: {fontSize: 15, lineHeight: 22, color: Colors.text},
   pressed: {opacity: 0.7},
   problem: {borderBottomWidth: 1, borderBottomColor: Colors.line},
   problemToggle: {
