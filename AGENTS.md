@@ -26,14 +26,14 @@ Run `git submodule update --init` if `docs/` is empty.
 Do not edit files under `docs/` from this repository. Document changes go to ORCHI-Docs through their own pull request.
 The document index is `docs/AGENTS.md`. The source documents are large, so read only the sections you need.
 
-| Priority | Document                                                                           | Use                                                                                 |
-| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 1        | `docs/architecture/orchi-service-design/api-spec.md`                               | API specification. The reference for everything sent to or received from the server |
-| 1        | `docs/architecture/orchi-service-design/openapi.yaml`                              | OpenAPI version of the spec. Generate API types from it                             |
-| 2        | `docs/architecture/orchi-service-design/entities.md`                               | Entity vocabulary                                                                   |
-| 2        | `docs/architecture/orchi-service-design/diagrams/flowchart/`, `diagrams/sequence/` | User flows per feature, real-time practice loop, session save sequence              |
-| 3        | `docs/planning/orchi_functional_requirements.md`                                   | Functional requirements (IDs) and open decisions                                    |
-| 3        | `docs/rules/`                                                                      | Team workflow and coding style guide                                                |
+| Priority | Document                                                                          | Use                                                                                 |
+| -------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 1        | `docs/architecture/orci-service-design/api-spec.md`                               | API specification. The reference for everything sent to or received from the server |
+| 1        | `docs/architecture/orci-service-design/openapi.yaml`                              | OpenAPI version of the spec. Generate API types from it                             |
+| 2        | `docs/architecture/orci-service-design/entities.md`                               | Entity vocabulary                                                                   |
+| 2        | `docs/architecture/orci-service-design/diagrams/flowchart/`, `diagrams/sequence/` | User flows per feature, real-time practice loop, session save sequence              |
+| 3        | `docs/planning/orci_functional_requirements.md`                                   | Functional requirements (IDs) and open decisions                                    |
+| 3        | `docs/rules/`                                                                     | Team workflow and coding style guide                                                |
 
 When documents conflict, follow the one with the higher priority. Do not use the final design proposal (submitted document) as a reference.
 

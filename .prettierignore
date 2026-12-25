@@ -8,5 +8,5 @@ android/
 package-lock.json
 docs/
 
-# Generated from docs/architecture/orchi-service-design/openapi.yaml (npm run api:types)
+# Generated from docs/architecture/orci-service-design/openapi.yaml (npm run api:types)
 src/api/schema.d.ts
