@@ -15,10 +15,13 @@ export function ScoreThumbnail({
   versionId,
   scorePartId,
   width,
+  framed = true,
 }: {
   versionId: string | undefined;
   scorePartId: string | undefined;
   width: number;
+  /** Draw the sheet's own thin border; off when a card around it already has one. */
+  framed?: boolean;
 }) {
   const key = versionId && scorePartId ? `${versionId}|${scorePartId}` : null;
   const {data} = useAsync(key, () =>
@@ -34,7 +37,7 @@ export function ScoreThumbnail({
     : [];
   return (
     <View
-      style={[styles.sheet, {width, height, padding}]}
+      style={[styles.sheet, framed && styles.frame, {width, height, padding}]}
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants"
     >
@@ -52,10 +55,9 @@ export function ScoreThumbnail({
 }
 
 const styles = StyleSheet.create({
-  sheet: {
-    backgroundColor: Colors.background,
+  sheet: {backgroundColor: Colors.background, overflow: 'hidden'},
+  frame: {
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: Colors.borderStrong,
-    overflow: 'hidden',
   },
 });

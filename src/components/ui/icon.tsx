@@ -172,6 +172,8 @@ const SHAPES = {
   ),
   text: <Path d="M5 6V4h14v2M12 4v16M9 20h6" />,
   file: <Path d="M6 3h8l4 4v14H6zM14 3v4h4" />,
+  /** Share-sheet style: arrow up out of a tray (PDF 내보내기). */
+  export: <Path d="M12 15V3M7.5 7.5 12 3l4.5 4.5M5 12v8h14v-8" />,
   trash: <Path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   /** A measure box with a slash: leave a measure out of practice and judgment. */
   exclude: (
