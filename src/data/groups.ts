@@ -118,9 +118,16 @@ export function removeMember(membershipId: string): Promise<S['Membership']> {
   );
 }
 
-export function createGroup(name: string): Promise<S['PartGroup']> {
-  if (isDemoSession()) return mock.createGroup(name);
-  return unwrap(api.POST('/part-groups', {body: {name}}));
+/**
+ * A new top-level group. `PERSONAL` is the one-person practice room of a new account (api-spec
+ * §5.2 E-22); groups made on the group tab are ensembles.
+ */
+export function createGroup(
+  name: string,
+  kind: S['PartGroup']['kind'] = 'ENSEMBLE',
+): Promise<S['PartGroup']> {
+  if (isDemoSession()) return mock.createGroup(name, kind);
+  return unwrap(api.POST('/part-groups', {body: {name, kind}}));
 }
 
 export function createSubGroup(

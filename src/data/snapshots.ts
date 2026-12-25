@@ -69,7 +69,10 @@ export function parseRangeSnapshot(
 export async function rangeDisplayNumbers(
   range: RangeSnapshot,
   lookup: () => Promise<{measureId: string; displayNumber: string}[]>,
+  /** The session's `rangeDisplayNumbers` from the server (api-spec v1.3 §5.15), first choice. */
+  fromServer?: {start: string; end: string} | null,
 ): Promise<{start: string; end: string} | null> {
+  if (fromServer) return fromServer;
   if (range.startDisplayNumber && range.endDisplayNumber) {
     return {start: range.startDisplayNumber, end: range.endDisplayNumber};
   }

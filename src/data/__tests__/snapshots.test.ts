@@ -26,6 +26,19 @@ describe('rangeDisplayNumbers', () => {
     {measureId: 'm9', displayNumber: '9a'},
   ];
 
+  it("prefers the server's numbers to the saved ones", async () => {
+    const lookup = jest.fn(() => Promise.resolve(measures));
+    const range = parseRangeSnapshot({
+      ...base,
+      startDisplayNumber: '9',
+      endDisplayNumber: '48',
+    })!;
+    await expect(
+      rangeDisplayNumbers(range, lookup, {start: '10', end: '20'}),
+    ).resolves.toEqual({start: '10', end: '20'});
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
   it('uses the saved numbers without looking them up', async () => {
     const lookup = jest.fn(() => Promise.resolve(measures));
     const range = parseRangeSnapshot({
