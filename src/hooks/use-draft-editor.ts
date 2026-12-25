@@ -46,6 +46,16 @@ type Op =
     }
   | {kind: 'batch'; label: string; ops: Op[]};
 
+/** A batch that stopped partway: `done` holds the steps that reached the server. */
+class PartialBatchError extends Error {
+  constructor(
+    readonly done: Extract<Op, {kind: 'batch'}>,
+    readonly cause: unknown,
+  ) {
+    super('Batch stopped partway');
+  }
+}
+
 export function useDraftEditor(initial: {
   versionId: string;
   measures: Measure[];
@@ -119,7 +129,13 @@ export function useDraftEditor(initial: {
           }
           case 'batch': {
             const done: Op[] = [];
-            for (const child of op.ops) done.push(await performOne(child));
+            try {
+              for (const child of op.ops) done.push(await performOne(child));
+            } catch (error) {
+              // The steps before the failure did reach the server: hand them back so they
+              // stay in the change list and can be undone.
+              throw new PartialBatchError({...op, ops: done}, error);
+            }
             return {...op, ops: done};
           }
         }
@@ -195,16 +211,19 @@ export function useDraftEditor(initial: {
     [versionId],
   );
 
+  /** Runs one change; resolves true when it all reached the server. */
   const run = useCallback(async (task: () => Promise<void>) => {
-    if (busyRef.current) return;
+    if (busyRef.current) return false;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
       await task();
       setSavedAt(new Date());
+      return true;
     } catch (e) {
-      setError(errorMessage(e));
+      setError(errorMessage(e instanceof PartialBatchError ? e.cause : e));
+      return false;
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -214,9 +233,18 @@ export function useDraftEditor(initial: {
   const apply = useCallback(
     (op: Op) =>
       run(async () => {
-        const done = await perform(op);
-        setHistory(h => [...h, done]);
-        setRedoStack([]);
+        try {
+          const done = await perform(op);
+          setHistory(h => [...h, done]);
+          setRedoStack([]);
+        } catch (error) {
+          if (error instanceof PartialBatchError && error.done.ops.length > 0) {
+            setHistory(h => [...h, error.done]);
+            setRedoStack([]);
+            setSavedAt(new Date());
+          }
+          throw error;
+        }
       }),
     [perform, run],
   );
@@ -265,6 +293,21 @@ export function useDraftEditor(initial: {
       apply({kind: 'correctElement', label, before, patch}),
     setExcluded: (label: string, measureId: string, excluded: boolean) =>
       apply({kind: 'setExcluded', label, measureId, excluded}),
+    /**
+     * Accepts notes as recognized (they become CORRECTED), all in one undo step. Undo sends
+     * the same values again, so the notes stay checked: only the recognizer marks UNCERTAIN.
+     */
+    confirmMany: (label: string, notes: Element[]) =>
+      apply({
+        kind: 'batch',
+        label,
+        ops: notes.map((before): Op => ({
+          kind: 'correctElement',
+          label,
+          before,
+          patch: {valuePayload: before.valuePayload, duration: before.duration},
+        })),
+      }),
     removeMany: (
       label: string,
       items: {annotations: Annotation[]; elements: Element[]},
