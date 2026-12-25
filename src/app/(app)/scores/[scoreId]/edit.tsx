@@ -34,15 +34,11 @@ import {
   type DockSide,
   type DockTool,
 } from '@/components/editor/tool-dock';
+import {NoteFilterMenu} from '@/components/score/note-filter';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {
-  Chip,
-  ErrorText,
-  PartTabs,
-  SwitchToggle,
-} from '@/components/ui/controls';
+import {Chip, ErrorText, PartTabs} from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
 import {ErrorView, LoadingView, ScreenHeader} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
@@ -67,6 +63,9 @@ import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {useDraftEditor} from '@/hooks/use-draft-editor';
 import {
+  hasBothNoteKinds,
+  type NoteFilter,
+  passesNoteFilter,
   readMemo,
   readStroke,
   readSymbol,
@@ -322,7 +321,27 @@ function Editor({
     annotations: initialAnnotations,
   });
   const [tool, setTool] = useState<Tool | null>('pen');
-  const [showNotes, setShowNotes] = useState(true);
+  // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes, plus 내/공유 필기만 when
+  // both kinds are there (a draft holds shared notes only, so that part is rare here).
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
+  const showFilter = editor.annotations.length > 0;
+  // With no notes left (e.g. the last one undone) the menu is gone, so nothing may stay
+  // hidden: the next stroke would vanish with no way to show it again.
+  if (!showFilter && noteFilter !== 'ALL') setNoteFilter('ALL');
+  const bothKinds = hasBothNoteKinds(editor.annotations);
+  const visibleNotes = useMemo(
+    () => editor.annotations.filter(a => passesNoteFilter(a, noteFilter)),
+    [editor.annotations, noteFilter],
+  );
+  // New strokes are shared notes; with 내 필기만 they would vanish as they are drawn.
+  const sharedHidden = noteFilter === 'MINE' || noteFilter === 'NONE';
+  /** Picking a pen means drawing, so hidden notes come back into view. */
+  const pickTool = (next: Tool | null) => {
+    setTool(next);
+    if ((next === 'pen' || next === 'highlighter') && sharedHidden) {
+      setNoteFilter('ALL');
+    }
+  };
   // Where the text tool was tapped: an input opens there.
   const [memoAt, setMemoAt] = useState<{
     pageIndex: number;
@@ -339,6 +358,20 @@ function Editor({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
+  // 편집 도구 켜기/끄기, as in note apps: off hides the tool bar and leaves the score to
+  // read and scroll; on brings back the tool last used.
+  const [toolsOpen, setToolsOpen] = useState(true);
+  const lastTool = useRef<Tool>('pen');
+  const toggleTools = () => {
+    if (toolsOpen) {
+      if (tool) lastTool.current = tool;
+      setTool(null);
+      setMemoAt(null);
+    } else {
+      pickTool(lastTool.current);
+    }
+    setToolsOpen(!toolsOpen);
+  };
   const [zoom, setZoom] = useState(1);
   // The measure whose recognized notes are being checked (인식 확인 tool).
   const [correcting, setCorrecting] = useState<string | null>(null);
@@ -380,22 +413,19 @@ function Editor({
       const symbol = symbolOf(element);
       if (symbol) entry(element.measureId).symbols.push(symbol);
     }
-    if (showNotes) {
-      for (const annotation of editor.annotations) {
-        if (!annotation.measureId) continue;
-        const symbol = readSymbol(annotation);
-        if (symbol) entry(annotation.measureId).symbols.push(symbol);
-        const memo = readMemo(annotation);
-        if (memo) entry(annotation.measureId).memos.push(memo);
-      }
+    for (const annotation of visibleNotes) {
+      if (!annotation.measureId) continue;
+      const symbol = readSymbol(annotation);
+      if (symbol) entry(annotation.measureId).symbols.push(symbol);
+      const memo = readMemo(annotation);
+      if (memo) entry(annotation.measureId).memos.push(memo);
     }
     return result;
-  }, [editor.elements, editor.annotations, showNotes]);
+  }, [editor.elements, visibleNotes]);
 
   const strokes = useMemo(
-    () =>
-      editor.annotations.map(readStroke).filter((s): s is Stroke => s !== null),
-    [editor.annotations],
+    () => visibleNotes.map(readStroke).filter((s): s is Stroke => s !== null),
+    [visibleNotes],
   );
 
   // 100% fits the page to the screen width; pinching re-lays the page out at the new size.
@@ -408,6 +438,8 @@ function Editor({
   const gap = (wideCanvas ? 7 : 5) * zoom;
   const drawTool: StrokeTool | null =
     tool === 'pen' || tool === 'highlighter' ? tool : null;
+  // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
+  const canDraw = drawTool !== null && !sharedHidden;
   const symbolTool: DynamicSymbol | null =
     tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
 
@@ -538,7 +570,7 @@ function Editor({
   const twoFingerPan = usePanGesture({
     runOnJS: true,
     minPointers: 2,
-    enabled: drawTool !== null,
+    enabled: canDraw,
     onActivate: () => {
       panStart.current = {...offset.current};
     },
@@ -582,6 +614,12 @@ function Editor({
               </AppText>
             ) : null}
             <IconButton
+              name="pen"
+              label={toolsOpen ? '편집 도구 숨기기' : '편집 도구 보이기'}
+              selected={toolsOpen}
+              onPress={toggleTools}
+            />
+            <IconButton
               name="undo"
               label="되돌리기"
               onPress={editor.undo}
@@ -617,11 +655,13 @@ function Editor({
             onChange={onPartChange}
           />
           <View style={styles.headerRight}>
-            <SwitchToggle
-              label="필기 보기"
-              value={showNotes}
-              onChange={setShowNotes}
-            />
+            {showFilter ? (
+              <NoteFilterMenu
+                value={noteFilter}
+                onChange={setNoteFilter}
+                bothKinds={bothKinds}
+              />
+            ) : null}
           </View>
         </View>
       </View>
@@ -663,7 +703,7 @@ function Editor({
           <ScrollView
             ref={vScroll}
             style={styles.flex}
-            scrollEnabled={drawTool === null}
+            scrollEnabled={!canDraw}
             scrollEventThrottle={16}
             onScroll={event => {
               offset.current.y = event.nativeEvent.contentOffset.y;
@@ -672,7 +712,7 @@ function Editor({
             <ScrollView
               ref={hScroll}
               horizontal
-              scrollEnabled={drawTool === null}
+              scrollEnabled={!canDraw}
               scrollEventThrottle={16}
               onScroll={event => {
                 offset.current.x = event.nativeEvent.contentOffset.x;
@@ -721,7 +761,7 @@ function Editor({
                             onMeasurePress(pageIndex, measureId, location)
                           }
                         />
-                        {showNotes && pageHeights[pageIndex] ? (
+                        {!sharedHidden && pageHeights[pageIndex] ? (
                           <StrokeLayer
                             width={pageWidth}
                             height={pageHeights[pageIndex]}
@@ -756,19 +796,21 @@ function Editor({
           </ScrollView>
         </GestureDetector>
 
-        <ToolDock
-          side={dockSide}
-          onSideChange={side => {
-            lastDockSide = side;
-            setDockSide(side);
-          }}
-          tools={TOOLS}
-          selected={tool}
-          onSelect={key => {
-            setTool(tool === key ? null : key);
-            setMemoAt(null);
-          }}
-        />
+        {toolsOpen ? (
+          <ToolDock
+            side={dockSide}
+            onSideChange={side => {
+              lastDockSide = side;
+              setDockSide(side);
+            }}
+            tools={TOOLS}
+            selected={tool}
+            onSelect={key => {
+              pickTool(tool === key ? null : key);
+              setMemoAt(null);
+            }}
+          />
+        ) : null}
 
         <ZoomBadge
           zoom={zoom}
@@ -802,8 +844,11 @@ function Editor({
             마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
           </AppText>
         ) : null}
-        {!showNotes && drawTool ? (
-          <AppText variant="caption">필기 보기를 켜야 그릴 수 있어요.</AppText>
+        {sharedHidden && drawTool ? (
+          <AppText variant="caption">
+            필기를 숨겨 둔 동안은 그릴 수 없어요. 필기 메뉴에서 &apos;모두
+            보기&apos;를 고르면 다시 그릴 수 있어요.
+          </AppText>
         ) : null}
         <Pressable
           accessibilityRole="button"
@@ -936,26 +981,30 @@ function IconButton({
   label,
   onPress,
   disabled = false,
+  selected,
 }: {
   name: IconName;
   label: string;
   onPress: () => void;
   disabled?: boolean;
+  /** A toggle: drawn dark while on. */
+  selected?: boolean;
 }) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={{disabled}}
+      accessibilityState={{disabled, selected}}
       disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [
         styles.iconButton,
+        selected && styles.iconButtonOn,
         disabled && styles.disabled,
         pressed && styles.pressed,
       ]}
     >
-      <Icon name={name} />
+      <Icon name={name} color={selected ? Colors.onPrimary : undefined} />
     </Pressable>
   );
 }
@@ -970,6 +1019,7 @@ const styles = StyleSheet.create({
   gateBox: {maxWidth: 440, alignItems: 'center', gap: Spacing.sm},
   gateText: {textAlign: 'center'},
   gateAction: {marginTop: Spacing.md},
+  iconButtonOn: {backgroundColor: Colors.primary},
   gateActions: {alignItems: 'center', gap: Spacing.sm},
   gateError: {fontWeight: '700', textAlign: 'center'},
   root: {flex: 1, backgroundColor: Colors.background},

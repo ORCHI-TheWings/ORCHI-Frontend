@@ -12,10 +12,11 @@ import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {OriginalPages} from '@/components/score/original-pages';
+import {NoteFilterMenu} from '@/components/score/note-filter';
 import {ScorePager} from '@/components/score/score-pager';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
-import {PartTabs, SwitchToggle} from '@/components/ui/controls';
+import {PartTabs} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
 import {
   EmptyView,
@@ -37,6 +38,9 @@ import {
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {formatRelativeDay} from '@/lib/format';
 import {
+  hasBothNoteKinds,
+  type NoteFilter,
+  passesNoteFilter,
   readMemo,
   readStroke,
   readSymbol,
@@ -176,7 +180,15 @@ function Viewer({
   onReloadFiles: () => void;
   canEdit: boolean;
 }) {
-  const [showNotes, setShowNotes] = useState(true);
+  // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes, plus 내/공유 필기만 when
+  // both kinds are there.
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
+  const showFilter = annotations.length > 0;
+  const bothKinds = hasBothNoteKinds(annotations);
+  const visibleNotes = useMemo(
+    () => annotations.filter(a => passesNoteFilter(a, noteFilter)),
+    [annotations, noteFilter],
+  );
   const [pdfOpen, setPdfOpen] = useState(false);
   // Without recognized measures (still reading, or reading failed) the originals are all
   // there is to show.
@@ -198,21 +210,19 @@ function Viewer({
       const symbol = symbolOf(element);
       if (symbol) entry(element.measureId).symbols.push(symbol);
     }
-    if (showNotes) {
-      for (const annotation of annotations) {
-        if (!annotation.measureId || !partMeasureIds.has(annotation.measureId))
-          continue;
-        const symbol = readSymbol(annotation);
-        if (symbol) entry(annotation.measureId).symbols.push(symbol);
-        const memo = readMemo(annotation);
-        if (memo) entry(annotation.measureId).memos.push(memo);
-      }
+    for (const annotation of visibleNotes) {
+      if (!annotation.measureId || !partMeasureIds.has(annotation.measureId))
+        continue;
+      const symbol = readSymbol(annotation);
+      if (symbol) entry(annotation.measureId).symbols.push(symbol);
+      const memo = readMemo(annotation);
+      if (memo) entry(annotation.measureId).memos.push(memo);
     }
     return result;
-  }, [elements, annotations, showNotes, partMeasureIds]);
+  }, [elements, visibleNotes, partMeasureIds]);
   const strokes = useMemo(
-    () => annotations.map(readStroke).filter((s): s is Stroke => s !== null),
-    [annotations],
+    () => visibleNotes.map(readStroke).filter((s): s is Stroke => s !== null),
+    [visibleNotes],
   );
 
   const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);
@@ -293,11 +303,13 @@ function Viewer({
             ) : null}
           </View>
           {mode === 'score' ? (
-            <SwitchToggle
-              label="필기 보기"
-              value={showNotes}
-              onChange={setShowNotes}
-            />
+            showFilter ? (
+              <NoteFilterMenu
+                value={noteFilter}
+                onChange={setNoteFilter}
+                bothKinds={bothKinds}
+              />
+            ) : null
           ) : (
             <AppText variant="caption">
               올린 원본 그대로예요 ·{' '}
@@ -335,7 +347,7 @@ function Viewer({
             measures={measures}
             elements={elements}
             marks={marks}
-            strokes={showNotes ? strokes : undefined}
+            strokes={strokes}
           />
         )}
       </View>
