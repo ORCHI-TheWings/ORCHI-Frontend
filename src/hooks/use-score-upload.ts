@@ -21,7 +21,6 @@ const POLL_MS = 3000;
 export type UploadInput = {
   groupId: string;
   title: string;
-  songTitle: string;
   fileType: Schemas['FileType'];
   files: PickedFile[];
   parts: Schemas['ScorePartCreateRequest'][];
@@ -104,7 +103,6 @@ export function useScoreUpload() {
       if (!p.scoreId) {
         const score = await createScore(data.groupId, {
           title: data.title,
-          songTitle: data.songTitle,
         });
         p.scoreId = score.scoreId;
         update({scoreId: score.scoreId});

@@ -175,7 +175,7 @@ export interface paths {
         put?: never;
         /**
          * 하위 그룹 생성
-         * @description `createSubGroup(name, leader)` — 본문 `name`·`leaderUserId`. leader가 같은 트리에 있으면 이동 처리 (G4)
+         * @description `createSubGroup(name, leader)` — 본문 `name`·`leaderUserId`. leader가 같은 트리에 있으면 이동 처리 (G4). 하위 그룹의 `kind`는 항상 `ENSEMBLE`이고, 개인 그룹에는 하위 그룹을 만들 수 없다(`409 PERSONAL_GROUP`) (E-22)
          */
         post: operations["createSubGroup"];
         delete?: never;
@@ -194,8 +194,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 최상위 그룹(악단) 생성
-         * @description 악단 생성. 요청자의 LEADER Membership을 함께 만든다 (G3)
+         * 최상위 그룹 생성
+         * @description 악단이나 개인 그룹 생성. 요청자의 LEADER Membership을 함께 만든다 (G3). `kind`는 만들 때 정하고 이후 바뀌지 않는다 (E-22)
          */
         post: operations["createPartGroup"];
         delete?: never;
@@ -222,7 +222,7 @@ export interface paths {
         head?: never;
         /**
          * 그룹 수정
-         * @description 본문 `name`만 (G6)
+         * @description 본문 `name`만 (G6). `kind`는 바꿀 수 없고 보내도 무시한다 (E-22)
          */
         patch: operations["updatePartGroup"];
         trace?: never;
@@ -285,7 +285,7 @@ export interface paths {
         put?: never;
         /**
          * 구성원 추가
-         * @description `addMember(user)` — 본문 `userId`만 (M3). 역할은 항상 `MEMBER`
+         * @description `addMember(user)` — 본문 `userId`만 (M3). 역할은 항상 `MEMBER`. 개인 그룹에는 추가할 수 없다(`409 PERSONAL_GROUP`) (E-22)
          */
         post: operations["createMembership"];
         delete?: never;
@@ -571,7 +571,7 @@ export interface paths {
         head?: never;
         /**
          * 악보 수정
-         * @description 본문 `title`·`songTitle` (S4)
+         * @description 본문 `title` (S4)
          */
         patch: operations["updateScore"];
         trace?: never;
@@ -660,8 +660,8 @@ export interface paths {
         get: operations["listScoreVersions"];
         put?: never;
         /**
-         * 버전 생성·파생
-         * @description `createVersion()`·`derive()`. `baseVersionId`가 없으면 악보의 첫 버전일 때만(`409 BASE_VERSION_REQUIRED`). 있으면 같은 악보의 활성 버전이어야 한다(`409 INVALID_BASE_VERSION`) (E-18). 열린 초안이 있으면 `409 DRAFT_ALREADY_OPEN` (V2). `derive`는 기준 버전의 마디·요소와 `ScoreFile` 행을 복사한다 (E-13)
+         * 첫 버전 생성
+         * @description `createVersion()` — 원본 파일을 올릴 악보의 첫 버전만 만든다. 이후 버전은 편집 저장(`save-edits`)이 만든다 (E-23). 아직 저장하지 않은 첫 버전이 있으면 `409 DRAFT_ALREADY_OPEN` (V2), 이미 배포한 버전이 있으면 `409 VERSION_ALREADY_EXISTS`
          */
         post: operations["createScoreVersion"];
         delete?: never;
@@ -686,14 +686,10 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /**
-         * 버전 수정
-         * @description 본문 `changeSummary`만, 초안만 (V4)
-         */
-        patch: operations["updateScoreVersion"];
+        patch?: never;
         trace?: never;
     };
-    "/score-versions/{versionId}/publish": {
+    "/score-versions/{versionId}/save-edits": {
         parameters: {
             query?: never;
             header?: never;
@@ -705,10 +701,18 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 버전 배포
-         * @description `publish(by)` — 초안만(`409 NOT_DRAFT`). `baseVersionId`가 현재 활성 버전과 다르면 `409 STALE_BASE_VERSION`. 인식 중(`readiness: RECOGNIZING`, 기준 체인의 루트 인식 포함)이면 `409 VERSION_NOT_READY`, 그 밖의 준비 상태(`READ_ONLY`·`NEEDS_REVIEW`·`READY`)는 배포할 수 있다. 배포는 이전 활성 버전의 진행 중 `RECOGNITION` 작업을 먼저 끝낸다(`version_superseded`). 이전 활성 버전 → `SUPERSEDED`, `publishedBy` = 요청자, `ACCOMPANIMENT` 작업 자동 요청 (E-7), 개인 필기 이월 (E-16)
+         * 편집 저장 (저장하면 바로 배포)
+         * @description 앱에 모아 둔 편집을 한 번에 저장하고 바로 배포한다 (§5.8, E-23). 경로의 버전은 앱이 편집 화면을 열 때 본 버전이다. 편집은 모두 반영되거나 하나도 반영되지 않는다.
+         *
+         *     - 경로 버전이 `ACTIVE`면 새 버전을 만든다. 원본 파일 행·마디·요소와 지우지 않은 공유 필기를 옮기고(E-13·E-24), 편집을 적용하고, 배포한다.
+         *     - 경로 버전이 `DRAFT`면(업로드하고 아직 저장하지 않은 첫 버전) 그 버전에 편집을 적용하고 배포한다.
+         *     - 배포하면 이전 활성 버전은 `SUPERSEDED`가 되고, `publishedBy`는 요청자이며, `ACCOMPANIMENT` 작업을 자동 요청하고(E-7), 구성원의 개인 필기를 새 버전으로 옮긴다(E-16).
+         *     - `ACTIVE`이고 편집이 하나도 없으면 새 버전을 만들지 않고 그 버전을 돌려준다(`changeSummary`는 무시한다).
+         *     - 새 버전의 `measureId`·`elementId`·`annotationId`는 이전 버전과 다르다. 앱은 응답의 `versionId`로 마디·요소·필기를 다시 불러온다.
+         *
+         *     검사 순서: `404` → `403` → `409 STALE_BASE_VERSION` → `409 VERSION_NOT_READY` → `400 INVALID_REFERENCE` → `409 NOT_SYMBOL`. 필수 값 누락 같은 형식 오류 `400`은 이보다 먼저다.
          */
-        post: operations["publishScoreVersion"];
+        post: operations["saveScoreEdits"];
         delete?: never;
         options?: never;
         head?: never;
@@ -727,8 +731,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * 초안 폐기
-         * @description `discard(by)` — 초안만(`409 NOT_DRAFT`). 14일 보관 후 하드 삭제
+         * 저장하지 않은 버전 폐기
+         * @description `discard(by)` — 아직 저장하지 않은 버전(`DRAFT`)만(`409 NOT_DRAFT`). 업로드한 첫 버전을 버릴 때 쓴다. 14일 보관 후 하드 삭제
          */
         post: operations["discardScoreVersion"];
         delete?: never;
@@ -890,50 +894,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/measures/{measureId}/exclude": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 마디 제외
-         * @description `exclude()` — 초안 버전만(`409 NOT_DRAFT`) (EDIT-004)
-         */
-        post: operations["excludeMeasure"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/measures/{measureId}/include": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 마디 포함
-         * @description `include()` — 초안 버전만(`409 NOT_DRAFT`)
-         */
-        post: operations["includeMeasure"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/score-versions/{versionId}/music-elements": {
         parameters: {
             query?: never;
@@ -956,28 +916,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/measures/{measureId}/music-elements": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * 기호 추가
-         * @description `elementType=SYMBOL`만(`400`), 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`) (E2). `stableKey`는 서버가 `usr-{UUIDv7}`로 생성하고 `recognitionStatus`는 `USER_ADDED` (E-6)
-         */
-        post: operations["createMusicElement"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/music-elements/{elementId}": {
         parameters: {
             query?: never;
@@ -991,18 +929,10 @@ export interface paths {
         get: operations["getMusicElement"];
         put?: never;
         post?: never;
-        /**
-         * 기호 삭제
-         * @description `SYMBOL` 요소만(`409 NOT_SYMBOL`), 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`). 행 삭제 (E5)
-         */
-        delete: operations["deleteMusicElement"];
+        delete?: never;
         options?: never;
         head?: never;
-        /**
-         * 요소 정정
-         * @description 정정 `correct(payload)` — 본문 `valuePayload`·`beatOffset`·`duration`. 초안 버전만(`409 NOT_DRAFT`), 인식이 끝난 뒤에만(`409 VERSION_NOT_READY`) (E4)
-         */
-        patch: operations["updateMusicElement"];
+        patch?: never;
         trace?: never;
     };
     "/score-versions/{versionId}/annotations": {
@@ -1021,8 +951,8 @@ export interface paths {
         get: operations["listAnnotations"];
         put?: never;
         /**
-         * 필기 작성
-         * @description `annotate(…)`. `SHARED`는 초안에만, `PRIVATE`는 활성 버전에만 (`409 NOT_DRAFT`·`409 NOT_ACTIVE`)
+         * 개인 필기 작성
+         * @description `annotate(…)` — 본인만 보는 `PRIVATE` 필기를 활성 버전에 쓴다(`409 NOT_ACTIVE`). 공유 필기는 편집 저장(`save-edits`)으로만 바뀌고, 여기서 `SHARED`는 `400`이다 (E-23)
          */
         post: operations["createAnnotation"];
         delete?: never;
@@ -1048,15 +978,15 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * 필기 삭제
-         * @description 행 삭제 (N5). `SHARED`는 초안일 때만(`409 NOT_DRAFT`), `PRIVATE`는 활성 버전일 때만(`409 NOT_ACTIVE`)
+         * 개인 필기 삭제
+         * @description 행 삭제 (N5). `PRIVATE`만, 활성 버전일 때만(`409 NOT_ACTIVE`). `SHARED`는 볼 수 있는 사람에게 `403` — 편집 저장(`save-edits`)으로만 지운다 (E-23)
          */
         delete: operations["deleteAnnotation"];
         options?: never;
         head?: never;
         /**
-         * 필기 수정
-         * @description 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4). `SHARED`는 초안일 때만(`409 NOT_DRAFT`), `PRIVATE`는 활성 버전일 때만(`409 NOT_ACTIVE`) (검토 A10, E-20)
+         * 개인 필기 수정
+         * @description 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4). `PRIVATE`만, 활성 버전일 때만(`409 NOT_ACTIVE`) (검토 A10, E-20). `SHARED`는 볼 수 있는 사람에게 `403` — 편집 저장(`save-edits`)으로만 바뀐다 (E-23)
          */
         patch: operations["updateAnnotation"];
         trace?: never;
@@ -1113,7 +1043,7 @@ export interface paths {
         };
         /**
          * 연습 이력
-         * @description 연습 이력
+         * @description 연습 이력. 항목마다 결과 요약 `resultSummary`와 연습 범위의 표시 번호 `rangeDisplayNumbers`가 있어, 리포트나 마디를 따로 조회하지 않아도 된다 (§5.15)
          */
         get: operations["listPracticeSessions"];
         put?: never;
@@ -1139,7 +1069,7 @@ export interface paths {
         };
         /**
          * 연습시간 통계
-         * @description 쿼리 `from`·`to`(날짜). 응답 `{ totalSeconds, daily: [{ date, seconds }] }` — 날짜는 `User.timezone` 기준, 자정을 넘긴 세션은 시작한 날에 귀속 (HIST-004). 조회 기간은 최대 365일(양끝 포함), `from`은 사용자 가입일(`User.timezone`) 이상, `to`는 오늘(`User.timezone`) 이하, `from <= to`여야 한다.
+         * @description 쿼리 `from`·`to`(날짜). 응답 `{ totalSeconds, daily: [{ date, seconds }] }` — 날짜는 `User.timezone` 기준, 자정을 넘긴 세션은 시작한 날에 귀속 (HIST-004). 조회 기간은 최대 365일(양끝 포함), `to`는 오늘(`User.timezone`) 이하, `from <= to`여야 한다. `from`은 가입일보다 앞이어도 된다. 인정 시간이 없는 날은 `daily`에 넣지 않는다.
          */
         get: operations["getPracticeStats"];
         put?: never;
@@ -1368,6 +1298,11 @@ export interface components {
          */
         GroupStatus: "ACTIVE" | "DISCARDED";
         /**
+         * @description PartGroup.kind (개정 19 E-22). `PERSONAL` 개인 그룹(항상 1인) · `ENSEMBLE` 악단과 그 하위 그룹
+         * @enum {string}
+         */
+        GroupKind: "PERSONAL" | "ENSEMBLE";
+        /**
          * @description Membership.role. `LEADER` · `MEMBER`
          * @enum {string}
          */
@@ -1383,7 +1318,7 @@ export interface components {
          */
         SourceType: "UPLOADED" | "PROVIDED";
         /**
-         * @description ScoreVersion.versionStatus. `DRAFT` 초안 · `ACTIVE` 활성 · `SUPERSEDED` 대체됨 · `DISCARDED` 폐기됨
+         * @description ScoreVersion.versionStatus. `DRAFT` 초안(v1.3부터 업로드하고 아직 저장하지 않은 첫 버전뿐이다, E-23) · `ACTIVE` 활성 · `SUPERSEDED` 대체됨 · `DISCARDED` 폐기됨
          * @enum {string}
          */
         VersionStatus: "DRAFT" | "ACTIVE" | "SUPERSEDED" | "DISCARDED";
@@ -1527,12 +1462,19 @@ export interface components {
              */
             readonly rootGroupId: string;
             name: string;
+            /** @description 만들 때 정하고 이후 바뀌지 않는다. 하위 그룹은 항상 `ENSEMBLE` (E-22) */
+            kind: components["schemas"]["GroupKind"];
             /** @description 연산 `deleteGroup()`으로만 바뀐다 */
             groupStatus: components["schemas"]["GroupStatus"];
         };
-        /** @description 최상위 그룹(악단) 생성 본문 */
+        /** @description 최상위 그룹(악단 또는 개인 그룹) 생성 본문 */
         PartGroupCreateRequest: {
             name: string;
+            /**
+             * @description 그룹 종류. 없거나 `null`이면 `ENSEMBLE`. 개인 그룹은 `PERSONAL`로 만든다 (E-22)
+             * @default ENSEMBLE
+             */
+            kind?: components["schemas"]["GroupKind"] | null;
         };
         /** @description `createSubGroup(name, leader)` 본문 */
         SubGroupCreateRequest: {
@@ -1625,7 +1567,6 @@ export interface components {
              */
             groupId: string;
             title: string;
-            songTitle: string;
             /** @description 생성 후 바뀌지 않는다 */
             sourceType: components["schemas"]["SourceType"];
         };
@@ -1635,13 +1576,11 @@ export interface components {
         };
         ScoreCreateRequest: {
             title: string;
-            songTitle: string;
             sourceType: components["schemas"]["SourceType"];
         };
-        /** @description 본문 `title`·`songTitle` (S4) */
+        /** @description 본문 `title` (S4) */
         ScoreUpdateRequest: {
             title?: string;
-            songTitle?: string;
         };
         ScorePart: {
             /** Format: uuid */
@@ -1671,7 +1610,7 @@ export interface components {
             scoreId: string;
             /**
              * Format: uuid
-             * @description 있으면 파생 버전 (`derive`). 생성 후 바뀌지 않는다
+             * @description 편집 저장으로 만든 버전이면 기준이 된 이전 버전. 첫 버전은 `null`. 생성 후 바뀌지 않는다
              */
             baseVersionId?: string | null;
             /**
@@ -1681,10 +1620,10 @@ export interface components {
             readonly createdBy?: string | null;
             /**
              * Format: uuid
-             * @description 연산 `publish()`로만 바뀐다
+             * @description 저장해 배포한 사용자. 편집 저장(`save-edits`)이 기록한다
              */
             publishedBy?: string | null;
-            /** @description 생성 시 `DRAFT`. 연산 `publish()`·`discard()`로만 바뀐다 */
+            /** @description 첫 버전은 생성 시 `DRAFT`, 편집 저장(`save-edits`)으로 `ACTIVE`가 된다. 폐기는 연산 `discard()` */
             versionStatus: components["schemas"]["VersionStatus"];
             /** Format: date-time */
             readonly createdAt: string;
@@ -1694,17 +1633,83 @@ export interface components {
             /** @description 조회 모델. `UNCERTAIN` 요소 수. `readiness`와 같은 조건 */
             readonly uncertainElementCount?: number | null;
         };
+        /** @description `createVersion()` 본문 — 악보의 첫 버전만 만든다 (E-23) */
         ScoreVersionCreateRequest: {
-            /**
-             * Format: uuid
-             * @description 넣으면 파생 버전 `derive()` — 같은 악보의 활성 버전만(`409 INVALID_BASE_VERSION`). 기준 버전의 마디·요소와 `ScoreFile` 행을 복사한다 (E-13). 없으면 `createVersion()` — 악보의 첫 버전일 때만(`409 BASE_VERSION_REQUIRED`) (E-18)
-             */
-            baseVersionId?: string | null;
             changeSummary?: string;
         };
-        /** @description 본문 `changeSummary`만, 초안만 (V4) */
-        ScoreVersionUpdateRequest: {
-            changeSummary?: string;
+        /** @description 편집 저장 본문 (§5.8, E-23). ID는 모두 경로 버전의 것이다. `baseVersionStatus`가 아닌 필드는 없거나 `null`이면 빈 것이다. 앱에서 되돌린 편집은 보내지 않는다 */
+        ScoreEditSaveRequest: {
+            /**
+             * @description 앱이 편집 화면을 열 때 본 경로 버전의 상태. 지금 상태와 다르면 `409 STALE_BASE_VERSION`
+             * @enum {string}
+             */
+            baseVersionStatus: "DRAFT" | "ACTIVE";
+            /** @description 변경 내용 요약. 첫 버전(`DRAFT`)을 저장할 때는 보냈을 때만 바뀐다 */
+            changeSummary?: string | null;
+            /** @description 연습에서 빼거나 다시 넣을 마디 (EDIT-004) */
+            measures?: components["schemas"]["MeasureEdit"][] | null;
+            /** @description 음악 요소 편집 (EDIT-002·003, READ-008) */
+            musicElements?: components["schemas"]["MusicElementEdits"] | null;
+            /** @description 공유 필기 편집 (EDIT-007). 개인 필기는 필기 연산으로 쓴다 */
+            annotations?: components["schemas"]["AnnotationEdits"] | null;
+        };
+        MeasureEdit: {
+            /** Format: uuid */
+            measureId: string;
+            /** @description `true`면 기본 연습 진행에서 뺀다 */
+            isExcluded: boolean;
+        };
+        /** @description 추가와 삭제는 `SYMBOL`만, 정정은 모든 요소. 음표·쉼은 추가하거나 지울 수 없다 (EDIT-004) */
+        MusicElementEdits: {
+            create?: components["schemas"]["MusicElementAddition"][] | null;
+            update?: components["schemas"]["MusicElementCorrection"][] | null;
+            /** @description 지울 `SYMBOL` 요소의 `elementId`. `SYMBOL`이 아니면 `409 NOT_SYMBOL` */
+            delete?: string[] | null;
+        };
+        /** @description 추가할 기호. 항상 `SYMBOL`·`USER_ADDED`이고 `stableKey`는 서버가 `usr-{UUIDv7}`로 만든다 (E-6) */
+        MusicElementAddition: {
+            /** Format: uuid */
+            measureId: string;
+            beatOffset: number;
+            duration: number;
+            valuePayload: {
+                [key: string]: unknown;
+            };
+            /** @description 원본 페이지·좌표 */
+            sourcePosition: {
+                [key: string]: unknown;
+            };
+        };
+        /** @description 정정 `correct(payload)`. `elementId` 말고 하나 이상 보낸다. 정정한 요소는 `CORRECTED`가 되고, 사용자가 추가한 기호는 `USER_ADDED`로 남는다. 지금 값을 그대로 보내면 불확실한 요소를 확인한 것이 된다 (READ-008) */
+        MusicElementCorrection: {
+            /** Format: uuid */
+            elementId: string;
+            valuePayload?: {
+                [key: string]: unknown;
+            };
+            beatOffset?: number;
+            duration?: number;
+        };
+        /** @description 공유 필기의 추가와 삭제. 고칠 때는 지우고 새로 만든다. 다른 사람이 쓴 공유 필기도 지울 수 있다 (E-24) */
+        AnnotationEdits: {
+            create?: components["schemas"]["SharedAnnotationAddition"][] | null;
+            /** @description 지울 `SHARED` 필기의 `annotationId` */
+            delete?: string[] | null;
+        };
+        /** @description 추가할 공유 필기. 항상 `SHARED`이고 작성자는 요청자다 */
+        SharedAnnotationAddition: {
+            /**
+             * Format: uuid
+             * @description 경로 버전의 마디만. 없으면 마디에 붙지 않은 필기
+             */
+            measureId?: string | null;
+            sourcePosition: {
+                [key: string]: unknown;
+            };
+            annotationType: components["schemas"]["AnnotationType"];
+            contentPayload: {
+                [key: string]: unknown;
+            };
         };
         ScoreFile: {
             /** Format: uuid */
@@ -1810,7 +1815,7 @@ export interface components {
             readonly displayNumber: string;
             /** @description 인식 결과 */
             readonly playOrder: number;
-            /** @description 연산 `exclude()`·`include()`로만 바뀐다 */
+            /** @description 편집 저장(`save-edits`)으로만 바뀐다 */
             isExcluded: boolean;
         };
         MusicElement: {
@@ -1835,30 +1840,6 @@ export interface components {
             /** @description 정정하면 `CORRECTED`, 사용자가 추가한 기호는 `USER_ADDED`, `UNCERTAIN`은 인식 워커만. `uncertainElementCount` = `UNCERTAIN` 수 */
             readonly recognitionStatus: components["schemas"]["RecognitionStatus"];
         };
-        MusicElementCreateRequest: {
-            /**
-             * @description `SYMBOL`만 (E2)
-             * @enum {string}
-             */
-            elementType: "SYMBOL";
-            beatOffset: number;
-            duration: number;
-            valuePayload: {
-                [key: string]: unknown;
-            };
-            /** @description 원본 페이지·좌표 */
-            sourcePosition: {
-                [key: string]: unknown;
-            };
-        };
-        /** @description 정정 `correct(payload)` — 본문 `valuePayload`·`beatOffset`·`duration` (E4) */
-        MusicElementUpdateRequest: {
-            valuePayload?: {
-                [key: string]: unknown;
-            };
-            beatOffset?: number;
-            duration?: number;
-        };
         Annotation: {
             /** Format: uuid */
             readonly annotationId: string;
@@ -1882,7 +1863,7 @@ export interface components {
             contentPayload: {
                 [key: string]: unknown;
             };
-            /** @description 생성 후 바뀌지 않는다 */
+            /** @description 생성 후 바뀌지 않는다. `SHARED`는 편집 저장으로만 만들고 지운다 (E-23) */
             visibility: components["schemas"]["AnnotationVisibility"];
             /** @description 개정 18 E-16. 배포 이월 때 대응 마디가 없던 필기면 `true`. 앱은 흐리게 표시하고 "이 마디는 새 버전에서 바뀌었어요" 안내 + [유지]·[삭제]. [유지] = `PATCH { detached: false }` */
             detached: boolean;
@@ -1900,8 +1881,11 @@ export interface components {
             contentPayload: {
                 [key: string]: unknown;
             };
-            /** @description `SHARED`는 초안에만, `PRIVATE`는 활성 버전에만 */
-            visibility: components["schemas"]["AnnotationVisibility"];
+            /**
+             * @description `PRIVATE`만. 공유 필기는 편집 저장(`save-edits`)으로 만든다 (E-23)
+             * @enum {string}
+             */
+            visibility: "PRIVATE";
         };
         /** @description 본문 `measureId`·`sourcePosition`·`contentPayload`·`detached`(`false`만 허용) (N4) */
         AnnotationUpdateRequest: {
@@ -1958,9 +1942,12 @@ export interface components {
              * @description 본인 평가 파트 — 그 버전 악보의 파트만 (§1.5)
              */
             scorePartId: string;
+            /** @description 앱이 보낸 연습 범위 그대로. `startMeasureId`·`endMeasureId`는 시작·끝 마디의 `measureId` (§5.15) */
             rangeSnapshot: {
                 [key: string]: unknown;
             };
+            /** @description 조회 모델. `rangeSnapshot`이 가리키는 시작·끝 마디의 표시 번호. 두 마디를 모두 찾지 못하면 `null` (§5.15) */
+            readonly rangeDisplayNumbers?: components["schemas"]["RangeDisplayNumbers"] | null;
             bpm: number;
             /** @description 내용은 DEC-12 */
             judgmentSnapshot: {
@@ -1983,6 +1970,38 @@ export interface components {
             sessionStatus: components["schemas"]["SessionStatus"];
             /** @description `creditSeconds(policy)` 계산값 */
             readonly creditedSeconds: number;
+            /** @description 조회 모델. 리포트에서 읽은 결과 요약. 리포트가 없거나 v1.3 전에 만든 리포트면 `null` (§5.15) */
+            readonly resultSummary?: components["schemas"]["PracticeResultSummary"] | null;
+        };
+        /** @description 연습 범위의 시작·끝 마디 표시 번호. 값은 `Measure.displayNumber`와 같은 문자열이다 */
+        RangeDisplayNumbers: {
+            start: string;
+            end: string;
+        };
+        /** @description 세션 결과 요약. 값은 같은 세션의 리포트와 같다 (§5.15) */
+        PracticeResultSummary: {
+            /** @description `WITHIN / (WITHIN + OUT_OF_RANGE + MISSED)`. 반올림하지 않은 값. 판정한 항목이 없으면 `null`. 판정 보류·미지원·평가 대상 아님은 계산에 넣지 않으므로 `judgmentCounts`와 함께 보여 준다 (REPORT-003) */
+            accuracy?: number | null;
+            judgmentCounts: components["schemas"]["JudgmentCounts"];
+            /** @description `OUT_OF_RANGE` 또는 `MISSED` 피드백이 하나라도 있는 마디의 수. 마디마다 한 번만 센다 */
+            problemMeasureCount: number;
+            /** @description 리포트 `problemRanges.ranges`의 개수. 연주 순서로 이어진 문제 마디는 한 구간이다 */
+            problemRangeCount: number;
+        };
+        /** @description 판정 상태별 피드백 개수. 지표를 구분하지 않고 더한다. 여섯 값이 항상 모두 있다 */
+        JudgmentCounts: {
+            /** @description 기준 내 */
+            WITHIN: number;
+            /** @description 기준 밖 */
+            OUT_OF_RANGE: number;
+            /** @description 연주 누락 */
+            MISSED: number;
+            /** @description 판정 보류 */
+            DEFERRED: number;
+            /** @description 미지원 */
+            UNSUPPORTED: number;
+            /** @description 평가 대상 아님 */
+            NOT_EVALUATED: number;
         };
         /** @description `begin(…)` 본문 (SEQ-02 2~4) */
         PracticeSessionCreateRequest: {
@@ -2001,6 +2020,7 @@ export interface components {
              * @description 본인 평가 파트 — 그 버전 악보의 파트만. 아니면 `400 INVALID_REFERENCE` (§1.5)
              */
             scorePartId: string;
+            /** @description 연습 범위. 서버는 내용을 검사하지 않고 받은 그대로 저장한다. `startMeasureId`·`endMeasureId`에 시작·끝 마디의 `measureId`를 넣으면 응답의 `rangeDisplayNumbers`가 채워진다 (§5.15) */
             rangeSnapshot: {
                 [key: string]: unknown;
             };
@@ -2151,15 +2171,15 @@ export interface components {
              * @description UK — 세션당 최대 1건
              */
             sessionId: string;
-            /** @description 연산 `generate()`가 만든다 */
+            /** @description 연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, evaluatedMeasureIds, unevaluatedMeasureIds }` (§5.18) */
             coveragePayload: {
                 [key: string]: unknown;
             };
-            /** @description 연산 `generate()`가 만든다 */
+            /** @description 연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, byMetricType, averageConfidence, problemMeasureCount }`. `problemMeasureCount`는 v1.3부터 만든 리포트에만 있다 (§5.18) */
             summaryPayload: {
                 [key: string]: unknown;
             };
-            /** @description 연산 `generate()`가 만든다 */
+            /** @description 연산 `generate()`가 만든다. v1 형식 `{ schemaVersion: 1, ranges: [{ fromMeasureId, toMeasureId }] }` (§5.18) */
             problemRanges: {
                 [key: string]: unknown;
             };
@@ -2626,6 +2646,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `LEADER_SUCCESSOR_REQUIRED` 지정한 사용자가 같은 트리에 있는 다른 그룹의 LEADER임 · `PERSONAL_GROUP` 개인 그룹에는 하위 그룹을 만들 수 없음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "LEADER_SUCCESSOR_REQUIRED" | "PERSONAL_GROUP";
+                    };
+                };
+            };
         };
     };
     createPartGroup: {
@@ -2849,6 +2881,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `ALREADY_MEMBER` 이미 같은 악단에 활성 소속이 있음 · `PERSONAL_GROUP` 개인 그룹에는 구성원을 추가할 수 없음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "ALREADY_MEMBER" | "PERSONAL_GROUP";
+                    };
+                };
+            };
         };
     };
     listUserMemberships: {
@@ -3572,7 +3616,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `BASE_VERSION_REQUIRED` 첫 버전이 아닌데 `baseVersionId`가 없음 · `INVALID_BASE_VERSION` `baseVersionId`가 같은 악보의 활성 버전이 아님 · `DRAFT_ALREADY_OPEN` 이 악보에 열린 초안이 있음(확장 필드 `draftCreatedBy`·`draftCreatedAt`, §1.2) */
+            /** @description `DRAFT_ALREADY_OPEN` 이 악보에 아직 저장하지 않은 버전이 있음(확장 필드 `draftCreatedBy`·`draftCreatedAt`, §1.2) · `VERSION_ALREADY_EXISTS` 이미 버전이 있는 악보임. 고칠 때는 `save-edits`를 쓴다 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -3592,7 +3636,7 @@ export interface operations {
                      */
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "BASE_VERSION_REQUIRED" | "INVALID_BASE_VERSION" | "DRAFT_ALREADY_OPEN";
+                        code?: "DRAFT_ALREADY_OPEN" | "VERSION_ALREADY_EXISTS";
                     };
                 };
             };
@@ -3623,7 +3667,7 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    updateScoreVersion: {
+    saveScoreEdits: {
         parameters: {
             query?: never;
             header?: never;
@@ -3634,11 +3678,11 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ScoreVersionUpdateRequest"];
+                "application/json": components["schemas"]["ScoreEditSaveRequest"];
             };
         };
         responses: {
-            /** @description 수정됨 */
+            /** @description 활성이 된 버전 (`ACTIVE`) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -3647,56 +3691,41 @@ export interface operations {
                     "application/json": components["schemas"]["ScoreVersion"];
                 };
             };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안이 아님 */
-            409: {
+            /** @description 형식 오류, 또는 `INVALID_REFERENCE` — ID가 경로 버전의 것이 아님, 같은 ID가 두 번 나옴(`update`와 `delete`에 나뉜 경우 포함), 지울 필기가 `SHARED`가 아님 */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "NOT_DRAFT";
+                        code?: "INVALID_REFERENCE";
                     };
                 };
             };
-        };
-    };
-    publishScoreVersion: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                versionId: components["parameters"]["versionId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 배포된 버전 (`ACTIVE`) */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ScoreVersion"];
-                };
-            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안이 아님 · `VERSION_NOT_READY` 인식 중 · `STALE_BASE_VERSION` `baseVersionId`가 현재 활성 버전과 다름 */
+            /** @description `STALE_BASE_VERSION` 경로 버전의 지금 상태가 `baseVersionStatus`와 다름 — 다른 사람이 먼저 저장했거나 같은 요청을 다시 보냄. 그 악보에 활성 버전이 있으면 확장 필드 `publishedBy`(배포자. 비어 있으면 뺀다)·`publishedAt`(배포 시각)을 함께 준다 · `VERSION_NOT_READY` 인식 중(`readiness = RECOGNIZING`) · `NOT_SYMBOL` 지울 요소가 `SYMBOL`이 아님 */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
+                    /**
+                     * @example {
+                     *       "type": "https://orci.app/problems/stale-base-version",
+                     *       "title": "기준 버전이 현재 활성 버전과 다릅니다",
+                     *       "status": 409,
+                     *       "instance": "/api/v1/score-versions/0193.../save-edits",
+                     *       "code": "STALE_BASE_VERSION",
+                     *       "publishedBy": "0193...",
+                     *       "publishedAt": "2026-12-23T09:00:00Z"
+                     *     }
+                     */
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "NOT_DRAFT" | "VERSION_NOT_READY" | "STALE_BASE_VERSION";
+                        code?: "STALE_BASE_VERSION" | "VERSION_NOT_READY" | "NOT_SYMBOL";
                     };
                 };
             };
@@ -4030,80 +4059,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    excludeMeasure: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 제외된 마디 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Measure"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안 버전이 아님 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
-                        /** @enum {string} */
-                        code?: "NOT_DRAFT";
-                    };
-                };
-            };
-        };
-    };
-    includeMeasure: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 포함된 마디 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Measure"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안 버전이 아님 */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
-                        /** @enum {string} */
-                        code?: "NOT_DRAFT";
-                    };
-                };
-            };
-        };
-    };
     listMusicElements: {
         parameters: {
             query?: {
@@ -4133,57 +4088,6 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
-    createMusicElement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                measureId: components["parameters"]["measureId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MusicElementCreateRequest"];
-            };
-        };
-        responses: {
-            /** @description 생성됨 */
-            201: {
-                headers: {
-                    Location: components["headers"]["Location"];
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MusicElement"];
-                };
-            };
-            /** @description 검증 실패, 또는 `elementType`이 `SYMBOL`이 아님 */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"];
-                };
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
-                        /** @enum {string} */
-                        code?: "NOT_DRAFT" | "VERSION_NOT_READY";
-                    };
-                };
-            };
-        };
-    };
     getMusicElement: {
         parameters: {
             query?: never;
@@ -4207,83 +4111,6 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-        };
-    };
-    deleteMusicElement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                elementId: components["parameters"]["elementId"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description 삭제됨 */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_SYMBOL` `SYMBOL` 요소가 아님 · `NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
-                        /** @enum {string} */
-                        code?: "NOT_SYMBOL" | "NOT_DRAFT" | "VERSION_NOT_READY";
-                    };
-                };
-            };
-        };
-    };
-    updateMusicElement: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                elementId: components["parameters"]["elementId"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MusicElementUpdateRequest"];
-            };
-        };
-        responses: {
-            /** @description 정정됨 */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["MusicElement"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` 초안 버전이 아님 · `VERSION_NOT_READY` 인식이 끝나기 전(`readiness = RECOGNIZING`) */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
-                        /** @enum {string} */
-                        code?: "NOT_DRAFT" | "VERSION_NOT_READY";
-                    };
-                };
-            };
         };
     };
     listAnnotations: {
@@ -4336,7 +4163,7 @@ export interface operations {
                     "application/json": components["schemas"]["Annotation"];
                 };
             };
-            /** @description 검증 실패, 또는 `measureId`가 이 버전의 마디가 아님 (`INVALID_REFERENCE`, §1.5) */
+            /** @description 검증 실패(`visibility`가 `PRIVATE`이 아닌 경우 포함), 또는 `measureId`가 이 버전의 마디가 아님 (`INVALID_REFERENCE`, §1.5) */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -4351,7 +4178,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` `SHARED`인데 초안이 아님 · `NOT_ACTIVE` `PRIVATE`인데 활성 버전이 아님 */
+            /** @description `NOT_ACTIVE` 활성 버전이 아님 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4359,7 +4186,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "NOT_DRAFT" | "NOT_ACTIVE";
+                        code?: "NOT_ACTIVE";
                     };
                 };
             };
@@ -4411,7 +4238,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` `SHARED` 필기인데 초안 버전이 아님 · `NOT_ACTIVE` `PRIVATE` 필기인데 활성 버전이 아님 */
+            /** @description `NOT_ACTIVE` 활성 버전이 아님 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4419,7 +4246,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "NOT_DRAFT" | "NOT_ACTIVE";
+                        code?: "NOT_ACTIVE";
                     };
                 };
             };
@@ -4464,7 +4291,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description `NOT_DRAFT` `SHARED` 필기인데 초안 버전이 아님 · `NOT_ACTIVE` `PRIVATE` 필기인데 활성 버전이 아님 */
+            /** @description `NOT_ACTIVE` 활성 버전이 아님 */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -4472,7 +4299,7 @@ export interface operations {
                 content: {
                     "application/problem+json": components["schemas"]["ProblemDetail"] & {
                         /** @enum {string} */
-                        code?: "NOT_DRAFT" | "NOT_ACTIVE";
+                        code?: "NOT_ACTIVE";
                     };
                 };
             };
@@ -4625,7 +4452,7 @@ export interface operations {
     getPracticeStats: {
         parameters: {
             query: {
-                /** @description 시작 날짜 (`User.timezone` 기준, 가입일 이상) */
+                /** @description 시작 날짜 (`User.timezone` 기준, 가입일보다 앞이어도 된다) */
                 from: string;
                 /** @description 끝 날짜 (`User.timezone` 기준, 오늘 이하, 최대 365일 범위) */
                 to: string;
@@ -4647,7 +4474,7 @@ export interface operations {
                     "application/json": components["schemas"]["PracticeStats"];
                 };
             };
-            /** @description 검증 실패 (`from > to`, `from < 가입일`, `to > 오늘`, 또는 조회 기간이 365일을 초과) */
+            /** @description 검증 실패 (`from > to`, `to > 오늘`, 조회 기간이 365일을 초과, 또는 `YYYY-MM-DD` 형식이 아닌 날짜) */
             400: {
                 headers: {
                     [name: string]: unknown;

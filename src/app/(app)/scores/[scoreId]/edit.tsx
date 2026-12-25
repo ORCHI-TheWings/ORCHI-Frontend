@@ -1,12 +1,5 @@
-import {router, useLocalSearchParams} from 'expo-router';
-import {
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ComponentRef,
-  type ReactNode,
-} from 'react';
+import {router, useLocalSearchParams, usePreventRemove} from 'expo-router';
+import {useEffect, useMemo, useRef, useState, type ComponentRef} from 'react';
 import {
   Animated,
   type LayoutChangeEvent,
@@ -26,7 +19,7 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {MemoInput} from '@/components/editor/memo-input';
-import {PublishDialog} from '@/components/editor/publish-dialog';
+import {SaveDialog} from '@/components/editor/save-dialog';
 import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
 import {
   dockInset,
@@ -38,9 +31,9 @@ import {NoteFilterMenu} from '@/components/score/note-filter';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {Chip, ErrorText, PartTabs} from '@/components/ui/controls';
+import {Chip, PartTabs} from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
-import {ErrorView, LoadingView, ScreenHeader} from '@/components/ui/layout';
+import {ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
@@ -52,16 +45,14 @@ import {
 } from '@/constants/theme';
 import {
   discardDraft,
+  findEditableVersion,
   groupMemberCount,
-  findDraft,
   listAnnotations,
-  startDraft,
-  updateChangeSummary,
+  scoreGroupOf,
 } from '@/data/editor';
-import {groupNameOf} from '@/data/home';
 import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
-import {useDraftEditor} from '@/hooks/use-draft-editor';
+import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
 import {
   hasBothNoteKinds,
   type NoteFilter,
@@ -133,206 +124,165 @@ const clampZoom = (value: number) =>
 // app runs; there is no settings storage for it yet.
 let lastDockSide: DockSide = 'left';
 
-async function loadEditor(scoreId: string, userId: string) {
-  const [score, parts, entry] = await Promise.all([
+async function loadEditor(scoreId: string) {
+  const [score, parts, version] = await Promise.all([
     getScore(scoreId),
     listScoreParts(scoreId),
-    findDraft(scoreId, userId),
+    findEditableVersion(scoreId),
   ]);
-  if (entry.kind !== 'draft') return {score, entry, editing: null};
-  const {draft} = entry;
-  const [groupName, memberCount, annotations] = await Promise.all([
-    groupNameOf(score.groupId).catch(() => '그룹'),
+  const [group, memberCount, annotations] = await Promise.all([
+    scoreGroupOf(score.groupId),
     groupMemberCount(score.groupId).catch(() => null),
-    listAnnotations(draft.versionId),
+    listAnnotations(version.versionId),
   ]);
   return {
     score,
-    entry,
-    editing: {score, parts, draft, groupName, memberCount, annotations},
+    parts,
+    version,
+    group,
+    memberCount,
+    // The editor works on the part's shared notes; private notes are the user's own and are
+    // not saved with save-edits (api-spec §5.13).
+    annotations: annotations.filter(a => a.visibility === 'SHARED'),
   };
 }
 
-type EditorData = NonNullable<
-  Awaited<ReturnType<typeof loadEditor>>['editing']
->;
+type EditorData = Awaited<ReturnType<typeof loadEditor>>;
 
 export default function ScoreEditorScreen() {
   const {scoreId} = useLocalSearchParams<{scoreId: string}>();
-  const user = useCurrentUser();
-  const base = useAsync(
-    scoreId ? `editor|${scoreId}|${user.userId}` : null,
-    () => loadEditor(scoreId ?? '', user.userId),
+  const base = useAsync(scoreId ? `editor|${scoreId}` : null, () =>
+    loadEditor(scoreId ?? ''),
   );
-  const editing = base.data?.editing ?? null;
-  const [partId, setPartId] = useState<string | undefined>();
-  const selectedPartId = partId ?? editing?.parts[0]?.scorePartId;
-  const notation = useAsync(
-    editing && selectedPartId
-      ? `editor-notation|${editing.draft.versionId}|${selectedPartId}`
-      : null,
-    () =>
-      loadPartNotation(editing?.draft.versionId ?? '', selectedPartId ?? ''),
-  );
-
-  if (base.loading || (editing && notation.loading)) return <LoadingView />;
-  if (base.data && !editing) {
+  if (base.loading) return <LoadingView />;
+  if (base.error || !base.data) {
     return (
-      <EditorGate
-        title={base.data.score.title}
-        entry={base.data.entry}
-        onStarted={base.reload}
-      />
+      <ErrorView message={errorMessage(base.error)} onRetry={base.reload} />
     );
   }
-  if (
-    base.error ||
-    notation.error ||
-    !editing ||
-    !notation.data ||
-    !selectedPartId
-  ) {
-    return (
-      <ErrorView
-        message={errorMessage(base.error ?? notation.error)}
-        onRetry={() => {
-          base.reload();
-          notation.reload();
-        }}
-      />
-    );
-  }
+  // A new version (after saving, or someone else's save) starts a new session.
   return (
-    <Editor
-      key={`${editing.draft.versionId}|${selectedPartId}`}
-      {...editing}
-      partId={selectedPartId}
-      onPartChange={setPartId}
-      measures={notation.data.measures}
-      elements={notation.data.elements}
+    <EditSession
+      key={base.data.version.versionId}
+      {...base.data}
+      onReload={base.reload}
     />
   );
 }
 
 /**
- * Before editing: no draft yet (one is made only when the user starts), or another user's
- * draft is open (only its author can change it).
+ * One editing session on a version: the unsaved edits of every part opened so far, kept on
+ * the device until they are saved (api-spec v1.3 E-23).
  */
-function EditorGate({
-  title,
-  entry,
-  onStarted,
-}: {
-  title: string;
-  entry: Awaited<ReturnType<typeof findDraft>>;
-  onStarted: () => void;
-}) {
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const back = () =>
-    router.canGoBack() ? router.back() : router.navigate(Routes.scores);
-
-  const start = async () => {
-    if (entry.kind !== 'start' || starting) return;
-    setStarting(true);
-    setError(null);
-    try {
-      await startDraft(entry.active.scoreId, entry.active.versionId);
-      onStarted();
-    } catch (e) {
-      setError(errorMessage(e));
-      setStarting(false);
+function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
+  const user = useCurrentUser();
+  const buffer = useEditBuffer({
+    versionId: data.version.versionId,
+    userId: user.userId,
+    annotations: data.annotations,
+  });
+  const [partId, setPartId] = useState<string | undefined>();
+  const selectedPartId = partId ?? data.parts[0]?.scorePartId;
+  const notation = useAsync(
+    selectedPartId
+      ? `editor-notation|${data.version.versionId}|${selectedPartId}`
+      : null,
+    () => loadPartNotation(data.version.versionId, selectedPartId ?? ''),
+  );
+  const {loadPart} = buffer;
+  useEffect(() => {
+    if (selectedPartId && notation.data) {
+      loadPart(selectedPartId, notation.data.measures, notation.data.elements);
     }
+  }, [loadPart, selectedPartId, notation.data]);
+
+  // Leaving with unsaved edits asks first: they live only on this screen (on the web the
+  // browser also asks before the page unloads).
+  const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
+  const disablePrevention = usePreventRemove(buffer.hasChanges, ({repeat}) =>
+    setPendingLeave(() => repeat),
+  );
+  const leave = (go: () => void) => {
+    disablePrevention();
+    go();
   };
 
+  if (notation.error) {
+    return (
+      <ErrorView
+        message={errorMessage(notation.error)}
+        onRetry={notation.reload}
+      />
+    );
+  }
+  if (!selectedPartId || !buffer.loadedParts.has(selectedPartId)) {
+    return <LoadingView />;
+  }
   return (
-    <View style={styles.root}>
-      <ScreenHeader title={title} onBack={back} />
-      {entry.kind === 'othersDraft' ? (
-        <GateMessage
-          title="다른 관리자가 편집 중이에요"
-          body="한 악보에는 초안이 하나만 열려요. 그 초안이 배포되거나 버려진 뒤에 편집할 수 있어요."
-          action={<Button label="돌아가기" onPress={back} />}
+    <>
+      <Editor
+        key={selectedPartId}
+        {...data}
+        buffer={buffer}
+        partId={selectedPartId}
+        onPartChange={setPartId}
+        onLeave={leave}
+        onReload={onReload}
+      />
+      {pendingLeave ? (
+        <ConfirmDialog
+          title="저장하지 않고 나갈까요?"
+          body="저장하지 않은 편집은 사라져요. 되돌릴 수 없어요."
+          confirmLabel="저장하지 않고 나가기"
+          destructive
+          onClose={() => setPendingLeave(null)}
+          onConfirm={async () => {
+            const go = pendingLeave;
+            setPendingLeave(null);
+            leave(go);
+          }}
         />
-      ) : (
-        <GateMessage
-          title="악보를 편집할까요?"
-          body="편집을 시작하면 지금 악보를 바탕으로 초안이 만들어져요. 배포하기 전까지 구성원에게는 바뀐 내용이 보이지 않아요."
-          action={
-            <View style={styles.gateActions}>
-              {error ? (
-                <AppText style={styles.gateError}>{error}</AppText>
-              ) : null}
-              <Button
-                label="편집 시작"
-                variant="primary"
-                onPress={() => void start()}
-                loading={starting}
-                disabled={starting}
-              />
-            </View>
-          }
-        />
-      )}
-    </View>
-  );
-}
-
-/** The gate's question, centered on the empty editor screen. */
-function GateMessage({
-  title,
-  body,
-  action,
-}: {
-  title: string;
-  body: string;
-  action: ReactNode;
-}) {
-  return (
-    <View style={styles.gate}>
-      <View style={styles.gateBox}>
-        <AppText variant="heading" style={styles.gateText}>
-          {title}
-        </AppText>
-        <AppText variant="caption" style={styles.gateText}>
-          {body}
-        </AppText>
-        <View style={styles.gateAction}>{action}</View>
-      </View>
-    </View>
+      ) : null}
+    </>
   );
 }
 
 function Editor({
   score,
   parts,
-  draft,
-  groupName,
+  version,
+  group,
   memberCount,
-  annotations: initialAnnotations,
+  buffer,
   partId,
   onPartChange,
-  measures: initialMeasures,
-  elements: initialElements,
+  onLeave,
+  onReload,
 }: EditorData & {
+  buffer: EditBuffer;
   partId: string;
   onPartChange: (id: string) => void;
-  measures: Schemas['Measure'][];
-  elements: Schemas['MusicElement'][];
+  /** Navigates away on purpose: unsaved edits are saved or dropped already. */
+  onLeave: (go: () => void) => void;
+  /** Opens the version that is active now (after a save). */
+  onReload: () => void;
 }) {
   const me = useCurrentUser().userId;
-  // Only the author may delete an annotation (api-spec §5.13, AUTHOR); a stroke added in
-  // this session has no author yet and is mine.
+  // The eraser removes only my own notes (strokes added in this session are mine too).
   const isMine = (a: Schemas['Annotation']) => !a.authorId || a.authorId === me;
-  const editor = useDraftEditor({
-    versionId: draft.versionId,
-    measures: initialMeasures,
-    elements: initialElements,
-    annotations: initialAnnotations,
-  });
+  // This part's view of the edit buffer, which holds every part opened so far.
+  const editor = useMemo(() => {
+    const measures = buffer.measures.filter(m => m.scorePartId === partId);
+    const ids = new Set(measures.map(m => m.measureId));
+    return {
+      ...buffer,
+      measures,
+      elements: buffer.elements.filter(e => ids.has(e.measureId)),
+    };
+  }, [buffer, partId]);
   const [tool, setTool] = useState<Tool | null>('pen');
-  // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes, plus 내/공유 필기만 when
-  // both kinds are there (a draft holds shared notes only, so that part is rare here).
+  // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes. The editor holds shared
+  // notes only, so 내/공유 필기만 rarely shows here.
   const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
   const showFilter = editor.annotations.length > 0;
   // With no notes left (e.g. the last one undone) the menu is gone, so nothing may stay
@@ -362,11 +312,10 @@ function Editor({
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
   const [changesOpen, setChangesOpen] = useState(false);
-  const [publishOpen, setPublishOpen] = useState(false);
+  const [saveOpen, setSaveOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
-  const [summarySavedAt, setSummarySavedAt] = useState<Date | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState<string | null>(null);
+  // The uploaded first version, never saved yet (api-spec §5.8): only it can be thrown away.
+  const firstVersion = version.versionStatus === 'DRAFT';
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
   // 편집 도구 켜기/끄기, as in note apps: off hides the tool bar and leaves the score to
   // read and scroll; on brings back the tool last used.
@@ -531,7 +480,6 @@ function Editor({
         `${where} ${SYMBOL_LABELS[symbolTool]} 추가`,
         measure.measureId,
         {
-          elementType: 'SYMBOL',
           beatOffset: 0,
           duration: 4,
           valuePayload: {symbol: symbolTool},
@@ -544,33 +492,15 @@ function Editor({
   const addMemo = (text: string) => {
     const measure = memoAt ? measureById.get(memoAt.measureId) : undefined;
     if (!measure) return;
-    // Drafts can only hold SHARED annotations (plan.md 5.1 #19).
+    // Saved as a shared note with the other edits (save-edits annotations).
     editor.addAnnotation(`${measure.displayNumber}마디 메모 추가`, {
       measureId: measure.measureId,
       sourcePosition: {},
       annotationType: 'MEMO',
       contentPayload: {text},
-      visibility: 'SHARED',
     });
     setMemoAt(null);
   };
-
-  const saveDraft = async () => {
-    setSaving(true);
-    setSaveError(null);
-    try {
-      // Every change is already saved by its own call; this stores the change list.
-      await updateChangeSummary(draft.versionId, editor.changes.join('\n'));
-      setSummarySavedAt(new Date());
-    } catch (e) {
-      setSaveError(errorMessage(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const savedAt = [editor.savedAt, summarySavedAt]
-    .filter((d): d is Date => d !== null)
-    .sort((a, b) => b.getTime() - a.getTime())[0];
 
   // Pinch: the page is scaled live with a transform, then laid out again at the new zoom.
   const [pinchScale] = useState(() => new Animated.Value(1));
@@ -618,6 +548,7 @@ function Editor({
               name="back"
               label="악보 목록으로"
               onPress={() =>
+                // Unsaved edits: the session asks before the screen goes away.
                 router.canGoBack()
                   ? router.back()
                   : router.navigate(Routes.scores)
@@ -627,12 +558,12 @@ function Editor({
               {score.title}
             </AppText>
             {/* Decision #2: no version numbers. */}
-            <Chip label="편집 초안" />
+            <Chip label={firstVersion ? '첫 저장 전' : '편집 중'} />
           </View>
           <View style={styles.actions}>
-            {savedAt ? (
-              <AppText variant="caption" style={styles.savedAt}>
-                {formatClock(savedAt)} 저장됨
+            {editor.hasChanges ? (
+              <AppText variant="caption" style={styles.unsaved}>
+                저장하지 않은 편집이 있어요
               </AppText>
             ) : null}
             <IconButton
@@ -645,24 +576,26 @@ function Editor({
               name="undo"
               label="되돌리기"
               onPress={editor.undo}
-              disabled={!editor.canUndo || editor.busy}
+              disabled={!editor.canUndo}
             />
             <IconButton
               name="redo"
               label="다시 실행"
               onPress={editor.redo}
-              disabled={!editor.canRedo || editor.busy}
+              disabled={!editor.canRedo}
             />
+            {firstVersion ? (
+              <Button
+                label="악보 버리기"
+                variant="danger"
+                onPress={() => setDiscardOpen(true)}
+              />
+            ) : null}
             <Button
-              label="초안 버리기"
-              variant="danger"
-              onPress={() => setDiscardOpen(true)}
-            />
-            <Button label="초안 저장" onPress={saveDraft} loading={saving} />
-            <Button
-              label="배포"
+              label="저장"
               variant="primary"
-              onPress={() => setPublishOpen(true)}
+              onPress={() => setSaveOpen(true)}
+              disabled={!editor.hasChanges}
             />
           </View>
         </View>
@@ -697,7 +630,6 @@ function Editor({
           <Button
             label="하나씩 확인"
             size="sm"
-            disabled={editor.busy}
             onPress={() => {
               setTool('correct');
               const first = editor.elements.find(
@@ -709,7 +641,6 @@ function Editor({
           <Button
             label="모두 맞아요"
             size="sm"
-            disabled={editor.busy}
             onPress={() => setConfirmAllOpen(true)}
           />
         </View>
@@ -805,7 +736,7 @@ function Editor({
                             width={pageWidth}
                             height={pageHeights[pageIndex]}
                             active={tool === 'smartPen'}
-                            paused={smartPen.waiting || editor.busy}
+                            paused={smartPen.waiting}
                             held={smartPen.heldStrokes(pageIndex)}
                             onInk={strokes =>
                               smartPen.onInk(pageIndex, strokes)
@@ -820,7 +751,7 @@ function Editor({
                             pageWidth={pageWidth}
                             onSubmit={addMemo}
                             onClose={() => setMemoAt(null)}
-                            busy={editor.busy}
+                            busy={false}
                           />
                         ) : null}
                       </View>
@@ -852,7 +783,7 @@ function Editor({
             message={smartPen.proposal.question}
             acceptLabel={smartPen.proposal.accept}
             keepLabel="필기로 남기기"
-            busy={editor.busy}
+            busy={false}
             onAccept={() => void smartPen.accept()}
             onKeep={smartPen.keepAsHandwriting}
             onDiscard={smartPen.discard}
@@ -861,7 +792,7 @@ function Editor({
           <SmartPenBar
             message={smartPen.notice ?? '필기를 저장하고 있어요.'}
             keepLabel="다시 저장"
-            busy={editor.busy}
+            busy={false}
             onKeep={smartPen.retrySave}
             onDiscard={smartPen.discard}
           />
@@ -883,8 +814,8 @@ function Editor({
           notes={editor.elements
             .filter(e => e.measureId === correcting && e.elementType === 'NOTE')
             .sort((a, b) => a.beatOffset - b.beatOffset)}
-          busy={editor.busy}
-          error={editor.error}
+          busy={false}
+          error={null}
           onApply={(before, patch, label) =>
             void editor.correctElement(label, before, patch)
           }
@@ -893,7 +824,6 @@ function Editor({
       ) : null}
 
       <View style={styles.footer}>
-        <ErrorText message={editor.error ?? saveError} />
         {tool === 'correct' ? (
           <AppText variant="caption">
             마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
@@ -918,7 +848,7 @@ function Editor({
           style={styles.changesToggle}
         >
           <AppText style={styles.changesText}>
-            이번 초안 변경사항 {editor.changes.length}건
+            저장하지 않은 편집 {editor.changes.length}건
           </AppText>
           <Icon name={changesOpen ? 'down' : 'up'} size={18} />
         </Pressable>
@@ -938,66 +868,58 @@ function Editor({
           confirmLabel="모두 맞아요"
           onClose={() => setConfirmAllOpen(false)}
           onConfirm={async () => {
-            const ok = await editor.confirmMany(
+            await editor.confirmMany(
               `불확실한 음표 ${uncertainCount}개 인식 확인`,
               editor.elements.filter(e => e.recognitionStatus === 'UNCERTAIN'),
             );
-            // Partway failures keep the dialog open; the notes already confirmed are in the
-            // change list, so pressing again confirms only the rest.
-            if (!ok) {
-              throw new Error(
-                '일부 음표를 확인하지 못했어요. 다시 누르면 남은 음표만 확인해요.',
-              );
-            }
             setConfirmAllOpen(false);
           }}
         />
       ) : null}
       {discardOpen ? (
         <ConfirmDialog
-          title="이 초안을 버릴까요?"
-          body={
-            draft.baseVersionId
-              ? '이번 초안에서 바꾼 마디·기호·필기가 모두 사라져요. 지금 배포된 악보는 그대로 남아요.'
-              : '아직 한 번도 배포하지 않은 악보예요. 초안을 버리면 이 악보는 목록에서 사라지고, 다시 쓰려면 원본을 새로 올려야 해요.'
-          }
-          confirmLabel="초안 버리기"
+          title="이 악보를 버릴까요?"
+          body="아직 한 번도 저장하지 않은 악보예요. 버리면 이 악보는 목록에서 사라지고, 다시 쓰려면 원본을 새로 올려야 해요."
+          confirmLabel="악보 버리기"
           destructive
           describeError={error =>
             errorMessage(error, {
-              byCode: {NOT_DRAFT: '이미 배포했거나 버린 초안이에요.'},
-              byStatus: {403: '이 초안을 버릴 권한이 없어요.'},
+              byCode: {NOT_DRAFT: '이미 저장했거나 버린 악보예요.'},
+              byStatus: {403: '이 악보를 버릴 권한이 없어요.'},
             })
           }
           onClose={() => setDiscardOpen(false)}
           onConfirm={async () => {
-            await discardDraft(draft.versionId);
+            await discardDraft(version.versionId);
             setDiscardOpen(false);
-            router.replace(Routes.scores);
+            onLeave(() => router.replace(Routes.scores));
           }}
         />
       ) : null}
-      {publishOpen ? (
-        <PublishDialog
+      {saveOpen ? (
+        <SaveDialog
           visible
-          onClose={() => setPublishOpen(false)}
-          versionId={draft.versionId}
+          onClose={() => setSaveOpen(false)}
+          versionId={version.versionId}
+          baseVersionStatus={firstVersion ? 'DRAFT' : 'ACTIVE'}
           groupId={score.groupId}
-          groupName={groupName}
+          group={group}
           memberCount={memberCount}
           changes={editor.changes}
-          onPublished={() => {
-            setPublishOpen(false);
-            router.replace(Routes.scores);
+          edits={editor.edits}
+          onSaved={next => {
+            setSaveOpen(false);
+            if (next === 'list') onLeave(() => router.replace(Routes.scores));
+            else onReload();
+          }}
+          onOpenLatest={() => {
+            setSaveOpen(false);
+            onReload();
           }}
         />
       ) : null}
     </View>
   );
-}
-
-function formatClock(date: Date): string {
-  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
 /** "150%" while pinching; when zoomed, tapping it goes back to fit width. */
@@ -1071,18 +993,7 @@ function IconButton({
 }
 
 const styles = StyleSheet.create({
-  gate: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Spacing.xl,
-  },
-  gateBox: {maxWidth: 440, alignItems: 'center', gap: Spacing.sm},
-  gateText: {textAlign: 'center'},
-  gateAction: {marginTop: Spacing.md},
   iconButtonOn: {backgroundColor: Colors.primary},
-  gateActions: {alignItems: 'center', gap: Spacing.sm},
-  gateError: {fontWeight: '700', textAlign: 'center'},
   root: {flex: 1, backgroundColor: Colors.background},
   flex: {flex: 1},
   header: {
@@ -1130,7 +1041,7 @@ const styles = StyleSheet.create({
   },
   title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
   actions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.xs},
-  savedAt: {marginRight: Spacing.xs},
+  unsaved: {marginRight: Spacing.xs},
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
   canvasContent: {
     padding: Spacing.xl,
