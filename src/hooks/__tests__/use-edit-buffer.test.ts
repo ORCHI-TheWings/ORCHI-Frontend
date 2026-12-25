@@ -178,6 +178,34 @@ describe('useEditBuffer', () => {
   });
 });
 
+describe('useEditBuffer.restore', () => {
+  it('rebuilds the edits from a stored log and keeps new ids apart', async () => {
+    const first = await setup([sharedNote('n1')]);
+    await act(async () => {
+      await first.result.current.addElement('p 추가', 'm1', symbol);
+      await first.result.current.setExcluded('제외', 'm1', true);
+      await first.result.current.removeMany('지우기', {
+        annotations: [sharedNote('n1')],
+        elements: [],
+      });
+    });
+    await act(async () => first.result.current.undo());
+    // What the device keeps, as JSON, like after the app restarts.
+    const log = JSON.parse(JSON.stringify(first.result.current.log));
+
+    const second = await setup([sharedNote('n1')]);
+    await act(async () => second.result.current.restore(log));
+    expect(second.result.current.edits).toEqual(first.result.current.edits);
+    expect(second.result.current.canRedo).toBe(true);
+
+    await act(async () => {
+      await second.result.current.addElement('f 추가', 'm1', symbol);
+    });
+    const ids = second.result.current.elements.map(e => e.elementId);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
 describe('staleSaveOf', () => {
   it('reads who saved first from a STALE_BASE_VERSION problem', () => {
     const error = new ApiError(409, {
