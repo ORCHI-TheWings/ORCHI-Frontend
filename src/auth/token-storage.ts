@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store';
 import {Platform} from 'react-native';
 
-const REFRESH_TOKEN_KEY = 'orci.refreshToken';
+const REFRESH_TOKEN_KEY = 'orchi.refreshToken';
 
 // SecureStore has no web implementation. The web build is only for development,
 // so it falls back to localStorage there.

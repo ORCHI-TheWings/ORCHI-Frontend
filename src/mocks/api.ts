@@ -917,7 +917,7 @@ function mockPdfUrl(versionId: string): string {
     )?.title ?? 'Score';
   // PDF text needs plain ASCII here; the title is only shown when it is.
   const text = /^[\x20-\x7e]*$/.test(title) ? title : 'Score';
-  const content = `BT /F1 18 Tf 72 760 Td (ORCI mock export: ${text.replace(/[()\\]/g, '')}) Tj ET`;
+  const content = `BT /F1 18 Tf 72 760 Td (ORCHI mock export: ${text.replace(/[()\\]/g, '')}) Tj ET`;
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

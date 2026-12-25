@@ -1,5 +1,5 @@
 {
-  "name": "orci-frontend",
+  "name": "orchi-frontend",
   "version": "0.0.0",
   "private": true,
   "main": "expo-router/entry",
@@ -12,7 +12,7 @@
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "api:types": "npx --yes openapi-typescript@7.13.0 docs/architecture/orci-service-design/openapi.yaml -o src/api/schema.d.ts --default-non-nullable=false",
+    "api:types": "npx --yes openapi-typescript@7.13.0 docs/architecture/orchi-service-design/openapi.yaml -o src/api/schema.d.ts --default-non-nullable=false",
     "prepare": "husky",
     "test": "jest --ci --passWithNoTests"
   },

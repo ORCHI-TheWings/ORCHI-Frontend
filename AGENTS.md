@@ -1,10 +1,10 @@
 # AGENTS.md
 
-Guide for coding agents working in ORCI-Frontend (`Capstone-TheWings/ORCI-Frontend`).
+Guide for coding agents working in ORCHI-Frontend (`ORCHI-TheWings/ORCHI-Frontend`).
 
 ## Service summary
 
-ORCI is an app for amateur orchestra members and solo players practicing on their own.
+ORCHI is an app for amateur orchestra members and solo players practicing on their own.
 It guides entries and exits on the score, judges pitch, rhythm, and entry in real time and shows the result above each measure, and lets the user re-practice problem passages.
 Sharing a conductor's or part leader's instructions (score editing, publishing, announcements) is the core add-on that aligns personal practice with the orchestra.
 
@@ -20,20 +20,20 @@ Sharing a conductor's or part leader's instructions (score editing, publishing, 
 
 The full team rules are in `docs/rules/team-workflow.md`.
 
-## Shared documents (`docs/` = ORCI-Docs submodule)
+## Shared documents (`docs/` = ORCHI-Docs submodule)
 
 Run `git submodule update --init` if `docs/` is empty.
-Do not edit files under `docs/` from this repository. Document changes go to ORCI-Docs through their own pull request.
+Do not edit files under `docs/` from this repository. Document changes go to ORCHI-Docs through their own pull request.
 The document index is `docs/AGENTS.md`. The source documents are large, so read only the sections you need.
 
-| Priority | Document                                                                          | Use                                                                                 |
-| -------- | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| 1        | `docs/architecture/orci-service-design/api-spec.md`                               | API specification. The reference for everything sent to or received from the server |
-| 1        | `docs/architecture/orci-service-design/openapi.yaml`                              | OpenAPI version of the spec. Generate API types from it                             |
-| 2        | `docs/architecture/orci-service-design/entities.md`                               | Entity vocabulary                                                                   |
-| 2        | `docs/architecture/orci-service-design/diagrams/flowchart/`, `diagrams/sequence/` | User flows per feature, real-time practice loop, session save sequence              |
-| 3        | `docs/planning/orci_functional_requirements.md`                                   | Functional requirements (IDs) and open decisions                                    |
-| 3        | `docs/rules/`                                                                     | Team workflow and coding style guide                                                |
+| Priority | Document                                                                           | Use                                                                                 |
+| -------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| 1        | `docs/architecture/orchi-service-design/api-spec.md`                               | API specification. The reference for everything sent to or received from the server |
+| 1        | `docs/architecture/orchi-service-design/openapi.yaml`                              | OpenAPI version of the spec. Generate API types from it                             |
+| 2        | `docs/architecture/orchi-service-design/entities.md`                               | Entity vocabulary                                                                   |
+| 2        | `docs/architecture/orchi-service-design/diagrams/flowchart/`, `diagrams/sequence/` | User flows per feature, real-time practice loop, session save sequence              |
+| 3        | `docs/planning/orchi_functional_requirements.md`                                   | Functional requirements (IDs) and open decisions                                    |
+| 3        | `docs/rules/`                                                                      | Team workflow and coding style guide                                                |
 
 When documents conflict, follow the one with the higher priority. Do not use the final design proposal (submitted document) as a reference.
 
@@ -64,7 +64,7 @@ Leave `TODO(needs confirmation: <document and item>)` in the code and mention it
 - When the app goes to the background or the screen loses focus, stop accompaniment, microphone, and judgment, and unsubscribe.
 - Navigate only with Expo Router's `router.push` / `<Link>`, and keep route strings as constants in one place. Guard screens that require login once in `_layout.tsx`.
 - Disable the submit button while a request is in flight. On failure, keep the input and show the error.
-- The app name shown on screen is ORCI.
+- The app name shown on screen is ORCHI.
 
 ## Working style
 

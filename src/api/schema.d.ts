@@ -3580,7 +3580,7 @@ export interface operations {
                 content: {
                     /**
                      * @example {
-                     *       "type": "https://orci.app/problems/draft-already-open",
+                     *       "type": "https://orchi.app/problems/draft-already-open",
                      *       "title": "다른 편집자의 초안이 열려 있습니다",
                      *       "status": 409,
                      *       "detail": "이 악보에는 이미 열린 초안이 있습니다.",
