@@ -95,7 +95,14 @@ type Props = {
     measureId: string,
     location: {x: number; y: number},
   ) => void;
+  /** Reports where a system sits on the sheet: its first measure and its top edge. */
+  onSystemLayout?: (firstMeasureId: string, top: number) => void;
 };
+
+/** Blank margin around the systems of a sheet `width` wide. */
+export function pagePadding(width: number): number {
+  return Math.max(12, width * 0.05);
+}
 
 /**
  * One page of recognized measures, drawn on a white sheet. The score's title is list
@@ -109,10 +116,11 @@ export function ScorePage({
   pageNumber,
   seamless = false,
   onMeasurePress,
+  onSystemLayout,
   paper,
   ...systemProps
 }: Props) {
-  const padding = Math.max(12, width * 0.05);
+  const padding = pagePadding(width);
   const innerWidth = width - padding * 2;
   const systemTops = useRef(new Map<string, number>());
   const height = paper ? width * PAPER_RATIO : undefined;
@@ -146,9 +154,10 @@ export function ScorePage({
           <View
             key={key}
             style={systemSpacing ? {marginBottom: systemSpacing} : undefined}
-            onLayout={event =>
-              systemTops.current.set(key, event.nativeEvent.layout.y)
-            }
+            onLayout={event => {
+              systemTops.current.set(key, event.nativeEvent.layout.y);
+              onSystemLayout?.(key, event.nativeEvent.layout.y);
+            }}
           >
             <StaffSystem
               measures={system}

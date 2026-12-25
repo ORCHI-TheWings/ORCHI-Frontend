@@ -10,8 +10,32 @@ export type MusicElement = Schemas['MusicElement'];
  * back. The SYMBOL and REHEARSAL_LETTER readers follow the shape used by src/mocks/.
  */
 
+/**
+ * Dynamic levels written as letters under the staff, soft to loud, then the accented ones
+ * (sforzando family). The value is stored as written in `valuePayload.symbol`.
+ * All of them are judged (live-analyzer judgeDynamics).
+ * TODO(needs confirmation: requirements DEC-05): which marks count in judgment is not decided
+ * in the requirements.
+ */
+export const DYNAMIC_LEVELS = [
+  'ppp',
+  'pp',
+  'p',
+  'mp',
+  'mf',
+  'f',
+  'ff',
+  'fff',
+  'sf',
+  'sfz',
+  'fz',
+  'fp',
+] as const;
+
+export type DynamicLevel = (typeof DYNAMIC_LEVELS)[number];
+
 export type DynamicSymbol =
-  'p' | 'f' | 'crescendo' | 'decrescendo' | 'accent' | 'staccato';
+  DynamicLevel | 'crescendo' | 'decrescendo' | 'accent' | 'staccato';
 
 const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'] as const;
 
@@ -148,10 +172,13 @@ export function symbolOf(element: MusicElement): DynamicSymbol | null {
   return isDynamicSymbol(symbol) ? symbol : null;
 }
 
+export function isDynamicLevel(value: unknown): value is DynamicLevel {
+  return (DYNAMIC_LEVELS as readonly unknown[]).includes(value);
+}
+
 export function isDynamicSymbol(value: unknown): value is DynamicSymbol {
   return (
-    value === 'p' ||
-    value === 'f' ||
+    isDynamicLevel(value) ||
     value === 'crescendo' ||
     value === 'decrescendo' ||
     value === 'accent' ||
@@ -159,9 +186,48 @@ export function isDynamicSymbol(value: unknown): value is DynamicSymbol {
   );
 }
 
+/** A symbol and where it applies inside its measure. */
+export type PlacedSymbol = {
+  symbol: DynamicSymbol;
+  /** Beats from the start of the measure. Absent for a mark tied only to the measure. */
+  beatOffset?: number;
+  /** Beats covered (crescendo, decrescendo); 0 for a mark at one point. */
+  duration?: number;
+};
+
+/**
+ * True when a symbol belongs to its whole measure rather than to a beat: the symbol buttons
+ * store beatOffset 0 and duration 4 (api-spec §5.12 leaves the beat fields of a symbol open),
+ * and an annotation symbol has no beat at all. Such symbols are drawn side by side from the
+ * start of the measure; the others are drawn at their beat.
+ */
+export function coversWholeMeasure(placed: PlacedSymbol): boolean {
+  return (
+    placed.beatOffset === undefined ||
+    (placed.beatOffset === 0 && (placed.duration ?? 0) >= 4)
+  );
+}
+
+export function placedSymbolOf(element: MusicElement): PlacedSymbol | null {
+  const symbol = symbolOf(element);
+  return symbol
+    ? {symbol, beatOffset: element.beatOffset, duration: element.duration}
+    : null;
+}
+
 export const SYMBOL_LABELS: Record<DynamicSymbol, string> = {
+  ppp: 'ppp',
+  pp: 'pp',
   p: 'p',
+  mp: 'mp',
+  mf: 'mf',
   f: 'f',
+  ff: 'ff',
+  fff: 'fff',
+  sf: 'sf',
+  sfz: 'sfz',
+  fz: 'fz',
+  fp: 'fp',
   crescendo: '크레센도',
   decrescendo: '데크레센도',
   accent: '악센트',
@@ -224,21 +290,48 @@ export function sectionLetterAt(
   return current;
 }
 
-/** The last p or f marked in the measures before `index` of the play list. */
+/** The levels that stay in effect until the next one, soft to loud. */
+export const STEADY_LEVELS = [
+  'ppp',
+  'pp',
+  'p',
+  'mp',
+  'mf',
+  'f',
+  'ff',
+  'fff',
+] as const;
+
+export type SteadyLevel = (typeof STEADY_LEVELS)[number];
+
+/**
+ * The level in effect after a mark: the level itself, p after fp, and null for marks that
+ * change one note only (sf, sfz, fz) or are not levels.
+ */
+export function steadyLevelAfter(
+  symbol: DynamicSymbol | null,
+): SteadyLevel | null {
+  if (symbol === 'fp') return 'p';
+  return (STEADY_LEVELS as readonly unknown[]).includes(symbol)
+    ? (symbol as SteadyLevel)
+    : null;
+}
+
+/** The level in effect at the start of measure `index` of the play list. */
 export function dynamicBefore(
   playList: Measure[],
   byMeasure: Map<string, MusicElement[]>,
   index: number,
-): 'p' | 'f' | null {
+): SteadyLevel | null {
   for (let i = index - 1; i >= 0; i -= 1) {
-    const marks = (byMeasure.get(playList[i].measureId) ?? [])
-      .filter(e => {
-        const symbol = symbolOf(e);
-        return symbol === 'p' || symbol === 'f';
-      })
+    const levels = (byMeasure.get(playList[i].measureId) ?? [])
+      .map(e => ({
+        beatOffset: e.beatOffset,
+        level: steadyLevelAfter(symbolOf(e)),
+      }))
+      .filter(m => m.level !== null)
       .sort((a, b) => b.beatOffset - a.beatOffset);
-    const symbol = marks[0] ? symbolOf(marks[0]) : null;
-    if (symbol === 'p' || symbol === 'f') return symbol;
+    if (levels[0]) return levels[0].level;
   }
   return null;
 }

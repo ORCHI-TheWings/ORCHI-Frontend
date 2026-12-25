@@ -73,15 +73,24 @@ import {
   type Stroke,
   type StrokeTool,
 } from '@/score/annotations';
-import {SYMBOL_LABELS, symbolOf, type DynamicSymbol} from '@/score/notation';
+import {
+  SYMBOL_LABELS,
+  placedSymbolOf,
+  type DynamicSymbol,
+} from '@/score/notation';
+import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
+import {SmartPenBar} from '@/components/editor/smart-pen-bar';
+import {SmartPenLayer} from '@/components/editor/smart-pen-layer';
 import type {NoteMark} from '@/components/score/staff-system';
+import {useSmartPen} from '@/hooks/use-smart-pen';
 
 type Tool =
   | 'pen'
   | 'highlighter'
   | 'eraser'
   | 'text'
+  | 'smartPen'
   | DynamicSymbol
   | 'excludeMeasure'
   | 'correct';
@@ -91,6 +100,7 @@ const TOOLS: DockTool<Tool>[] = [
   {key: 'highlighter', label: '형광펜', icon: 'marker'},
   {key: 'eraser', label: '지우개', icon: 'eraser'},
   {key: 'text', label: '글자', icon: 'text', endsGroup: true},
+  {key: 'smartPen', label: '악상 펜', icon: 'smartPen'},
   {key: 'p', label: '여리게 p', glyph: 'p'},
   {key: 'f', label: '세게 f', glyph: 'f'},
   // The two wedges and the accent all look like ">", so each gets a caption (#38).
@@ -405,18 +415,17 @@ function Editor({
 
   // Marks drawn on the staff: evaluation symbols (elements) always, the rest when shown.
   const marks = useMemo(() => {
-    const result: Record<string, {symbols: DynamicSymbol[]; memos: string[]}> =
-      {};
+    const result: Record<string, {symbols: PenSymbol[]; memos: string[]}> = {};
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
     for (const element of editor.elements) {
-      const symbol = symbolOf(element);
-      if (symbol) entry(element.measureId).symbols.push(symbol);
+      const placed = placedSymbolOf(element);
+      if (placed) entry(element.measureId).symbols.push({...placed, element});
     }
     for (const annotation of visibleNotes) {
       if (!annotation.measureId) continue;
       const symbol = readSymbol(annotation);
-      if (symbol) entry(annotation.measureId).symbols.push(symbol);
+      if (symbol) entry(annotation.measureId).symbols.push({symbol});
       const memo = readMemo(annotation);
       if (memo) entry(annotation.measureId).memos.push(memo);
     }
@@ -442,6 +451,19 @@ function Editor({
   const canDraw = drawTool !== null && !sharedHidden;
   const symbolTool: DynamicSymbol | null =
     tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
+  // One finger draws with these tools, so the page does not scroll under it.
+  const inkTool = canDraw || tool === 'smartPen';
+  const smartPen = useSmartPen({
+    editor,
+    pages: layout.pages,
+    symbols: marks,
+    pageWidth,
+    gap,
+    // Saved handwriting is a shared note, so show shared notes again if they are hidden.
+    onHandwritingSaved: () => {
+      if (sharedHidden) setNoteFilter('ALL');
+    },
+  });
 
   const onMeasurePress = (
     pageIndex: number,
@@ -570,7 +592,7 @@ function Editor({
   const twoFingerPan = usePanGesture({
     runOnJS: true,
     minPointers: 2,
-    enabled: canDraw,
+    enabled: inkTool,
     onActivate: () => {
       panStart.current = {...offset.current};
     },
@@ -703,7 +725,7 @@ function Editor({
           <ScrollView
             ref={vScroll}
             style={styles.flex}
-            scrollEnabled={!canDraw}
+            scrollEnabled={!inkTool}
             scrollEventThrottle={16}
             onScroll={event => {
               offset.current.y = event.nativeEvent.contentOffset.y;
@@ -712,7 +734,7 @@ function Editor({
             <ScrollView
               ref={hScroll}
               horizontal
-              scrollEnabled={!canDraw}
+              scrollEnabled={!inkTool}
               scrollEventThrottle={16}
               onScroll={event => {
                 offset.current.x = event.nativeEvent.contentOffset.x;
@@ -760,6 +782,7 @@ function Editor({
                           onMeasurePress={(measureId, location) =>
                             onMeasurePress(pageIndex, measureId, location)
                           }
+                          onSystemLayout={smartPen.onSystemLayout}
                         />
                         {!sharedHidden && pageHeights[pageIndex] ? (
                           <StrokeLayer
@@ -774,6 +797,18 @@ function Editor({
                                   : '형광펜 표시 추가',
                                 strokeBody(pageIndex, points, strokeTool),
                               )
+                            }
+                          />
+                        ) : null}
+                        {pageHeights[pageIndex] ? (
+                          <SmartPenLayer
+                            width={pageWidth}
+                            height={pageHeights[pageIndex]}
+                            active={tool === 'smartPen'}
+                            paused={smartPen.waiting || editor.busy}
+                            held={smartPen.heldStrokes(pageIndex)}
+                            onInk={strokes =>
+                              smartPen.onInk(pageIndex, strokes)
                             }
                           />
                         ) : null}
@@ -812,6 +847,26 @@ function Editor({
           />
         ) : null}
 
+        {smartPen.proposal ? (
+          <SmartPenBar
+            message={smartPen.proposal.question}
+            acceptLabel={smartPen.proposal.accept}
+            keepLabel="필기로 남기기"
+            busy={editor.busy}
+            onAccept={() => void smartPen.accept()}
+            onKeep={smartPen.keepAsHandwriting}
+            onDiscard={smartPen.discard}
+          />
+        ) : smartPen.canRetrySave ? (
+          <SmartPenBar
+            message={smartPen.notice ?? '필기를 저장하고 있어요.'}
+            keepLabel="다시 저장"
+            busy={editor.busy}
+            onKeep={smartPen.retrySave}
+            onDiscard={smartPen.discard}
+          />
+        ) : null}
+
         <ZoomBadge
           zoom={zoom}
           pinchScale={pinchScale}
@@ -842,6 +897,12 @@ function Editor({
         {tool === 'correct' ? (
           <AppText variant="caption">
             마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
+          </AppText>
+        ) : null}
+        {tool === 'smartPen' ? (
+          <AppText variant="caption" accessibilityLiveRegion="polite">
+            {smartPen.notice ??
+              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
           </AppText>
         ) : null}
         {sharedHidden && drawTool ? (

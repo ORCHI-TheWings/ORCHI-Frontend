@@ -4,7 +4,7 @@ import Svg, {Path} from 'react-native-svg';
 
 import type {Stroke, StrokeTool} from '@/score/annotations';
 
-function pathOf(points: [number, number][], scale: number): string {
+export function pathOf(points: [number, number][], scale: number): string {
   return points
     .map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x * scale} ${y * scale}`)
     .join(' ');
