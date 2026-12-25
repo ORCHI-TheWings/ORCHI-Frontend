@@ -653,12 +653,14 @@ function PageThumb({
             hitSlop={6}
             style={styles.removeBadge}
           >
-            <Icon
-              name="close"
-              size={14}
-              strokeWidth={2.4}
-              color={Colors.onPrimary}
-            />
+            <View style={styles.removeDot}>
+              <Icon
+                name="close"
+                size={14}
+                strokeWidth={2.4}
+                color={Colors.onPrimary}
+              />
+            </View>
           </Pressable>
         )}
       </View>
@@ -989,10 +991,17 @@ const styles = StyleSheet.create({
     transform: [{scale: 1.05}],
   },
   thumbImage: {width: '100%', height: '100%'},
+  // The dark dot stays small; the pressable area around it is 44 (#39).
   removeBadge: {
     position: 'absolute',
-    top: 6,
-    right: 6,
+    top: 0,
+    right: 0,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeDot: {
     width: 26,
     height: 26,
     borderRadius: 13,

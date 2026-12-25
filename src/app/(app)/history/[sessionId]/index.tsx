@@ -452,7 +452,7 @@ const styles = StyleSheet.create({
   },
   coverage: {gap: Spacing.sm},
   sectionLabel: {fontSize: 14, fontWeight: '700', color: Colors.textSecondary},
-  link: {flexDirection: 'row', alignItems: 'center', gap: 2},
+  link: {flexDirection: 'row', alignItems: 'center', gap: 2, minHeight: 44},
   linkText: {fontSize: 14, fontWeight: '600', color: Colors.textSecondary},
   problemRow: {
     flexDirection: 'row',

@@ -634,8 +634,9 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   chipTextDark: {color: Colors.onPrimary, fontWeight: '700'},
+  // Every control is at least 44 high: the iPad/phone touch target (#39).
   toggle: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 14,
     justifyContent: 'center',
     borderRadius: 10,
@@ -643,7 +644,7 @@ const styles = StyleSheet.create({
     borderColor: Colors.line,
     backgroundColor: Colors.background,
   },
-  togglePill: {minHeight: 36, borderRadius: Radius.pill},
+  togglePill: {minHeight: 44, borderRadius: Radius.pill},
   toggleOn: {backgroundColor: Colors.text, borderColor: Colors.text},
   toggleDisabled: {
     backgroundColor: Colors.fieldFill,
@@ -692,7 +693,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexBasis: 0,
     minWidth: 72,
-    minHeight: 42,
+    minHeight: 44,
     paddingHorizontal: 12,
     alignItems: 'center',
     justifyContent: 'center',
@@ -716,14 +717,19 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.fieldFill,
   },
   tab: {
-    minHeight: 34,
+    minHeight: 44,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 9,
   },
   tabText: {fontSize: 14, fontWeight: '500', color: Colors.textSecondary},
-  switchRow: {flexDirection: 'row', alignItems: 'center', gap: 10},
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 44,
+  },
   switchLabel: {fontSize: 14, fontWeight: '600'},
   switchTrack: {
     width: 44,
@@ -777,10 +783,10 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.fieldFill,
   },
   selectText: {flexShrink: 1, fontSize: 16, fontWeight: '500'},
-  selectButtonSmall: {minHeight: 36, paddingHorizontal: 12},
+  selectButtonSmall: {minHeight: 44, paddingHorizontal: 12},
   smallText: {fontSize: 13},
   selectButton: {
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: 16,
     borderRadius: Radius.lg,
     borderWidth: 1.5,
@@ -814,7 +820,7 @@ const styles = StyleSheet.create({
   },
   selectItemOn: {backgroundColor: Colors.fieldFill},
   sliderWrap: {flex: 1, minWidth: 160},
-  sliderHitArea: {height: 36, justifyContent: 'center'},
+  sliderHitArea: {height: 44, justifyContent: 'center'},
   sliderTick: {
     position: 'absolute',
     width: 2,
@@ -823,7 +829,13 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.textSecondary,
   },
   sliderMarks: {height: 20},
-  mark: {position: 'absolute', top: 0, width: MARK_WIDTH, alignItems: 'center'},
+  mark: {
+    position: 'absolute',
+    top: 0,
+    width: MARK_WIDTH,
+    minHeight: 44,
+    alignItems: 'center',
+  },
   markStart: {alignItems: 'flex-start'},
   markEnd: {alignItems: 'flex-end'},
   markText: {

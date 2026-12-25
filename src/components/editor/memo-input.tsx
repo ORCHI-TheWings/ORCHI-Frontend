@@ -93,8 +93,8 @@ const styles = StyleSheet.create({
     color: Colors.text,
   },
   close: {
-    width: 32,
-    height: 32,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
