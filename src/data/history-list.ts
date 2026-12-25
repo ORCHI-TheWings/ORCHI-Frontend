@@ -65,8 +65,10 @@ async function rangeLabelOf(
   const range = parseRangeSnapshot(session.rangeSnapshot);
   if (!range) return null;
   if (range.mode === 'ALL') return '전체';
-  const numbers = await rangeDisplayNumbers(range, () =>
-    notation().then(n => n.measures),
+  const numbers = await rangeDisplayNumbers(
+    range,
+    () => notation().then(n => n.measures),
+    session.rangeDisplayNumbers,
   ).catch(() => null);
   const span = numbers ? `${numbers.start}–${numbers.end}마디` : '';
   const label =
@@ -75,6 +77,18 @@ async function rangeLabelOf(
 }
 
 export type HistoryRow = Awaited<ReturnType<typeof loadHistory>>[number];
+
+/**
+ * "정확도 82%" from the server's result summary (api-spec v1.3 §5.15); null when the session
+ * has no report or nothing was judged.
+ */
+export function accuracyLabel(
+  session: Schemas['PracticeSession'],
+): string | null {
+  const accuracy = session.resultSummary?.accuracy;
+  if (accuracy === null || accuracy === undefined) return null;
+  return `정확도 ${Math.round(accuracy * 100)}%`;
+}
 
 /** "20:05" */
 export function timeOf(iso: string): string {

@@ -37,8 +37,9 @@ export async function loadSessionSummary(sessionId: string) {
   const range = parseRangeSnapshot(session.rangeSnapshot);
   const number = (measureId: string | undefined) =>
     notation.measures.find(m => m.measureId === measureId)?.displayNumber;
+  const fromServer = session.rangeDisplayNumbers;
   const rangeLabel = range
-    ? `${number(range.startMeasureId) ?? '?'}–${number(range.endMeasureId) ?? '?'}마디`
+    ? `${fromServer?.start ?? number(range.startMeasureId) ?? '?'}–${fromServer?.end ?? number(range.endMeasureId) ?? '?'}마디`
     : null;
   const measures = new Map(notation.measures.map(m => [m.measureId, m]));
   // The server report (schemaVersion 1) with details from the saved feedback; when there is
