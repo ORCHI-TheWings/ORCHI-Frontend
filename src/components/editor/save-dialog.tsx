@@ -134,15 +134,11 @@ export function SaveDialog({
   };
 
   if (stage.kind === 'done') {
-    const reached = !ensemble
-      ? '다음 연습부터 바뀐 악보로 연습해요.'
-      : memberCount !== null
-        ? `${group.name} 파트원 ${memberCount}명에게 반영됐어요. 연습 중인 단원은 연습을 마친 뒤 적용돼요.`
-        : `${group.name} 구성원에게 반영됐어요. 연습 중인 단원은 연습을 마친 뒤 적용돼요.`;
+    // Team decision 2026-12-26: one short message for every group.
     return (
       <Dialog
         visible={visible}
-        title={ensemble ? '저장했어요' : '저장됐어요'}
+        title="배포되었습니다"
         onClose={() => onSaved('continue')}
         footer={
           <>
@@ -155,7 +151,7 @@ export function SaveDialog({
           </>
         }
       >
-        <AppText>{reached}</AppText>
+        {null}
       </Dialog>
     );
   }
