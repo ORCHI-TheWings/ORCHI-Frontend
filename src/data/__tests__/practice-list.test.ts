@@ -1,6 +1,6 @@
 import {listPlayedSessions} from '@/data/practice';
 import {loadPracticeList} from '@/data/practice-list';
-import {getVersion} from '@/data/scores';
+import {getVersion, loadPartNotation} from '@/data/scores';
 
 jest.mock('@/data/practice', () => ({listPlayedSessions: jest.fn()}));
 jest.mock('@/data/scores', () => ({
@@ -25,6 +25,7 @@ const session = (i: number) => ({
 });
 
 beforeEach(() => {
+  jest.clearAllMocks();
   (listPlayedSessions as jest.Mock).mockResolvedValue(
     [1, 2, 3, 4, 5, 6, 7].map(session),
   );
@@ -45,5 +46,46 @@ describe('loadPracticeList', () => {
   it('fails only when no setting can be read', async () => {
     (getVersion as jest.Mock).mockRejectedValue(new Error('down'));
     await expect(loadPracticeList('me', 5)).rejects.toThrow('down');
+  });
+
+  it('shows the saved measure numbers without loading the notation', async () => {
+    (listPlayedSessions as jest.Mock).mockResolvedValue([
+      {
+        ...session(1),
+        rangeSnapshot: {
+          mode: 'MEASURES',
+          startMeasureId: 'a',
+          endMeasureId: 'b',
+          startDisplayNumber: '9',
+          endDisplayNumber: '48',
+        },
+      },
+    ]);
+    const [item] = await loadPracticeList('me', 3);
+    expect(item.rangeLabel).toBe('9–48마디');
+    expect(item.setupParams).toMatchObject({start: '9', end: '48'});
+    expect(loadPartNotation).not.toHaveBeenCalled();
+  });
+
+  it('loads the notation for sessions without saved numbers', async () => {
+    (listPlayedSessions as jest.Mock).mockResolvedValue([
+      {
+        ...session(1),
+        rangeSnapshot: {
+          mode: 'MEASURES',
+          startMeasureId: 'a',
+          endMeasureId: 'b',
+        },
+      },
+    ]);
+    (loadPartNotation as jest.Mock).mockResolvedValueOnce({
+      measures: [
+        {measureId: 'a', displayNumber: '1'},
+        {measureId: 'b', displayNumber: '8'},
+      ],
+    });
+    const [item] = await loadPracticeList('me', 3);
+    expect(item.rangeLabel).toBe('1–8마디');
+    expect(loadPartNotation).toHaveBeenCalledTimes(1);
   });
 });

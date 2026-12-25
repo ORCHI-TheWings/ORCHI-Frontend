@@ -238,6 +238,8 @@ export default function PracticeSetupScreen() {
   };
 
   const blockedReason = practiceBlockedReason(version);
+  const displayNumberOf = (measureId: string) =>
+    measures.find(m => m.measureId === measureId)?.displayNumber;
 
   const start = async () => {
     if (submitting || !partId || blockedReason) return;
@@ -258,6 +260,8 @@ export default function PracticeSetupScreen() {
           endMeasureId: range.end,
           letter: rangeMode === 'LETTER' ? letter : undefined,
           loop,
+          startDisplayNumber: displayNumberOf(range.start),
+          endDisplayNumber: displayNumberOf(range.end),
         }),
         bpm,
         // TODO(needs confirmation: plan.md 5.1 #9, PRAC-007, DEC-12): judgment strictness

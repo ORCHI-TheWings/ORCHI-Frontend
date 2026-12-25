@@ -620,6 +620,8 @@ function seedSession(options: {
     startMeasureId: range[0].measureId,
     endMeasureId: range[range.length - 1].measureId,
     loop: options.runCount > 1,
+    startDisplayNumber: range[0].displayNumber,
+    endDisplayNumber: range[range.length - 1].displayNumber,
   });
   const endedAt = new Date(startedAt.getTime() + options.minutes * 60_000);
   sessions.set(sessionId, {

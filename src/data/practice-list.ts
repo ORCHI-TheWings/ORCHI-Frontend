@@ -9,7 +9,7 @@ import {
   loadPartNotation,
   practiceBlockedReason,
 } from '@/data/scores';
-import {parseRangeSnapshot} from '@/data/snapshots';
+import {parseRangeSnapshot, rangeDisplayNumbers} from '@/data/snapshots';
 
 export type PracticeListItem = {
   /** The latest session with these settings. */
@@ -53,7 +53,8 @@ function accompanimentIdsOf(snapshot: Record<string, unknown>): string[] {
  * "내 연습": past sessions grouped by their settings (score version, part, range, tempo,
  * accompaniment), newest first. The API stores settings only as session snapshots, so a
  * practice is "edited" by starting a new session from them.
- * Only the newest `limit` settings are read, since each needs its score's notation. A
+ * Only the newest `limit` settings are read, since each needs several requests (and older
+ * sessions their score's notation). A
  * setting whose score cannot be read is left out instead of failing the whole list; the
  * list fails only when none can be read.
  * TODO(needs confirmation: api-spec §5.C): there is no saved practice preset resource;
@@ -117,7 +118,8 @@ async function describeGroup(
   const version = await cached(caches.versions, session.versionId, () =>
     getVersion(session.versionId),
   );
-  const [score, active, part, notation] = await Promise.all([
+  const range = parseRangeSnapshot(session.rangeSnapshot);
+  const [score, active, part, numbers] = await Promise.all([
     cached(caches.scores, version.scoreId, () => getScore(version.scoreId)),
     cached(caches.actives, version.scoreId, () =>
       getActiveVersion(version.scoreId).catch(() => null),
@@ -125,17 +127,18 @@ async function describeGroup(
     cached(caches.parts, session.scorePartId, () =>
       getScorePart(session.scorePartId),
     ),
-    cached(
-      caches.notations,
-      `${session.versionId}|${session.scorePartId}`,
-      () => loadPartNotation(session.versionId, session.scorePartId),
-    ),
+    range && range.mode !== 'ALL'
+      ? rangeDisplayNumbers(range, () =>
+          cached(
+            caches.notations,
+            `${session.versionId}|${session.scorePartId}`,
+            () => loadPartNotation(session.versionId, session.scorePartId),
+          ).then(n => n.measures),
+        )
+      : null,
   ]);
-  const range = parseRangeSnapshot(session.rangeSnapshot);
-  const number = (measureId: string | undefined) =>
-    notation.measures.find(m => m.measureId === measureId)?.displayNumber;
-  const start = number(range?.startMeasureId);
-  const end = number(range?.endMeasureId);
+  const start = numbers?.start;
+  const end = numbers?.end;
   const span = start && end ? `${start}–${end}마디` : '';
   const rangeLabel = !range
     ? '범위 정보 없음'
