@@ -4,83 +4,64 @@ import {ApiError, unwrap} from '@/api/errors';
 import {isDemoSession} from '@/auth/demo';
 import {USE_MOCKS} from '@/config';
 import {manageableGroupIds, treeMemberCount} from '@/data/group-tree';
+import {getGroup} from '@/data/groups';
+import {groupNameOf} from '@/data/home';
 import {getActiveVersion, listVersions} from '@/data/scores';
 import * as mock from '@/mocks/api';
 
 type S = Schemas;
 
-/** Opens a draft based on the active version. */
-export function createDraft(
+/**
+ * The version the editor opens: the uploaded first version while it was never saved
+ * (`DRAFT`), otherwise the active one. Edits are saved onto it with save-edits (api-spec
+ * v1.3 E-23); there are no other drafts on the server.
+ */
+export async function findEditableVersion(
   scoreId: string,
-  baseVersionId: string,
 ): Promise<S['ScoreVersion']> {
-  if (USE_MOCKS) return mock.createScoreVersion(scoreId, {baseVersionId});
-  return unwrap(
-    api.POST('/scores/{scoreId}/score-versions', {
-      params: {path: {scoreId}},
-      body: {baseVersionId},
-    }),
+  const versions = await listVersions(scoreId);
+  return (
+    versions.find(v => v.versionStatus === 'DRAFT') ??
+    versions.find(v => v.versionStatus === 'ACTIVE') ??
+    (await getActiveVersion(scoreId))
   );
 }
-
-/** What the editor opens on: a draft of mine, nothing yet, or someone else's draft. */
-export type EditorEntry =
-  | {kind: 'draft'; draft: S['ScoreVersion']}
-  | {kind: 'start'; active: S['ScoreVersion']}
-  | {kind: 'othersDraft'; draft: S['ScoreVersion']};
 
 /**
- * Finds the draft to edit without creating one: opening the editor only to look must not
- * leave a draft behind. A score can have one open draft (api-spec §5.8 V2); another user's
- * draft cannot be edited (its changes are AUTHOR-only), so it is reported, not opened.
- * A score uploaded but never published has its first version as the draft.
+ * Saves the edits and publishes them at once (api-spec §5.8 편집 저장). The response is the
+ * version that is active now; its measures, elements and notes have new ids.
  */
-export async function findDraft(
-  scoreId: string,
-  userId: string,
-): Promise<EditorEntry> {
-  const versions = await listVersions(scoreId);
-  const draft = versions.find(v => v.versionStatus === 'DRAFT');
-  if (draft) {
-    return draft.createdBy && draft.createdBy !== userId
-      ? {kind: 'othersDraft', draft}
-      : {kind: 'draft', draft};
-  }
-  const active =
-    versions.find(v => v.versionStatus === 'ACTIVE') ??
-    (await getActiveVersion(scoreId));
-  return {kind: 'start', active};
-}
-
-/** Starts a draft from the active version (the user pressed 편집 시작). */
-export async function startDraft(
-  scoreId: string,
-  activeVersionId: string,
-): Promise<void> {
-  try {
-    await createDraft(scoreId, activeVersionId);
-  } catch (error) {
-    // Someone opened one meanwhile: the editor reloads and shows whose it is.
-    if (!(error instanceof ApiError && error.code === 'DRAFT_ALREADY_OPEN')) {
-      throw error;
-    }
-  }
-}
-
-export function updateChangeSummary(
+export function saveEdits(
   versionId: string,
-  changeSummary: string,
+  body: S['ScoreEditSaveRequest'],
 ): Promise<S['ScoreVersion']> {
-  if (USE_MOCKS) return mock.updateScoreVersion(versionId, {changeSummary});
+  if (USE_MOCKS) return mock.saveScoreEdits(versionId, body);
   return unwrap(
-    api.PATCH('/score-versions/{versionId}', {
+    api.POST('/score-versions/{versionId}/save-edits', {
       params: {path: {versionId}},
-      body: {changeSummary},
+      body,
     }),
   );
 }
 
-/** Throws a draft away (api-spec §5.8 폐기): author, or a leader above the author. */
+/** Who saved first, from a `409 STALE_BASE_VERSION` (both may be missing). */
+export type StaleSave = {
+  publishedBy: string | null;
+  publishedAt: string | null;
+};
+
+export function staleSaveOf(error: unknown): StaleSave | null {
+  if (!(error instanceof ApiError) || error.code !== 'STALE_BASE_VERSION') {
+    return null;
+  }
+  const text = (value: unknown) => (typeof value === 'string' ? value : null);
+  return {
+    publishedBy: text(error.problem?.publishedBy),
+    publishedAt: text(error.problem?.publishedAt),
+  };
+}
+
+/** Throws away the uploaded first version that was never saved (api-spec §5.8 폐기). */
 export function discardDraft(versionId: string): Promise<S['ScoreVersion']> {
   if (USE_MOCKS) return mock.discardScoreVersion(versionId);
   return unwrap(
@@ -90,61 +71,16 @@ export function discardDraft(versionId: string): Promise<S['ScoreVersion']> {
   );
 }
 
-export function publishVersion(versionId: string): Promise<S['ScoreVersion']> {
-  if (USE_MOCKS) return mock.publishScoreVersion(versionId);
-  return unwrap(
-    api.POST('/score-versions/{versionId}/publish', {
-      params: {path: {versionId}},
-    }),
-  );
-}
-
-export function excludeMeasure(measureId: string): Promise<S['Measure']> {
-  if (USE_MOCKS) return mock.excludeMeasure(measureId);
-  return unwrap(
-    api.POST('/measures/{measureId}/exclude', {params: {path: {measureId}}}),
-  );
-}
-
-export function includeMeasure(measureId: string): Promise<S['Measure']> {
-  if (USE_MOCKS) return mock.includeMeasure(measureId);
-  return unwrap(
-    api.POST('/measures/{measureId}/include', {params: {path: {measureId}}}),
-  );
-}
-
-export function createSymbolElement(
-  measureId: string,
-  body: S['MusicElementCreateRequest'],
-): Promise<S['MusicElement']> {
-  if (USE_MOCKS) return mock.createSymbolElement(measureId, body);
-  return unwrap(
-    api.POST('/measures/{measureId}/music-elements', {
-      params: {path: {measureId}},
-      body,
-    }),
-  );
-}
-
-/** Corrects a recognized note or rest (READ-008). The server marks it CORRECTED. */
-export function correctMusicElement(
-  elementId: string,
-  body: S['MusicElementUpdateRequest'],
-): Promise<S['MusicElement']> {
-  if (USE_MOCKS) return mock.correctMusicElement(elementId, body);
-  return unwrap(
-    api.PATCH('/music-elements/{elementId}', {
-      params: {path: {elementId}},
-      body,
-    }),
-  );
-}
-
-export async function deleteMusicElement(elementId: string): Promise<void> {
-  if (USE_MOCKS) return mock.deleteMusicElement(elementId);
-  await unwrap(
-    api.DELETE('/music-elements/{elementId}', {params: {path: {elementId}}}),
-  );
+/** Name and kind of the score's group, for the save dialog. */
+export async function scoreGroupOf(
+  groupId: string,
+): Promise<{name: string; kind: S['PartGroup']['kind']}> {
+  const name = await groupNameOf(groupId).catch(() => '그룹');
+  const kind = await getGroup(groupId)
+    .then(group => group.kind)
+    // A mock score group the group API does not know: treat it as an ensemble.
+    .catch(() => 'ENSEMBLE' as const);
+  return {name, kind};
 }
 
 export function listAnnotations(versionId: string): Promise<S['Annotation'][]> {
@@ -156,6 +92,7 @@ export function listAnnotations(versionId: string): Promise<S['Annotation'][]> {
   );
 }
 
+/** Private notes only; shared notes are saved with save-edits (api-spec §5.13). */
 export function createAnnotation(
   versionId: string,
   body: S['AnnotationCreateRequest'],

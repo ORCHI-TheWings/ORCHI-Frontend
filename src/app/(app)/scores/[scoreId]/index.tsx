@@ -116,7 +116,7 @@ export default function ScoreViewerScreen() {
           }
         />
         <EmptyView
-          title="아직 배포하지 않은 악보예요"
+          title="아직 저장하지 않은 악보예요"
           action={
             canEdit ? (
               <Button

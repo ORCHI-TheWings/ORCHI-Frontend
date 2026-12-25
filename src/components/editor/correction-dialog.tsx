@@ -10,7 +10,7 @@ import {Spacing} from '@/constants/theme';
 import {noteCorrection, notePitch, shiftPitch} from '@/score/notation';
 
 type Element = Schemas['MusicElement'];
-type Patch = Schemas['MusicElementUpdateRequest'];
+type Patch = Omit<Schemas['MusicElementCorrection'], 'elementId'>;
 
 /** Note lengths offered when correcting, in beats. */
 const DURATIONS: {beats: number; label: string}[] = [

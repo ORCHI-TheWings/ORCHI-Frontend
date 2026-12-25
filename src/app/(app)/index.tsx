@@ -390,7 +390,7 @@ function ScoreRow({item, canEdit}: {item: ScoreCardData; canEdit: boolean}) {
       title={score.title}
       badge={
         !activeVersion ? (
-          <Chip label="배포 전" />
+          <Chip label="저장 전" />
         ) : updatedSincePractice ? (
           <Chip label="업데이트됨" dark />
         ) : null

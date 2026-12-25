@@ -364,68 +364,59 @@ export function listComprehensiveFeedbacks(
 
 // ---- editor ----------------------------------------------------------------
 
-export function createScoreVersion(
-  scoreId: string,
-  body: S['ScoreVersionCreateRequest'],
+/**
+ * Saves edits and publishes (api-spec §5.8 편집 저장). Unlike the server, the mock keeps the
+ * same version (and so the same ids) and only marks it active: enough to see the edits.
+ */
+export function saveScoreEdits(
+  versionId: string,
+  body: S['ScoreEditSaveRequest'],
 ): Promise<S['ScoreVersion']> {
-  const open = mockVersions.find(
-    v => v.scoreId === scoreId && v.versionStatus === 'DRAFT',
-  );
-  if (open) {
+  const version = mockVersions.find(v => v.versionId === versionId);
+  if (!version) return notFound();
+  if (version.versionStatus !== body.baseVersionStatus) {
+    const active = mockVersions.find(
+      v => v.scoreId === version.scoreId && v.versionStatus === 'ACTIVE',
+    );
     return Promise.reject(
       new ApiError(409, {
         title: 'Conflict',
         status: 409,
-        code: 'DRAFT_ALREADY_OPEN',
+        code: 'STALE_BASE_VERSION',
+        ...(active?.publishedBy ? {publishedBy: active.publishedBy} : {}),
+        ...(active ? {publishedAt: active.createdAt} : {}),
       }),
     );
   }
-  const count = mockVersions.filter(v => v.scoreId === scoreId).length;
-  const key = scoreId.replace(/^mock-score-/, '');
-  const draft: S['ScoreVersion'] = {
-    versionId: `mock-version-${key}-${count + 1}`,
-    scoreId,
-    baseVersionId: body.baseVersionId ?? null,
-    createdBy: mockUserId,
-    publishedBy: null,
-    versionStatus: 'DRAFT',
-    createdAt: new Date().toISOString(),
-    changeSummary: body.changeSummary ?? '',
-    readiness: 'READY',
-    uncertainElementCount: 0,
-  };
-  mockVersions.push(draft);
-  // A derived version copies the base version's file rows (api-spec §5.8 E-13).
-  const baseFiles = body.baseVersionId
-    ? scoreFiles.get(body.baseVersionId)
-    : undefined;
-  if (baseFiles) {
-    scoreFiles.set(
-      draft.versionId,
-      baseFiles.map(f => ({...f, versionId: draft.versionId})),
-    );
-  }
-  return delay(draft);
-}
-
-export function updateScoreVersion(
-  versionId: string,
-  body: S['ScoreVersionUpdateRequest'],
-): Promise<S['ScoreVersion']> {
-  const version = mockVersions.find(v => v.versionId === versionId);
-  if (!version) return notFound();
-  if (body.changeSummary !== undefined)
-    version.changeSummary = body.changeSummary;
-  return delay(version);
-}
-
-export function publishScoreVersion(
-  versionId: string,
-): Promise<S['ScoreVersion']> {
-  const version = mockVersions.find(v => v.versionId === versionId);
-  if (!version) return notFound();
-  // A draft still being read cannot be published (api-spec v1.2 §5 배포).
   if (version.readiness === 'RECOGNIZING') return notReady();
+  for (const {measureId, isExcluded} of body.measures ?? []) {
+    if (isExcluded) excludedMeasureIds.add(measureId);
+    else excludedMeasureIds.delete(measureId);
+  }
+  const elements = body.musicElements;
+  for (const addition of elements?.create ?? []) addSymbol(addition);
+  for (const correction of elements?.update ?? []) correctElement(correction);
+  for (const elementId of elements?.delete ?? []) deleteElement(elementId);
+  const notes = annotations.get(versionId) ?? [];
+  for (const note of body.annotations?.create ?? []) {
+    notes.push({
+      annotationId: uuidv7(),
+      versionId,
+      authorId: mockUserId,
+      measureId: note.measureId ?? null,
+      sourcePosition: note.sourcePosition,
+      annotationType: note.annotationType,
+      contentPayload: note.contentPayload,
+      visibility: 'SHARED',
+      detached: false,
+    });
+  }
+  const removed = new Set(body.annotations?.delete ?? []);
+  annotations.set(
+    versionId,
+    notes.filter(a => !removed.has(a.annotationId)),
+  );
+  if (body.changeSummary) version.changeSummary = body.changeSummary;
   for (const v of mockVersions) {
     if (v.scoreId === version.scoreId && v.versionStatus === 'ACTIVE') {
       v.versionStatus = 'SUPERSEDED';
@@ -445,16 +436,6 @@ export function discardScoreVersion(
   return delay(version);
 }
 
-export function excludeMeasure(measureId: string): Promise<S['Measure']> {
-  excludedMeasureIds.add(measureId);
-  return delay(findMeasure(measureId));
-}
-
-export function includeMeasure(measureId: string): Promise<S['Measure']> {
-  excludedMeasureIds.delete(measureId);
-  return delay(findMeasure(measureId));
-}
-
 function findMeasure(measureId: string): S['Measure'] {
   // mock-m-<versionId>-<part>-<n>
   const match = /^mock-m-(.+)-([a-z0-9]+)-(\d+)$/.exec(measureId);
@@ -469,55 +450,46 @@ function findMeasure(measureId: string): S['Measure'] {
   return measure;
 }
 
-export function createSymbolElement(
-  measureId: string,
-  body: S['MusicElementCreateRequest'],
-): Promise<S['MusicElement']> {
-  const measure = findMeasure(measureId);
+function addSymbol(addition: S['MusicElementAddition']) {
+  const measure = findMeasure(addition.measureId);
   const element: S['MusicElement'] = {
     elementId: uuidv7(),
-    measureId,
+    measureId: addition.measureId,
     stableKey: `${measure.stableKey}-user-${Date.now()}`,
     elementType: 'SYMBOL',
-    beatOffset: body.beatOffset,
-    duration: body.duration,
-    valuePayload: body.valuePayload,
-    sourcePosition: body.sourcePosition,
+    beatOffset: addition.beatOffset,
+    duration: addition.duration,
+    valuePayload: addition.valuePayload,
+    sourcePosition: addition.sourcePosition,
     recognitionStatus: 'USER_ADDED',
   };
   const list = addedElements.get(measure.versionId) ?? [];
   list.push(element);
   addedElements.set(measure.versionId, list);
-  return delay(element);
 }
 
 const correctedElements = new Map<string, S['MusicElement']>();
 
-export function correctMusicElement(
-  elementId: string,
-  body: S['MusicElementUpdateRequest'],
-): Promise<S['MusicElement']> {
+function correctElement(correction: S['MusicElementCorrection']) {
+  const {elementId} = correction;
   const original =
     correctedElements.get(elementId) ?? findGeneratedElement(elementId);
-  if (!original) return notFound();
-  const corrected: S['MusicElement'] = {
+  if (!original) return;
+  correctedElements.set(elementId, {
     ...original,
-    valuePayload: body.valuePayload ?? original.valuePayload,
-    beatOffset: body.beatOffset ?? original.beatOffset,
-    duration: body.duration ?? original.duration,
+    valuePayload: correction.valuePayload ?? original.valuePayload,
+    beatOffset: correction.beatOffset ?? original.beatOffset,
+    duration: correction.duration ?? original.duration,
     recognitionStatus: 'CORRECTED',
-  };
-  correctedElements.set(elementId, corrected);
-  return delay(corrected);
+  });
 }
 
-export function deleteMusicElement(elementId: string): Promise<void> {
+function deleteElement(elementId: string) {
   deletedElementIds.add(elementId);
   for (const list of addedElements.values()) {
     const index = list.findIndex(e => e.elementId === elementId);
     if (index >= 0) list.splice(index, 1);
   }
-  return delay(undefined);
 }
 
 /**
@@ -742,7 +714,6 @@ export async function createScore(
     scoreId: `mock-score-up${uploadCount}`,
     groupId,
     title: body.title,
-    songTitle: body.songTitle,
     sourceType: body.sourceType,
     group: {groupId, name: group?.name ?? ''},
   };

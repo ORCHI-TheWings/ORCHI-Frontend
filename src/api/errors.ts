@@ -7,6 +7,8 @@ export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
   readonly detail: string | undefined;
+  /** The whole Problem Details body, for extra members such as `publishedAt`. */
+  readonly problem: Partial<ProblemDetail> | undefined;
 
   constructor(status: number, problem: Partial<ProblemDetail> | undefined) {
     super(problem?.detail ?? problem?.title ?? `HTTP ${status}`);
@@ -14,6 +16,7 @@ export class ApiError extends Error {
     this.status = status;
     this.code = problem?.code;
     this.detail = problem?.detail;
+    this.problem = problem;
   }
 }
 

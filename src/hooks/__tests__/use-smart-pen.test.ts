@@ -1,6 +1,6 @@
 import {act, renderHook} from '@testing-library/react-native';
 
-import type {useDraftEditor} from '@/hooks/use-draft-editor';
+import type {EditBuffer} from '@/hooks/use-edit-buffer';
 import {useSmartPen} from '@/hooks/use-smart-pen';
 import type {Measure} from '@/score/notation';
 import {interpretInk, type PenReading} from '@/score/pen/interpret';
@@ -41,7 +41,7 @@ async function setup(saves = true) {
   const onHandwritingSaved = jest.fn();
   const hook = await renderHook(() =>
     useSmartPen({
-      editor: editor as unknown as ReturnType<typeof useDraftEditor>,
+      editor: editor as unknown as EditBuffer,
       pages: [[]],
       symbols: {},
       pageWidth: 600,
@@ -68,7 +68,6 @@ describe('useSmartPen', () => {
 
     await act(async () => hook.result.current.accept());
     expect(editor.addElement).toHaveBeenCalledWith('5마디 mf 추가', 'm5', {
-      elementType: 'SYMBOL',
       beatOffset: 2,
       duration: 0,
       valuePayload: {symbol: 'mf'},
