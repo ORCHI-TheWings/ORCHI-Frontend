@@ -317,3 +317,55 @@ async function leadsGroupOrAncestor(
   }
   return false;
 }
+
+/** One card of the group list: an orchestra (top group) and the rows under it. */
+export type GroupCard = {
+  key: string;
+  /** The top group when the user can open it; null when only some of its groups are mine. */
+  header: GroupNode | null;
+  title: string;
+  /** Rows under the header, each with its nesting level below the header (1 = child). */
+  rows: {node: GroupNode; level: number}[];
+};
+
+/**
+ * Groups the list rows into one card per orchestra, keeping their order: a managed tree is
+ * one card (its first row is the header), and groups I only belong to are gathered under
+ * their top group's name.
+ */
+export function groupCards({managed, joined}: MyGroups): GroupCard[] {
+  const cards: GroupCard[] = [];
+  let current: GroupCard | null = null;
+  for (const node of managed) {
+    if (node.depth === 0 || !current) {
+      current = {
+        key: node.group.groupId,
+        header: node,
+        title: node.group.name,
+        rows: [],
+      };
+      cards.push(current);
+      continue;
+    }
+    current.rows.push({node, level: node.depth});
+  }
+  const byRoot = new Map<string, GroupCard>();
+  for (const node of joined) {
+    const rootId = node.group.rootGroupId;
+    const isRoot = rootId === node.group.groupId;
+    let card = byRoot.get(rootId);
+    if (!card) {
+      card = {
+        key: rootId,
+        header: null,
+        title: isRoot ? node.group.name : (node.path[0] ?? node.group.name),
+        rows: [],
+      };
+      byRoot.set(rootId, card);
+      cards.push(card);
+    }
+    if (isRoot) card.header = node;
+    else card.rows.push({node, level: 1});
+  }
+  return cards;
+}
