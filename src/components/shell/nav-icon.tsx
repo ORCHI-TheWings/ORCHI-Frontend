@@ -46,12 +46,6 @@ const SHAPES: Record<NavItemKey, React.ReactNode> = {
       <Path d="M10 8.5v7l6-3.5z" />
     </>
   ),
-  history: (
-    <>
-      <Circle cx={12} cy={12} r={9} />
-      <Path d="M12 7v5l3 2" />
-    </>
-  ),
   groups: (
     <>
       <Circle cx={9} cy={8} r={3.5} />

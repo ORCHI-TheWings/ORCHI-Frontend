@@ -25,7 +25,6 @@ export const Routes = {
   scores: '/scores',
   scoreUpload: '/scores/upload',
   practice: '/practice',
-  history: '/history',
   groups: '/groups',
   settings: '/settings',
   announcements: '/announcements',
@@ -66,15 +65,16 @@ export const Routes = {
   }),
 } as const;
 
-export type NavItemKey =
-  'home' | 'scores' | 'practice' | 'history' | 'groups' | 'settings';
+export type NavItemKey = 'home' | 'scores' | 'practice' | 'groups' | 'settings';
 
-/** Sidebar/bottom bar items in mockup order. `settings` sits at the bottom of the sidebar. */
+/**
+ * Sidebar/bottom bar items in mockup order. `settings` sits at the bottom of the sidebar.
+ * 기록 has no item of its own: the practice tab holds the history under "이어서 연습".
+ */
 export const NAV_ITEMS: {key: NavItemKey; label: string; href: Href}[] = [
   {key: 'home', label: '홈', href: Routes.home},
   {key: 'scores', label: '악보', href: Routes.scores},
   {key: 'practice', label: '연습', href: Routes.practice},
-  {key: 'history', label: '기록', href: Routes.history},
   {key: 'groups', label: '그룹', href: Routes.groups},
   {key: 'settings', label: '설정', href: Routes.settings},
 ];
@@ -86,9 +86,8 @@ export function navKeyForPath(pathname: string): NavItemKey {
     case 'scores':
       return 'scores';
     case 'practice':
-      return 'practice';
     case 'history':
-      return 'history';
+      return 'practice';
     case 'groups':
       return 'groups';
     case 'settings':
