@@ -31,9 +31,9 @@ import {NoteFilterMenu} from '@/components/score/note-filter';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {Chip, PartTabs} from '@/components/ui/controls';
+import {Chip, ErrorText, PartTabs} from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
-import {ErrorView, LoadingView} from '@/components/ui/layout';
+import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
@@ -53,6 +53,8 @@ import {
 import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
+import {useEditDraft} from '@/hooks/use-edit-draft';
+import {formatDateTime} from '@/lib/format';
 import {
   hasBothNoteKinds,
   type NoteFilter,
@@ -196,6 +198,39 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
     }
   }, [loadPart, selectedPartId, notation.data]);
 
+  // Edits are also kept on the device, so closing the app does not lose them.
+  const stored = useEditDraft({
+    userId: user.userId,
+    scoreId: data.score.scoreId,
+    versionId: data.version.versionId,
+    log: buffer.log,
+  });
+  const [restoring, setRestoring] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+  const continueStored = async () => {
+    const offer = stored.offer;
+    if (!offer || restoring) return;
+    setRestoring(true);
+    setRestoreError(null);
+    try {
+      // The log may touch any part, so every part is loaded before it is replayed.
+      const all = await Promise.all(
+        data.parts.map(part =>
+          loadPartNotation(data.version.versionId, part.scorePartId),
+        ),
+      );
+      data.parts.forEach((part, i) =>
+        loadPart(part.scorePartId, all[i].measures, all[i].elements),
+      );
+      buffer.restore(offer);
+      stored.keep();
+    } catch (e) {
+      setRestoreError(errorMessage(e));
+    } finally {
+      setRestoring(false);
+    }
+  };
+
   // Leaving with unsaved edits asks first: they live only on this screen (on the web the
   // browser also asks before the page unloads).
   const [pendingLeave, setPendingLeave] = useState<(() => void) | null>(null);
@@ -215,7 +250,11 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
       />
     );
   }
-  if (!selectedPartId || !buffer.loadedParts.has(selectedPartId)) {
+  if (
+    stored.checking ||
+    !selectedPartId ||
+    !buffer.loadedParts.has(selectedPartId)
+  ) {
     return <LoadingView />;
   }
   return (
@@ -228,13 +267,62 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
         onPartChange={setPartId}
         onLeave={leave}
         onReload={onReload}
+        onFinished={stored.finish}
       />
+      {stored.offer ? (
+        <Dialog
+          visible
+          title="저장하지 않은 편집이 있어요"
+          onClose={() => void stored.clear()}
+          footer={
+            <>
+              <Button
+                label="버리기"
+                variant="danger"
+                onPress={() => void stored.clear()}
+                disabled={restoring}
+              />
+              <Button
+                label="이어서 편집"
+                variant="primary"
+                onPress={() => void continueStored()}
+                loading={restoring}
+              />
+            </>
+          }
+        >
+          <AppText>
+            {formatDateTime(stored.offer.savedAt)}에 하던 편집{' '}
+            {stored.offer.history.length}건이 이 기기에 남아 있어요. 이어서
+            할까요?
+          </AppText>
+          <ErrorText message={restoreError} />
+        </Dialog>
+      ) : null}
+      {stored.outdated ? (
+        <Dialog
+          visible
+          title="이전 편집을 이어갈 수 없어요"
+          onClose={() => void stored.clear()}
+          footer={
+            <Button
+              label="확인"
+              variant="primary"
+              onPress={() => void stored.clear()}
+            />
+          }
+        >
+          <AppText>
+            {formatDateTime(stored.outdated.savedAt)}에 하던 편집이 이 기기에
+            있었지만, 그 사이 이 악보가 새로 저장돼서 이어서 할 수 없어요.
+          </AppText>
+        </Dialog>
+      ) : null}
       {pendingLeave ? (
         <ConfirmDialog
           title="저장하지 않고 나갈까요?"
-          body="저장하지 않은 편집은 사라져요. 되돌릴 수 없어요."
-          confirmLabel="저장하지 않고 나가기"
-          destructive
+          body="편집한 내용은 이 기기에 남아 있어서, 다음에 이 악보를 편집할 때 이어서 할 수 있어요. 구성원에게는 저장해야 보여요."
+          confirmLabel="나가기"
           onClose={() => setPendingLeave(null)}
           onConfirm={async () => {
             const go = pendingLeave;
@@ -258,6 +346,7 @@ function Editor({
   onPartChange,
   onLeave,
   onReload,
+  onFinished,
 }: EditorData & {
   buffer: EditBuffer;
   partId: string;
@@ -266,6 +355,8 @@ function Editor({
   onLeave: (go: () => void) => void;
   /** Opens the version that is active now (after a save). */
   onReload: () => void;
+  /** The edits were saved or thrown away: stop keeping them on the device. */
+  onFinished: () => Promise<void>;
 }) {
   const me = useCurrentUser().userId;
   // The eraser removes only my own notes (strokes added in this session are mine too).
@@ -891,6 +982,7 @@ function Editor({
           onClose={() => setDiscardOpen(false)}
           onConfirm={async () => {
             await discardDraft(version.versionId);
+            await onFinished();
             setDiscardOpen(false);
             onLeave(() => router.replace(Routes.scores));
           }}
@@ -909,12 +1001,15 @@ function Editor({
           edits={editor.edits}
           onSaved={next => {
             setSaveOpen(false);
-            if (next === 'list') onLeave(() => router.replace(Routes.scores));
-            else onReload();
+            // Saved on the server: the copy on the device is done with.
+            void onFinished().then(() => {
+              if (next === 'list') onLeave(() => router.replace(Routes.scores));
+              else onReload();
+            });
           }}
           onOpenLatest={() => {
             setSaveOpen(false);
-            onReload();
+            void onFinished().then(onReload);
           }}
         />
       ) : null}
