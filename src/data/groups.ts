@@ -234,6 +234,10 @@ export function groupErrorMessage(error: unknown): string {
       LEADER_HAS_OPEN_DRAFT:
         '지금 관리자가 편집 중인 악보 초안이 있어요. 초안을 배포하거나 버린 뒤에 바꿀 수 있어요.',
       INVALID_REFERENCE: '같은 최상위 그룹 안에서만 옮길 수 있어요.',
+      // TODO(needs confirmation: api-spec §5.3 소속 생성): the spec names no 409 code here; the
+      // backend answers ALREADY_MEMBER when the user is already in the same tree.
+      ALREADY_MEMBER:
+        '이미 이 악단의 다른 그룹에 있는 사람이에요. 같은 악단 안에서는 옮기기로 데려와 주세요.',
     },
     byStatus: {
       403: '이 그룹을 관리할 권한이 없어요.',

@@ -277,6 +277,10 @@ function Editor({
   measures: Schemas['Measure'][];
   elements: Schemas['MusicElement'][];
 }) {
+  const me = useCurrentUser().userId;
+  // Only the author may delete an annotation (api-spec §5.13, AUTHOR); a stroke added in
+  // this session has no author yet and is mine.
+  const isMine = (a: Schemas['Annotation']) => !a.authorId || a.authorId === me;
   const editor = useDraftEditor({
     versionId: draft.versionId,
     measures: initialMeasures,
@@ -394,7 +398,7 @@ function Editor({
     }
     if (tool === 'eraser') {
       const stroke = strokeNear(
-        strokes.filter(s => s.page === pageIndex),
+        strokes.filter(s => s.page === pageIndex && isMine(s.annotation)),
         location.x,
         location.y,
         pageWidth,
@@ -406,7 +410,9 @@ function Editor({
         });
         return;
       }
-      const notes = editor.annotations.filter(a => a.measureId === measureId);
+      const notes = editor.annotations.filter(
+        a => a.measureId === measureId && isMine(a),
+      );
       const userSymbols = editor.elements.filter(
         e =>
           e.measureId === measureId &&
