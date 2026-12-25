@@ -520,7 +520,40 @@ export function deleteMusicElement(elementId: string): Promise<void> {
   return delay(undefined);
 }
 
+/**
+ * The demo's 운명 교향곡 starts with one shared note from the conductor and one private note
+ * of the demo user on 플루트 1st, so the note filter (전체 · 내 필기 · 공유 필기) has both kinds.
+ */
+const seededAnnotations = new Set<string>();
+function seedAnnotations(versionId: string) {
+  if (seededAnnotations.has(versionId)) return;
+  seededAnnotations.add(versionId);
+  if (!/^mock-version-fate-\d+$/.test(versionId)) return;
+  const memo = (
+    n: number,
+    text: string,
+    visibility: S['AnnotationVisibility'],
+    authorId: string,
+  ): S['Annotation'] => ({
+    annotationId: uuidv7(),
+    versionId,
+    authorId,
+    measureId: `mock-m-${versionId}-fl1-${n}`,
+    sourcePosition: {},
+    annotationType: 'MEMO',
+    contentPayload: {text},
+    visibility,
+    detached: false,
+  });
+  annotations.set(versionId, [
+    memo(1, '여리게 시작', 'SHARED', 'mock-user-conductor'),
+    memo(5, '숨 쉬기', 'PRIVATE', mockUserId),
+    ...(annotations.get(versionId) ?? []),
+  ]);
+}
+
 export function listAnnotations(versionId: string): Promise<S['Annotation'][]> {
+  seedAnnotations(versionId);
   return delay(annotations.get(versionId) ?? []);
 }
 

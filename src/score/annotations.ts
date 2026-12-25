@@ -63,3 +63,30 @@ export function readSymbol(annotation: Annotation): DynamicSymbol | null {
   const symbol = annotation.contentPayload.symbol;
   return isDynamicSymbol(symbol) ? symbol : null;
 }
+
+/** Which notes to draw (EDIT-007, #41): all, my private notes, or the shared ones. */
+/** 모두 보기 · 내 필기만 · 공유 필기만 · 숨기기. */
+export type NoteFilter = 'ALL' | 'MINE' | 'SHARED' | 'NONE';
+
+/**
+ * 내 필기 is PRIVATE (only its author sees it), 공유 필기 is SHARED (written in a draft and
+ * seen by everyone once published), as api-spec E-15 splits them.
+ */
+export function passesNoteFilter(
+  annotation: Annotation,
+  filter: NoteFilter,
+): boolean {
+  if (filter === 'ALL') return true;
+  if (filter === 'NONE') return false;
+  return filter === 'MINE'
+    ? annotation.visibility === 'PRIVATE'
+    : annotation.visibility === 'SHARED';
+}
+
+/** The filter is worth showing only when both kinds of notes are there to tell apart. */
+export function hasBothNoteKinds(annotations: Annotation[]): boolean {
+  return (
+    annotations.some(a => a.visibility === 'PRIVATE') &&
+    annotations.some(a => a.visibility === 'SHARED')
+  );
+}
