@@ -26,6 +26,8 @@ import {
   type MusicElement,
   type PlacedSymbol,
 } from '@/score/notation';
+import type {Memo} from '@/score/annotations';
+import {TEXT_SCALES} from '@/score/pen-style';
 import {systemGeometry, systemHeight} from '@/score/staff-geometry';
 import {JudgmentColors} from '@/constants/theme';
 
@@ -53,7 +55,7 @@ const NOTE_MARK_SYMBOL = {
 
 export type MeasureMarks = {
   symbols?: PlacedSymbol[];
-  memos?: string[];
+  memos?: Memo[];
 };
 
 type Props = {
@@ -448,19 +450,23 @@ function StaffSystemImpl({
         />,
       );
     });
+    // Stacked upwards; each line as tall as its own letters.
+    let memoY = staffTop - gap * 1.6;
     measureMarks?.memos?.forEach((memo, i) => {
+      const fontSize = gap * (TEXT_SCALES[memo.size] ?? TEXT_SCALES[2]);
       nodes.push(
         <SvgText
           key={`${measure.measureId}-memo-${i}`}
           x={x + gap * 0.8}
-          y={staffTop - gap * 1.6 - i * gap * 2.2}
-          fontSize={gap * 1.9}
+          y={memoY}
+          fontSize={fontSize}
           fontWeight="600"
-          fill="#222222"
+          fill={memo.color}
         >
-          {memo}
+          {memo.text}
         </SvgText>,
       );
+      memoY -= fontSize * 1.15;
     });
 
     // Excluded measure: hatched.
