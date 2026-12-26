@@ -3,6 +3,7 @@ import {type GestureResponderEvent, StyleSheet, View} from 'react-native';
 import Svg, {Path} from 'react-native-svg';
 
 import type {Stroke, StrokeTool} from '@/score/annotations';
+import {HIGHLIGHTER_OPACITY} from '@/score/pen-style';
 
 export function pathOf(points: [number, number][], scale: number): string {
   return points
@@ -10,13 +11,11 @@ export function pathOf(points: [number, number][], scale: number): string {
     .join(' ');
 }
 
-const STYLE: Record<
-  StrokeTool,
-  {color: string; width: number; opacity: number}
-> = {
-  pen: {color: '#111111', width: 2, opacity: 1},
-  highlighter: {color: '#FFD60A', width: 14, opacity: 0.45},
-};
+const opacityOf = (tool: StrokeTool) =>
+  tool === 'highlighter' ? HIGHLIGHTER_OPACITY : 1;
+
+/** The tool that draws now, with its color and width. */
+export type DrawTool = {tool: StrokeTool; color: string; width: number};
 
 /**
  * Freehand strokes over one page. While `drawTool` is set, touches draw a new stroke.
@@ -32,8 +31,8 @@ export function StrokeLayer({
   width: number;
   height: number;
   strokes: Stroke[];
-  drawTool: StrokeTool | null;
-  onStrokeEnd: (points: [number, number][], tool: StrokeTool) => void;
+  drawTool: DrawTool | null;
+  onStrokeEnd: (points: [number, number][], tool: DrawTool) => void;
 }) {
   const [current, setCurrent] = useState<[number, number][]>([]);
 
@@ -62,14 +61,13 @@ export function StrokeLayer({
     >
       <Svg width={width} height={height} pointerEvents="none">
         {strokes.map(stroke => {
-          const style = STYLE[stroke.tool];
           return (
             <Path
               key={stroke.annotation.annotationId}
               d={pathOf(stroke.points, width)}
-              stroke={style.color}
-              strokeOpacity={style.opacity}
-              strokeWidth={style.width}
+              stroke={stroke.color}
+              strokeOpacity={opacityOf(stroke.tool)}
+              strokeWidth={stroke.width}
               strokeLinecap="round"
               strokeLinejoin="round"
               fill="none"
@@ -79,9 +77,9 @@ export function StrokeLayer({
         {drawTool && current.length > 1 ? (
           <Path
             d={pathOf(current, width)}
-            stroke={STYLE[drawTool].color}
-            strokeOpacity={STYLE[drawTool].opacity}
-            strokeWidth={STYLE[drawTool].width}
+            stroke={drawTool.color}
+            strokeOpacity={opacityOf(drawTool.tool)}
+            strokeWidth={drawTool.width}
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"

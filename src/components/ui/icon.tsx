@@ -139,6 +139,10 @@ const SHAPES = {
   ),
   expand: <Path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />,
   shrink: <Path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" />,
+  /** Wrench: tools that fix the recognized score (악보 고치기). */
+  fix: (
+    <Path d="M14.5 4.5a4.5 4.5 0 0 0-4.6 6L4 16.4V20h3.6l5.9-5.9a4.5 4.5 0 0 0 6-4.6l-2.8 2.8-3-.4-.4-3z" />
+  ),
   edit: (
     <>
       <Path d="M4 20h4l11-11-4-4L4 16z" />

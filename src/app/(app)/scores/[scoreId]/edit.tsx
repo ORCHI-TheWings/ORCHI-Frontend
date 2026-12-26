@@ -18,10 +18,16 @@ import {
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
+import {FixMenu} from '@/components/editor/fix-menu';
 import {MemoInput} from '@/components/editor/memo-input';
 import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
-import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
+import {
+  StrokeLayer,
+  strokeNear,
+  type DrawTool,
+} from '@/components/editor/stroke-layer';
+import {colorName, ToolOptions} from '@/components/editor/tool-options';
 import {UncertainMarkLayer} from '@/components/editor/uncertain-mark-layer';
 import {
   dockInset,
@@ -60,17 +66,18 @@ import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
 import {useEditDraft} from '@/hooks/use-edit-draft';
+import {usePenSettings} from '@/hooks/use-pen-settings';
 import {formatDateTime} from '@/lib/format';
 import {
   hasBothNoteKinds,
   type NoteFilter,
   passesNoteFilter,
+  type Memo,
   readMemo,
   readStroke,
   readSymbol,
   strokeBody,
   type Stroke,
-  type StrokeTool,
 } from '@/score/annotations';
 import {
   SYMBOL_LABELS,
@@ -78,6 +85,12 @@ import {
   placedSymbolOf,
   type DynamicSymbol,
 } from '@/score/notation';
+import {
+  addCustomColor,
+  HIGHLIGHTER_WIDTHS,
+  PEN_WIDTHS,
+  type PenSettings,
+} from '@/score/pen-style';
 import {
   uncertainInPlayOrder,
   uncertainSpots,
@@ -90,43 +103,52 @@ import {SmartPenLayer} from '@/components/editor/smart-pen-layer';
 import type {NoteMark} from '@/components/score/staff-system';
 import {useSmartPen} from '@/hooks/use-smart-pen';
 
-type Tool =
-  | 'pen'
-  | 'highlighter'
-  | 'eraser'
-  | 'text'
-  | 'smartPen'
-  | DynamicSymbol
-  | 'excludeMeasure'
-  | 'correct';
+type PenSlot = 'pen0' | 'pen1' | 'pen2';
+const PEN_SLOTS: PenSlot[] = ['pen0', 'pen1', 'pen2'];
+const isPenSlot = (tool: unknown): tool is PenSlot =>
+  PEN_SLOTS.includes(tool as PenSlot);
 
-const TOOLS: DockTool<Tool>[] = [
-  {key: 'pen', label: '펜', icon: 'pen'},
-  {key: 'highlighter', label: '형광펜', icon: 'marker'},
-  {key: 'eraser', label: '지우개', icon: 'eraser'},
-  {key: 'text', label: '글자', icon: 'text', endsGroup: true},
-  {key: 'smartPen', label: '악상 펜', icon: 'smartPen'},
-  {key: 'p', label: '여리게 p', glyph: 'p'},
-  {key: 'f', label: '세게 f', glyph: 'f'},
-  // The two wedges and the accent all look like ">", so each gets a caption (#38).
-  {key: 'crescendo', label: '크레센도', icon: 'crescendo', caption: 'cresc.'},
+/** Tools behind "악보 고치기": they change the recognized score, not draw over it. */
+type FixTool = 'smartPen' | DynamicSymbol | 'excludeMeasure' | 'correct';
+type Tool = PenSlot | 'highlighter' | 'eraser' | 'text' | FixTool;
+/** Buttons on the tool bar: the fix tools share one. */
+type DockKey = PenSlot | 'highlighter' | 'eraser' | 'text' | 'fix';
+
+const FIX_GROUPS: {title: string; tools: DockTool<FixTool>[]}[] = [
   {
-    key: 'decrescendo',
-    label: '데크레센도',
-    icon: 'decrescendo',
-    caption: 'decresc.',
+    title: '기호',
+    tools: [
+      {key: 'smartPen', label: '악상 펜', icon: 'smartPen'},
+      {key: 'p', label: '여리게 p', glyph: 'p', caption: '여리게'},
+      {key: 'f', label: '세게 f', glyph: 'f', caption: '세게'},
+      // The two wedges and the accent all look like ">", so each gets a caption (#38).
+      {
+        key: 'crescendo',
+        label: '크레센도',
+        icon: 'crescendo',
+        caption: 'cresc.',
+      },
+      {
+        key: 'decrescendo',
+        label: '데크레센도',
+        icon: 'decrescendo',
+        caption: 'decresc.',
+      },
+      {key: 'accent', label: '악센트', glyph: '>', caption: '악센트'},
+      {key: 'staccato', label: '스타카토', glyph: '·', caption: '스타카토'},
+    ],
   },
-  {key: 'accent', label: '악센트', glyph: '>', caption: '악센트'},
   {
-    key: 'staccato',
-    label: '스타카토',
-    glyph: '·',
-    caption: '스타카토',
-    endsGroup: true,
+    title: '마디 · 음표',
+    tools: [
+      {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
+      {key: 'correct', label: '인식 확인', icon: 'check'},
+    ],
   },
-  {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
-  {key: 'correct', label: '인식 확인', icon: 'check'},
 ];
+const FIX_TOOLS = FIX_GROUPS.flatMap(group => group.tools);
+const fixToolOf = (tool: Tool | null) =>
+  FIX_TOOLS.find(item => item.key === tool);
 
 /** Pinch zoom range: half a page up to 4×, like common PDF and note apps. */
 const ZOOM_MIN = 0.5;
@@ -383,7 +405,10 @@ function Editor({
       elements: buffer.elements.filter(e => ids.has(e.measureId)),
     };
   }, [buffer, partId]);
-  const [tool, setTool] = useState<Tool | null>('pen');
+  const [tool, setTool] = useState<Tool | null>('pen0');
+  // The options panel beside the tool bar: a pen's colors and sizes, or the fix tools.
+  const [panel, setPanel] = useState<DockKey | null>(null);
+  const pens = usePenSettings();
   // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes. The editor holds shared
   // notes only, so 내/공유 필기만 rarely shows here.
   const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
@@ -401,7 +426,7 @@ function Editor({
   /** Picking a pen means drawing, so hidden notes come back into view. */
   const pickTool = (next: Tool | null) => {
     setTool(next);
-    if ((next === 'pen' || next === 'highlighter') && sharedHidden) {
+    if ((isPenSlot(next) || next === 'highlighter') && sharedHidden) {
       setNoteFilter('ALL');
     }
   };
@@ -423,11 +448,12 @@ function Editor({
   // 편집 도구 켜기/끄기, as in note apps: off hides the tool bar and leaves the score to
   // read and scroll; on brings back the tool last used.
   const [toolsOpen, setToolsOpen] = useState(true);
-  const lastTool = useRef<Tool>('pen');
+  const lastTool = useRef<Tool>('pen0');
   const toggleTools = () => {
     if (toolsOpen) {
       if (tool) lastTool.current = tool;
       setTool(null);
+      setPanel(null);
       setMemoAt(null);
     } else {
       pickTool(lastTool.current);
@@ -508,7 +534,7 @@ function Editor({
 
   // Marks drawn on the staff: evaluation symbols (elements) always, the rest when shown.
   const marks = useMemo(() => {
-    const result: Record<string, {symbols: PenSymbol[]; memos: string[]}> = {};
+    const result: Record<string, {symbols: PenSymbol[]; memos: Memo[]}> = {};
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
     for (const element of editor.elements) {
@@ -579,8 +605,19 @@ function Editor({
     if (index >= 0) setChecking({id: spot.element.elementId, index});
   };
 
-  const drawTool: StrokeTool | null =
-    tool === 'pen' || tool === 'highlighter' ? tool : null;
+  const drawTool: DrawTool | null = isPenSlot(tool)
+    ? {
+        tool: 'pen',
+        color: pens.settings.pens[PEN_SLOTS.indexOf(tool)].color,
+        width: PEN_WIDTHS[pens.settings.pens[PEN_SLOTS.indexOf(tool)].size],
+      }
+    : tool === 'highlighter'
+      ? {
+          tool: 'highlighter',
+          color: pens.settings.highlighter.color,
+          width: HIGHLIGHTER_WIDTHS[pens.settings.highlighter.size],
+        }
+      : null;
   // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
   const canDraw = drawTool !== null && !sharedHidden;
   const symbolTool: DynamicSymbol | null =
@@ -674,6 +711,113 @@ function Editor({
     }
   };
 
+  const penLabel = (slot: PenSlot) => {
+    const index = PEN_SLOTS.indexOf(slot);
+    return `펜 ${index + 1}, ${colorName(pens.settings.pens[index].color)}`;
+  };
+  const activeFix = fixToolOf(tool);
+  const dockSelected: DockKey | null = activeFix
+    ? 'fix'
+    : isPenSlot(tool) ||
+        tool === 'highlighter' ||
+        tool === 'eraser' ||
+        tool === 'text'
+      ? tool
+      : null;
+  const dockTools: DockTool<DockKey>[] = [
+    ...PEN_SLOTS.map((slot, i) => ({
+      key: slot,
+      label: penLabel(slot),
+      icon: 'pen' as const,
+      swatch: {
+        kind: 'pen' as const,
+        color: pens.settings.pens[i].color,
+        width: PEN_WIDTHS[pens.settings.pens[i].size],
+      },
+    })),
+    {
+      key: 'highlighter',
+      label: `형광펜, ${colorName(pens.settings.highlighter.color)}`,
+      swatch: {
+        kind: 'highlighter',
+        color: pens.settings.highlighter.color,
+        width: HIGHLIGHTER_WIDTHS[pens.settings.highlighter.size],
+      },
+    },
+    {key: 'eraser', label: '지우개', icon: 'eraser'},
+    {key: 'text', label: '글자', icon: 'text', endsGroup: true},
+    // Shows the fix tool in use, so it is clear what a tap on the score does.
+    activeFix
+      ? {
+          ...activeFix,
+          key: 'fix',
+          label: `악보 고치기: ${activeFix.label}`,
+          caption: activeFix.caption ?? activeFix.label,
+        }
+      : {key: 'fix', label: '악보 고치기', icon: 'fix', caption: '고치기'},
+  ];
+
+  /**
+   * Tapping a pen picks it; tapping it again opens its colors and sizes, as in note apps.
+   * "악보 고치기" opens the fix tools.
+   */
+  const onDockSelect = (key: DockKey) => {
+    setMemoAt(null);
+    if (key === 'fix') {
+      setPanel(panel === 'fix' ? null : 'fix');
+      return;
+    }
+    if (key === 'eraser') {
+      setPanel(null);
+      pickTool(tool === key ? null : key);
+      return;
+    }
+    if (tool === key) {
+      setPanel(panel === key ? null : key);
+      return;
+    }
+    setPanel(null);
+    pickTool(key);
+  };
+
+  const dockPanel =
+    panel === 'fix' ? (
+      <FixMenu
+        groups={FIX_GROUPS}
+        selected={activeFix?.key ?? null}
+        onSelect={key => {
+          setPanel(null);
+          pickTool(tool === key ? null : key);
+        }}
+      />
+    ) : panel &&
+      (isPenSlot(panel) || panel === 'highlighter' || panel === 'text') ? (
+      <ToolOptions
+        key={panel}
+        kind={isPenSlot(panel) ? 'pen' : panel}
+        style={
+          isPenSlot(panel)
+            ? pens.settings.pens[PEN_SLOTS.indexOf(panel)]
+            : pens.settings[panel]
+        }
+        customColors={pens.settings.customColors}
+        onAddColor={color =>
+          pens.update(prev => ({
+            ...prev,
+            customColors: addCustomColor(prev.customColors, color),
+          }))
+        }
+        onChange={style =>
+          pens.update(prev => {
+            if (!isPenSlot(panel)) return {...prev, [panel]: style};
+            const next = [...prev.pens] as PenSettings['pens'];
+            next[PEN_SLOTS.indexOf(panel)] = style;
+            return {...prev, pens: next};
+          })
+        }
+      />
+    ) : null;
+
   const addMemo = (text: string) => {
     const measure = memoAt ? measureById.get(memoAt.measureId) : undefined;
     if (!measure) return;
@@ -682,7 +826,11 @@ function Editor({
       measureId: measure.measureId,
       sourcePosition: {},
       annotationType: 'MEMO',
-      contentPayload: {text},
+      contentPayload: {
+        text,
+        color: pens.settings.text.color,
+        size: pens.settings.text.size,
+      },
     });
     setMemoAt(null);
   };
@@ -901,12 +1049,15 @@ function Editor({
                             height={pageHeights[pageIndex]}
                             strokes={strokes.filter(s => s.page === pageIndex)}
                             drawTool={drawTool}
-                            onStrokeEnd={(points, strokeTool) =>
+                            onStrokeEnd={(points, drawn) =>
                               editor.addAnnotation(
-                                strokeTool === 'pen'
+                                drawn.tool === 'pen'
                                   ? '펜 필기 추가'
                                   : '형광펜 표시 추가',
-                                strokeBody(pageIndex, points, strokeTool),
+                                strokeBody(pageIndex, points, drawn.tool, {
+                                  color: drawn.color,
+                                  width: drawn.width,
+                                }),
                               )
                             }
                           />
@@ -953,12 +1104,10 @@ function Editor({
               lastDockSide = side;
               setDockSide(side);
             }}
-            tools={TOOLS}
-            selected={tool}
-            onSelect={key => {
-              pickTool(tool === key ? null : key);
-              setMemoAt(null);
-            }}
+            tools={dockTools}
+            selected={dockSelected}
+            onSelect={onDockSelect}
+            panel={dockPanel}
           />
         ) : null}
 
