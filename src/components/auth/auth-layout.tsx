@@ -16,7 +16,7 @@ import {Colors, Spacing, WIDE_LAYOUT_MIN_WIDTH} from '@/constants/theme';
 const COLUMN_MAX_WIDTH = 400;
 
 /**
- * Frame of login and sign-up (preview canvas "ORCHI 로그인·회원가입 UI 시안 비교"): a centered
+ * Frame of login and sign-up (preview canvas "ORCI 로그인·회원가입 UI 시안 비교"): a centered
  * column on a white page with a centered title.
  * `top` sits above the title (sign-up: back button and progress). `action` is the main button,
  * under the form; with `pinActionOnPhone` it is pinned to the bottom on phones (sign-up steps).
