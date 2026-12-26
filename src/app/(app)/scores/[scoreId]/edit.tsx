@@ -19,8 +19,10 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {MemoInput} from '@/components/editor/memo-input';
+import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
 import {StrokeLayer, strokeNear} from '@/components/editor/stroke-layer';
+import {UncertainMarkLayer} from '@/components/editor/uncertain-mark-layer';
 import {
   dockInset,
   ToolDock,
@@ -28,7 +30,12 @@ import {
   type DockTool,
 } from '@/components/editor/tool-dock';
 import {NoteFilterMenu} from '@/components/score/note-filter';
-import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
+import {
+  layoutScore,
+  pagePadding,
+  ScorePage,
+  tempoText,
+} from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Chip, ErrorText, PartTabs} from '@/components/ui/controls';
@@ -38,7 +45,6 @@ import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {
   Colors,
-  JudgmentColors,
   Radius,
   Spacing,
   WIDE_LAYOUT_MIN_WIDTH,
@@ -68,9 +74,15 @@ import {
 } from '@/score/annotations';
 import {
   SYMBOL_LABELS,
+  notePitch,
   placedSymbolOf,
   type DynamicSymbol,
 } from '@/score/notation';
+import {
+  uncertainInPlayOrder,
+  uncertainSpots,
+  type UncertainSpot,
+} from '@/score/uncertain-notes';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
 import {SmartPenBar} from '@/components/editor/smart-pen-bar';
@@ -423,9 +435,22 @@ function Editor({
     setToolsOpen(!toolsOpen);
   };
   const [zoom, setZoom] = useState(1);
-  // The measure whose recognized notes are being checked (인식 확인 tool).
+  // The measure whose recognized notes are being checked (인식 확인 tool), and the note
+  // picked first in it.
   const [correcting, setCorrecting] = useState<string | null>(null);
+  const [correctingNote, setCorrectingNote] = useState<string | undefined>();
   const [confirmAllOpen, setConfirmAllOpen] = useState(false);
+  // The uncertain note the check bar is on; its index is kept so that, once the note is
+  // checked and leaves the list, the bar moves on to the one that took its place.
+  const [checking, setChecking] = useState<{
+    id: string;
+    index: number;
+  } | null>(null);
+  const [saveReminderOpen, setSaveReminderOpen] = useState(false);
+  // Where each page and system sits, to find the "?" marks and scroll to them.
+  const [pageTops, setPageTops] = useState<Record<number, number>>({});
+  const [systemTops, setSystemTops] = useState<Record<string, number>>({});
+  const [canvasHeight, setCanvasHeight] = useState(0);
 
   // Notes the recognizer was unsure of carry a "?" until checked (READ-008).
   const uncertainMarks = useMemo(() => {
@@ -437,7 +462,6 @@ function Editor({
     }
     return result;
   }, [editor.elements]);
-  const uncertainCount = Object.keys(uncertainMarks).length;
 
   const measureById = useMemo(
     () => new Map(editor.measures.map(m => [m.measureId, m])),
@@ -451,6 +475,35 @@ function Editor({
         systemsPerPage: 8,
       }),
     [editor.measures, editor.elements, wideCanvas],
+  );
+
+  // Uncertain notes stay marked and listed until checked (READ-008).
+  const uncertainQueue = useMemo(
+    () => uncertainInPlayOrder(layout.pages),
+    [layout.pages],
+  );
+  let checkPosition: number | null = null;
+  if (checking) {
+    const found = uncertainQueue.findIndex(e => e.elementId === checking.id);
+    if (found >= 0) {
+      checkPosition = found;
+    } else if (uncertainQueue.length === 0) {
+      setChecking(null);
+    } else {
+      // The note was checked: go on to the one now at its place.
+      const index = Math.min(checking.index, uncertainQueue.length - 1);
+      setChecking({id: uncertainQueue[index].elementId, index});
+    }
+  }
+  const checkedNote =
+    checkPosition === null ? undefined : uncertainQueue[checkPosition];
+  const describeNote = (note: Schemas['MusicElement']) =>
+    `${measureById.get(note.measureId)?.displayNumber ?? ''}마디 ${
+      notePitch(note) ?? ''
+    }`.trim();
+  // Uncertain notes in every part opened so far, for the reminder before saving.
+  const uncertainEverywhere = buffer.elements.filter(
+    e => e.recognitionStatus === 'UNCERTAIN',
   );
 
   // Marks drawn on the staff: evaluation symbols (elements) always, the rest when shown.
@@ -485,6 +538,47 @@ function Editor({
   );
   const pageWidth = fitWidth * zoom;
   const gap = (wideCanvas ? 7 : 5) * zoom;
+  const padding = pagePadding(pageWidth);
+  const spotsOf = (pageIndex: number) =>
+    uncertainSpots(layout.pages[pageIndex] ?? [], {
+      pageWidth,
+      padding,
+      gap,
+      systemTops,
+    });
+
+  /** Scrolls so that the note's "?" is in view, a third from the top. */
+  const reveal = (note: Schemas['MusicElement']) => {
+    const pageIndex = layout.pages.findIndex(systems =>
+      systems.some(system =>
+        system.some(view => view.measure.measureId === note.measureId),
+      ),
+    );
+    const top = pageTops[pageIndex];
+    const spot = spotsOf(pageIndex).find(
+      s => s.element.elementId === note.elementId,
+    );
+    if (top === undefined || !spot) return;
+    vScroll.current?.scrollTo({
+      y: Math.max(0, Spacing.xl + inset.top + top + spot.y - canvasHeight / 3),
+    });
+    hScroll.current?.scrollTo({
+      x: Math.max(0, Spacing.xl + inset.left + spot.x - canvasWidth / 2),
+    });
+  };
+  const checkAt = (index: number) => {
+    const note = uncertainQueue[index];
+    if (!note) return;
+    setChecking({id: note.elementId, index});
+    reveal(note);
+  };
+  const onSpotPress = (spot: UncertainSpot) => {
+    const index = uncertainQueue.findIndex(
+      e => e.elementId === spot.element.elementId,
+    );
+    if (index >= 0) setChecking({id: spot.element.elementId, index});
+  };
+
   const drawTool: StrokeTool | null =
     tool === 'pen' || tool === 'highlighter' ? tool : null;
   // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
@@ -685,7 +779,11 @@ function Editor({
             <Button
               label="저장"
               variant="primary"
-              onPress={() => setSaveOpen(true)}
+              onPress={() =>
+                uncertainEverywhere.length > 0
+                  ? setSaveReminderOpen(true)
+                  : setSaveOpen(true)
+              }
               disabled={!editor.hasChanges}
             />
           </View>
@@ -712,36 +810,12 @@ function Editor({
         </View>
       </View>
 
-      {uncertainCount > 0 ? (
-        <View style={styles.uncertainBar} accessibilityLiveRegion="polite">
-          <AppText style={[styles.uncertain, styles.flex]}>
-            이 파트에 인식이 불확실한 음표가 {uncertainCount}개 있어요. 악보의 ?
-            표시를 확인해 주세요.
-          </AppText>
-          <Button
-            label="하나씩 확인"
-            size="sm"
-            onPress={() => {
-              setTool('correct');
-              const first = editor.elements.find(
-                e => e.recognitionStatus === 'UNCERTAIN',
-              );
-              if (first) setCorrecting(first.measureId);
-            }}
-          />
-          <Button
-            label="모두 맞아요"
-            size="sm"
-            onPress={() => setConfirmAllOpen(true)}
-          />
-        </View>
-      ) : null}
-
       <View
         style={styles.canvas}
-        onLayout={(event: LayoutChangeEvent) =>
-          setCanvasWidth(event.nativeEvent.layout.width)
-        }
+        onLayout={(event: LayoutChangeEvent) => {
+          setCanvasWidth(event.nativeEvent.layout.width);
+          setCanvasHeight(event.nativeEvent.layout.height);
+        }}
       >
         <GestureDetector gesture={canvasGesture}>
           <ScrollView
@@ -780,11 +854,16 @@ function Editor({
                       <View
                         key={systems[0]?.[0]?.measure.measureId ?? pageIndex}
                         onLayout={(event: LayoutChangeEvent) => {
-                          const height = event.nativeEvent.layout.height;
+                          const {height, y} = event.nativeEvent.layout;
                           setPageHeights(prev =>
                             prev[pageIndex] === height
                               ? prev
                               : {...prev, [pageIndex]: height},
+                          );
+                          setPageTops(prev =>
+                            prev[pageIndex] === y
+                              ? prev
+                              : {...prev, [pageIndex]: y},
                           );
                         }}
                       >
@@ -799,12 +878,22 @@ function Editor({
                           marks={marks}
                           noteMarks={uncertainMarks}
                           selectedMeasureId={
-                            memoAt?.measureId ?? correcting ?? null
+                            memoAt?.measureId ??
+                            correcting ??
+                            checkedNote?.measureId ??
+                            null
                           }
                           onMeasurePress={(measureId, location) =>
                             onMeasurePress(pageIndex, measureId, location)
                           }
-                          onSystemLayout={smartPen.onSystemLayout}
+                          onSystemLayout={(firstMeasureId, top) => {
+                            smartPen.onSystemLayout(firstMeasureId, top);
+                            setSystemTops(prev =>
+                              prev[firstMeasureId] === top
+                                ? prev
+                                : {...prev, [firstMeasureId]: top},
+                            );
+                          }}
                         />
                         {!sharedHidden && pageHeights[pageIndex] ? (
                           <StrokeLayer
@@ -834,6 +923,10 @@ function Editor({
                             }
                           />
                         ) : null}
+                        <UncertainMarkLayer
+                          spots={spotsOf(pageIndex)}
+                          onPress={onSpotPress}
+                        />
                         {memoAt?.pageIndex === pageIndex ? (
                           <MemoInput
                             key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
@@ -889,6 +982,36 @@ function Editor({
           />
         ) : null}
 
+        {uncertainQueue.length > 0 && !smartPen.proposal ? (
+          <RecognitionCheckBar
+            total={uncertainQueue.length}
+            position={checkPosition}
+            where={checkedNote ? describeNote(checkedNote) : ''}
+            bottom={Spacing.lg + (dockSide === 'bottom' ? inset.bottom : 0)}
+            onStart={() => checkAt(0)}
+            onConfirmAll={() => setConfirmAllOpen(true)}
+            onConfirm={() => {
+              if (!checkedNote) return;
+              void editor.confirmMany(
+                `${describeNote(checkedNote)} 인식 확인`,
+                [checkedNote],
+              );
+            }}
+            onFix={() => {
+              if (!checkedNote) return;
+              setCorrectingNote(checkedNote.elementId);
+              setCorrecting(checkedNote.measureId);
+            }}
+            onStep={delta =>
+              checkAt(
+                ((checkPosition ?? 0) + delta + uncertainQueue.length) %
+                  uncertainQueue.length,
+              )
+            }
+            onStop={() => setChecking(null)}
+          />
+        ) : null}
+
         <ZoomBadge
           zoom={zoom}
           pinchScale={pinchScale}
@@ -899,18 +1022,22 @@ function Editor({
 
       {correcting ? (
         <CorrectionDialog
-          key={correcting}
+          key={`${correcting}-${correctingNote ?? ''}`}
           visible
           title={`${measureById.get(correcting)?.displayNumber ?? ''}마디`}
           notes={editor.elements
             .filter(e => e.measureId === correcting && e.elementType === 'NOTE')
             .sort((a, b) => a.beatOffset - b.beatOffset)}
+          initialElementId={correctingNote}
           busy={false}
           error={null}
           onApply={(before, patch, label) =>
             void editor.correctElement(label, before, patch)
           }
-          onClose={() => setCorrecting(null)}
+          onClose={() => {
+            setCorrecting(null);
+            setCorrectingNote(undefined);
+          }}
         />
       ) : null}
 
@@ -952,15 +1079,58 @@ function Editor({
           : null}
       </View>
 
+      {saveReminderOpen ? (
+        <Dialog
+          visible
+          title={`확인 안 한 음표가 ${uncertainEverywhere.length}개 있어요`}
+          onClose={() => setSaveReminderOpen(false)}
+          width={440}
+          footer={
+            <>
+              <Button
+                label="그래도 저장"
+                size="lg"
+                onPress={() => {
+                  setSaveReminderOpen(false);
+                  setSaveOpen(true);
+                }}
+              />
+              <Button
+                label="확인하기"
+                variant="primary"
+                size="lg"
+                onPress={() => {
+                  setSaveReminderOpen(false);
+                  if (uncertainQueue.length > 0) {
+                    checkAt(0);
+                    return;
+                  }
+                  // All of them are in another part: open that part.
+                  const first = uncertainEverywhere[0];
+                  const part = buffer.measures.find(
+                    m => m.measureId === first?.measureId,
+                  )?.scorePartId;
+                  if (part) onPartChange(part);
+                }}
+              />
+            </>
+          }
+        >
+          <AppText>
+            인식이 불확실한 음표에 ? 표시가 있어요. 잘못 인식된 음표가 있으면
+            연습할 때 판정도 틀릴 수 있어요.
+          </AppText>
+        </Dialog>
+      ) : null}
       {confirmAllOpen ? (
         <ConfirmDialog
-          title={`불확실한 음표 ${uncertainCount}개를 모두 맞다고 할까요?`}
+          title={`불확실한 음표 ${uncertainQueue.length}개를 모두 맞다고 할까요?`}
           body="인식된 음높이와 길이를 그대로 두고 확인한 것으로 표시해요. 틀린 음표가 있으면 '하나씩 확인'으로 먼저 고쳐 주세요."
           confirmLabel="모두 맞아요"
           onClose={() => setConfirmAllOpen(false)}
           onConfirm={async () => {
             await editor.confirmMany(
-              `불확실한 음표 ${uncertainCount}개 인식 확인`,
+              `불확실한 음표 ${uncertainQueue.length}개 인식 확인`,
               editor.elements.filter(e => e.recognitionStatus === 'UNCERTAIN'),
             );
             setConfirmAllOpen(false);
@@ -1110,22 +1280,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.lg,
-  },
-  uncertainBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: Spacing.sm,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: Spacing.sm,
-    backgroundColor: '#FFF6DC',
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.line,
-  },
-  uncertain: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: JudgmentColors.uncertain,
   },
   titleRow: {
     flexDirection: 'row',
