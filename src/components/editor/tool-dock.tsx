@@ -23,6 +23,8 @@ export type DockTool<K extends string> = {
   glyph?: string;
   /** Icon without the caption below it (music marks). */
   hideLabel?: boolean;
+  /** Shown but not usable here, with why (read aloud), e.g. 악상 펜 in 내 메모. */
+  disabledReason?: string;
   /** Short text under the icon or glyph instead of the label (marks that look alike). */
   caption?: string;
   /** Tools after this one start a new group (a divider is drawn). */
@@ -222,12 +224,15 @@ export function ToolButton<K extends string>({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={tool.label}
-      accessibilityState={{selected}}
+      accessibilityState={{selected, disabled: Boolean(tool.disabledReason)}}
+      accessibilityHint={tool.disabledReason}
+      disabled={Boolean(tool.disabledReason)}
       onPress={onPress}
       style={({pressed}) => [
         styles.tool,
         vertical ? styles.toolVertical : styles.toolHorizontal,
         selected && styles.toolOn,
+        tool.disabledReason ? styles.toolOff : null,
         pressed && styles.pressed,
       ]}
     >
@@ -266,6 +271,7 @@ export function ToolButton<K extends string>({
 
 const styles = StyleSheet.create({
   anchor: {position: 'absolute'},
+  toolOff: {opacity: 0.3},
   // Each anchor is bounded on both ends so the bar can never be longer than the canvas.
   anchor_left: {left: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP},
   anchor_right: {right: EDGE_GAP, top: EDGE_GAP, bottom: EDGE_GAP},

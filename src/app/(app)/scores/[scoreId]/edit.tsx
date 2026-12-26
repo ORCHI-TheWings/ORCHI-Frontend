@@ -1185,10 +1185,8 @@ function Editor({
                               marks={marks}
                               noteMarks={uncertainMarks}
                               selectedMeasureId={
-                                memoAt?.measureId ??
-                                correcting ??
-                                checkedNote?.measureId ??
-                                null
+                                // Not for a memo: its own box shows where it goes.
+                                correcting ?? checkedNote?.measureId ?? null
                               }
                               onMeasurePress={(measureId, location) =>
                                 onMeasurePress(pageIndex, measureId, location)
@@ -1359,10 +1357,14 @@ function Editor({
             setDockSide(side);
           }}
           tools={
+            // The same bar in both modes. 악상 펜 changes the score itself, so in 내 메모 it
+            // stays in its place, greyed out.
             mine
-              ? dockTools
-                  .filter(item => item.key !== 'smartPen')
-                  .map(item => ({...item, endsGroup: false}))
+              ? dockTools.map(item =>
+                  item.key === 'smartPen'
+                    ? {...item, disabledReason: '파트 악보에서 쓸 수 있어요'}
+                    : item,
+                )
               : dockTools
           }
           selected={dockSelected}
