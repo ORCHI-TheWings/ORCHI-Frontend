@@ -64,6 +64,7 @@ export function ToolDock<K extends string>({
   selected,
   onSelect,
   panel,
+  extra,
 }: {
   side: DockSide;
   onSideChange: (side: DockSide) => void;
@@ -72,6 +73,8 @@ export function ToolDock<K extends string>({
   onSelect: (key: K) => void;
   /** Options of the selected tool, shown beside the bar on the score's side. */
   panel?: ReactNode;
+  /** Shown after the tools, e.g. the 펜슬로만 switch. */
+  extra?: ReactNode;
 }) {
   const vertical = side === 'left' || side === 'right';
   const overlay = useRef<ComponentRef<typeof View>>(null);
@@ -187,6 +190,7 @@ export function ToolDock<K extends string>({
                 ) : null}
               </Fragment>
             ))}
+            {extra}
           </ScrollView>
         </Animated.View>
       </View>
