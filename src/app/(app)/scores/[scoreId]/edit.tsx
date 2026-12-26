@@ -3,6 +3,7 @@ import {useEffect, useMemo, useRef, useState, type ComponentRef} from 'react';
 import {
   Animated,
   type LayoutChangeEvent,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -26,9 +27,12 @@ import {
 } from '@/components/editor/note-mode-switch';
 import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
+import {PencilOnlyToggle} from '@/components/editor/pencil-only-toggle';
 import {
+  PageEraser,
   StrokeLayer,
   strokeNear,
+  strokesNear,
   type DrawTool,
 } from '@/components/editor/stroke-layer';
 import {colorName, ToolOptions} from '@/components/editor/tool-options';
@@ -40,6 +44,10 @@ import {
   type DockTool,
 } from '@/components/editor/tool-dock';
 import {NoteFilterMenu} from '@/components/score/note-filter';
+import {
+  ScrollPageBadge,
+  useScrollPage,
+} from '@/components/score/scroll-page-badge';
 import {
   layoutScore,
   pagePadding,
@@ -165,6 +173,12 @@ const clampZoom = (value: number) =>
 // TODO(needs confirmation: plan.md 5.1 #21): where the tool bar sits is kept only while the
 // app runs; there is no settings storage for it yet.
 let lastDockSide: DockSide = 'left';
+// Whether the tool bar was shown and which tool was last picked, kept the same way while
+// the app runs, so leaving and reopening the editor looks as it was left.
+let lastToolsOpen = true;
+let lastPickedTool: Tool = 'pen0';
+/** Called only from event handlers. */
+const clockNow = () => Date.now();
 
 async function loadEditor(scoreId: string) {
   const [score, parts, version] = await Promise.all([
@@ -428,7 +442,13 @@ function Editor({
       elements: buffer.elements.filter(e => ids.has(e.measureId)),
     };
   }, [buffer, partId]);
-  const [tool, setTool] = useState<Tool | null>('pen0');
+  const [tool, setToolState] = useState<Tool | null>(() =>
+    lastToolsOpen ? lastPickedTool : null,
+  );
+  const setTool = (next: Tool | null) => {
+    if (next) lastPickedTool = next;
+    setToolState(next);
+  };
   // The options panel beside the tool bar: a pen's colors and sizes, or the fix tools.
   const [panel, setPanel] = useState<DockKey | null>(null);
   const pens = usePenSettings();
@@ -470,19 +490,19 @@ function Editor({
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
   // 편집 도구 켜기/끄기, as in note apps: off hides the tool bar and leaves the score to
   // read and scroll; on brings back the tool last used.
-  const [toolsOpen, setToolsOpen] = useState(true);
-  const lastTool = useRef<Tool>('pen0');
+  const [toolsOpen, setToolsOpen] = useState(lastToolsOpen);
   const toggleTools = () => {
     if (toolsOpen) {
-      if (tool) lastTool.current = tool;
-      setTool(null);
+      setToolState(null);
       setPanel(null);
       setMemoAt(null);
     } else {
-      pickTool(lastTool.current);
+      pickTool(lastPickedTool);
     }
+    lastToolsOpen = !toolsOpen;
     setToolsOpen(!toolsOpen);
   };
+
   const [zoom, setZoom] = useState(1);
   // The measure whose recognized notes are being checked (인식 확인 tool), and the note
   // picked first in it.
@@ -670,7 +690,65 @@ function Editor({
   const symbolTool: DynamicSymbol | null =
     tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
   // One finger draws with these tools, so the page does not scroll under it.
-  const inkTool = canDraw || tool === 'smartPen';
+  // "2 / 3쪽" while scrolling: the page whose top passed a third of the way down.
+  const scrollPage = useScrollPage(
+    pageTops,
+    layout.pages.length,
+    canvasHeight,
+    Spacing.xl + inset.top,
+  );
+  // Pencil only (note apps): fingers keep scrolling while a pen is picked.
+  const pencilOnly = pens.settings.pencilOnly === true;
+  const onPencil = () => {
+    // The first time a pencil is used, turn 펜슬로만 on; after that the switch decides.
+    if (pens.settings.pencilOnly === null) {
+      pens.update(prev => ({...prev, pencilOnly: true}));
+    }
+  };
+  const inkTool = canDraw || tool === 'smartPen' || tool === 'eraser';
+  // On the web a mouse wheel or trackpad scrolls even while a pen is picked.
+  const scrollWithFinger = !inkTool || pencilOnly || Platform.OS === 'web';
+
+  // Strokes being rubbed out with the eraser: hidden at once, removed together (one undo
+  // step) when it lifts.
+  const rubbed = useRef(new Set<string>());
+  const [rubbedIds, setRubbedIds] = useState<ReadonlySet<string>>(new Set());
+  const lastRubAt = useRef(0);
+  const erasable = (pageIndex: number) =>
+    (mine ? myStrokes : strokes).filter(
+      s =>
+        s.page === pageIndex &&
+        (mine || isMine(s.annotation)) &&
+        !rubbedIds.has(s.annotation.annotationId),
+    );
+  const rub = (pageIndex: number, x: number, y: number) => {
+    const hits = strokesNear(erasable(pageIndex), x, y, pageWidth).filter(
+      s => !rubbed.current.has(s.annotation.annotationId),
+    );
+    if (hits.length === 0) return;
+    for (const hit of hits) rubbed.current.add(hit.annotation.annotationId);
+    setRubbedIds(new Set(rubbed.current));
+  };
+  const finishRub = () => {
+    const ids = rubbed.current;
+    if (ids.size === 0) return;
+    rubbed.current = new Set();
+    lastRubAt.current = clockNow();
+    setRubbedIds(new Set());
+    if (mine) {
+      myNotes.notes
+        .filter(a => ids.has(a.annotationId))
+        .forEach(myNotes.remove);
+      return;
+    }
+    const annotations = editor.annotations.filter(a => ids.has(a.annotationId));
+    editor.removeMany(
+      annotations.length > 1
+        ? `필기 ${annotations.length}개 지우기`
+        : '필기 지우기',
+      {annotations, elements: []},
+    );
+  };
   const smartPen = useSmartPen({
     editor,
     pages: layout.pages,
@@ -704,6 +782,8 @@ function Editor({
       );
       return;
     }
+    // The lift after a rub can also land as a tap; it must not erase more.
+    if (tool === 'eraser' && clockNow() - lastRubAt.current < 400) return;
     if (tool === 'eraser' && mine) {
       // Only my private notes: shared ones are changed in 파트 악보.
       const stroke = strokeNear(
@@ -716,9 +796,11 @@ function Editor({
         myNotes.remove(stroke.annotation);
         return;
       }
-      myNotes.notes
+      // No stroke there: one memo of the measure, the latest first.
+      const memo = myNotes.notes
         .filter(a => a.measureId === measureId && a.annotationType === 'MEMO')
-        .forEach(myNotes.remove);
+        .at(-1);
+      if (memo) myNotes.remove(memo);
       return;
     }
     if (tool === 'eraser') {
@@ -735,19 +817,23 @@ function Editor({
         });
         return;
       }
-      const notes = editor.annotations.filter(
-        a => a.measureId === measureId && isMine(a),
-      );
-      const userSymbols = editor.elements.filter(
-        e =>
-          e.measureId === measureId &&
-          e.elementType === 'SYMBOL' &&
-          e.recognitionStatus === 'USER_ADDED',
-      );
-      if (notes.length + userSymbols.length > 0) {
-        editor.removeMany(`${where} 지시 지우기`, {
-          annotations: notes,
-          elements: userSymbols,
+      // No stroke there: a tap takes off one mark of the measure, the latest first (a memo
+      // or symbol has no shape to rub over), never everything in it at once.
+      const note = editor.annotations
+        .filter(a => a.measureId === measureId && isMine(a) && !readStroke(a))
+        .at(-1);
+      const symbol = editor.elements
+        .filter(
+          e =>
+            e.measureId === measureId &&
+            e.elementType === 'SYMBOL' &&
+            e.recognitionStatus === 'USER_ADDED',
+        )
+        .at(-1);
+      if (note || symbol) {
+        editor.removeMany(`${where} 지시 하나 지우기`, {
+          annotations: note ? [note] : [],
+          elements: note ? [] : symbol ? [symbol] : [],
         });
       }
       return;
@@ -930,7 +1016,8 @@ function Editor({
   const twoFingerPan = usePanGesture({
     runOnJS: true,
     minPointers: 2,
-    enabled: inkTool,
+    // With 펜슬로만 one finger already scrolls.
+    enabled: inkTool && !pencilOnly,
     onActivate: () => {
       panStart.current = {...offset.current};
     },
@@ -1052,16 +1139,17 @@ function Editor({
           <ScrollView
             ref={vScroll}
             style={styles.flex}
-            scrollEnabled={!inkTool}
+            scrollEnabled={scrollWithFinger}
             scrollEventThrottle={16}
             onScroll={event => {
               offset.current.y = event.nativeEvent.contentOffset.y;
+              scrollPage.onScroll(offset.current.y);
             }}
           >
             <ScrollView
               ref={hScroll}
               horizontal
-              scrollEnabled={!inkTool}
+              scrollEnabled={scrollWithFinger}
               scrollEventThrottle={16}
               onScroll={event => {
                 offset.current.x = event.nativeEvent.contentOffset.x;
@@ -1098,34 +1186,44 @@ function Editor({
                           );
                         }}
                       >
-                        <ScorePage
-                          tempo={
-                            pageIndex === 0 ? tempoText(editor.elements) : null
-                          }
-                          systems={systems}
-                          width={pageWidth}
-                          gap={gap}
-                          pageNumber={pageIndex + 1}
-                          marks={marks}
-                          noteMarks={uncertainMarks}
-                          selectedMeasureId={
-                            memoAt?.measureId ??
-                            correcting ??
-                            checkedNote?.measureId ??
-                            null
-                          }
-                          onMeasurePress={(measureId, location) =>
-                            onMeasurePress(pageIndex, measureId, location)
-                          }
-                          onSystemLayout={(firstMeasureId, top) => {
-                            smartPen.onSystemLayout(firstMeasureId, top);
-                            setSystemTops(prev =>
-                              prev[firstMeasureId] === top
-                                ? prev
-                                : {...prev, [firstMeasureId]: top},
-                            );
-                          }}
-                        />
+                        <PageEraser
+                          enabled={tool === 'eraser'}
+                          pencilOnly={pencilOnly}
+                          onPencil={onPencil}
+                          onRub={(x, y) => rub(pageIndex, x, y)}
+                          onEnd={finishRub}
+                        >
+                          <ScorePage
+                            tempo={
+                              pageIndex === 0
+                                ? tempoText(editor.elements)
+                                : null
+                            }
+                            systems={systems}
+                            width={pageWidth}
+                            gap={gap}
+                            pageNumber={pageIndex + 1}
+                            marks={marks}
+                            noteMarks={uncertainMarks}
+                            selectedMeasureId={
+                              memoAt?.measureId ??
+                              correcting ??
+                              checkedNote?.measureId ??
+                              null
+                            }
+                            onMeasurePress={(measureId, location) =>
+                              onMeasurePress(pageIndex, measureId, location)
+                            }
+                            onSystemLayout={(firstMeasureId, top) => {
+                              smartPen.onSystemLayout(firstMeasureId, top);
+                              setSystemTops(prev =>
+                                prev[firstMeasureId] === top
+                                  ? prev
+                                  : {...prev, [firstMeasureId]: top},
+                              );
+                            }}
+                          />
+                        </PageEraser>
                         {!sharedHidden && pageHeights[pageIndex] ? (
                           <View
                             style={[
@@ -1138,9 +1236,13 @@ function Editor({
                               width={pageWidth}
                               height={pageHeights[pageIndex]}
                               strokes={strokes.filter(
-                                s => s.page === pageIndex,
+                                s =>
+                                  s.page === pageIndex &&
+                                  !rubbedIds.has(s.annotation.annotationId),
                               )}
                               drawTool={mine ? null : drawTool}
+                              pencilOnly={pencilOnly}
+                              onPencil={onPencil}
                               onStrokeEnd={(points, drawn) =>
                                 editor.addAnnotation(
                                   drawn.tool === 'pen'
@@ -1163,9 +1265,13 @@ function Editor({
                             width={pageWidth}
                             height={pageHeights[pageIndex]}
                             strokes={myStrokes.filter(
-                              s => s.page === pageIndex,
+                              s =>
+                                s.page === pageIndex &&
+                                !rubbedIds.has(s.annotation.annotationId),
                             )}
                             drawTool={drawTool}
+                            pencilOnly={pencilOnly}
+                            onPencil={onPencil}
                             onStrokeEnd={(points, drawn) =>
                               // Saved at once, only for me (api-spec §5.13).
                               myNotes.add(
@@ -1232,6 +1338,17 @@ function Editor({
             selected={dockSelected}
             onSelect={onDockSelect}
             panel={dockPanel}
+            extra={
+              // Shown once a pencil has been used; without one it means nothing.
+              pens.settings.pencilOnly === null ? null : (
+                <PencilOnlyToggle
+                  on={pencilOnly}
+                  onToggle={() =>
+                    pens.update(prev => ({...prev, pencilOnly: !pencilOnly}))
+                  }
+                />
+              )
+            }
           />
         ) : null}
 
@@ -1282,6 +1399,15 @@ function Editor({
               )
             }
             onStop={() => setChecking(null)}
+          />
+        ) : null}
+
+        {layout.pages.length > 1 ? (
+          <ScrollPageBadge
+            page={scrollPage.page}
+            pageCount={layout.pages.length}
+            // Above the check bar when it is there.
+            bottom={uncertainQueue.length > 0 ? 88 : Spacing.lg}
           />
         ) : null}
 
