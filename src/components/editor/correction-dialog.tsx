@@ -37,6 +37,7 @@ export function CorrectionDialog({
   visible,
   title,
   notes,
+  initialElementId,
   busy,
   error,
   onApply,
@@ -45,13 +46,17 @@ export function CorrectionDialog({
   visible: boolean;
   title: string;
   notes: Element[];
+  /** The note picked first; otherwise the first uncertain note of the measure. */
+  initialElementId?: string;
   busy: boolean;
   error: string | null;
   onApply: (before: Element, patch: Patch, label: string) => void;
   onClose: () => void;
 }) {
   const firstPick =
-    notes.find(n => n.recognitionStatus === 'UNCERTAIN') ?? notes[0];
+    notes.find(n => n.elementId === initialElementId) ??
+    notes.find(n => n.recognitionStatus === 'UNCERTAIN') ??
+    notes[0];
   const [selectedId, setSelectedId] = useState(firstPick?.elementId);
   const selected = notes.find(n => n.elementId === selectedId) ?? firstPick;
   const [draft, setDraft] = useState<{pitch: string | null; duration: number}>(
