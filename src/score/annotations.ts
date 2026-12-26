@@ -10,7 +10,9 @@ type Annotation = Schemas['Annotation'];
  *   STROKE: sourcePosition {page, points: [[x, y], …], scorePartId?} (x, y divided by page
  *           width; strokes are not tied to a measure, so the part they were drawn on is kept),
  *           contentPayload {tool: 'pen' | 'highlighter', color?: '#RRGGBB', width?: px}
- *   MEMO:   contentPayload {text, color?: '#RRGGBB', size?: 0–4}
+ *   MEMO:   sourcePosition {page?, x?, y?} (where it was tapped, divided by page width;
+ *           older memos have none and sit above their measure),
+ *           contentPayload {text, color?: '#RRGGBB', size?: 0–4}
  *   SYMBOL: contentPayload {symbol}
  * TODO(needs confirmation: api-spec §5.13 Annotation payloads): replace with the spec's format.
  */
@@ -90,6 +92,8 @@ export type Memo = {
   size: number;
   /** Drawn faintly: shared notes while writing my own (내 메모). */
   faded?: boolean;
+  /** Where it was written on the page, divided by page width; none = above its measure. */
+  at?: {page: number; x: number; y: number};
 };
 
 const DEFAULT_MEMO_SIZE = 2;
@@ -98,8 +102,12 @@ export function readMemo(annotation: Annotation): Memo | null {
   if (annotation.annotationType !== 'MEMO') return null;
   const {text, color, size} = annotation.contentPayload;
   if (typeof text !== 'string') return null;
+  const {page, x, y} = annotation.sourcePosition ?? {};
+  const placed =
+    typeof page === 'number' && typeof x === 'number' && typeof y === 'number';
   return {
     text,
+    ...(placed ? {at: {page, x, y}} : {}),
     color: isColor(color) ? color : INK,
     size:
       typeof size === 'number' && TEXT_SCALES[size] !== undefined

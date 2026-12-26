@@ -203,8 +203,10 @@ function Viewer({
     () => new Set(measures.map(m => m.measureId)),
     [measures],
   );
-  const marks = useMemo(() => {
+  const {marks, placedMemos} = useMemo(() => {
     const result: Record<string, {symbols: PlacedSymbol[]; memos: Memo[]}> = {};
+    // Memos written where the page was tapped; older ones sit above their measure.
+    const placed: Memo[] = [];
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
     for (const element of elements) {
@@ -217,9 +219,10 @@ function Viewer({
       const symbol = readSymbol(annotation);
       if (symbol) entry(annotation.measureId).symbols.push({symbol});
       const memo = readMemo(annotation);
-      if (memo) entry(annotation.measureId).memos.push(memo);
+      if (memo?.at) placed.push(memo);
+      else if (memo) entry(annotation.measureId).memos.push(memo);
     }
-    return result;
+    return {marks: result, placedMemos: placed};
   }, [elements, visibleNotes, partMeasureIds]);
   const strokes = useMemo(
     () =>
@@ -352,6 +355,7 @@ function Viewer({
             elements={elements}
             marks={marks}
             strokes={strokes}
+            memos={placedMemos}
           />
         )}
       </View>

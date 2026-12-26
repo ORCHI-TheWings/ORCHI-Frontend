@@ -99,7 +99,7 @@ export function useSmartPen({
   pageWidth: number;
   gap: number;
   /** Strokes were saved as handwriting: the screen should be showing handwriting. */
-  onHandwritingSaved: () => void;
+  onHandwritingSaved?: () => void;
 }) {
   const [proposal, setProposal] = useState<PenProposal | null>(null);
   /** Strokes that read as nothing and are being saved, or could not be saved yet. */
@@ -135,7 +135,7 @@ export function useSmartPen({
     }
     setUnsaved(null);
     setNotice(message);
-    onHandwritingSaved();
+    onHandwritingSaved?.();
   };
 
   /** Strokes of one group, from the layer of `pageIndex`. */

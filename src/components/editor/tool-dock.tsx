@@ -29,6 +29,8 @@ export type DockTool<K extends string> = {
   endsGroup?: boolean;
   /** A pen slot or the highlighter: drawn in its current color instead of a caption. */
   swatch?: {kind: 'pen' | 'highlighter'; color: string; width: number};
+  /** A black text button instead of an icon ("악보 고치기 ▴"). */
+  text?: string;
 };
 
 const EDGE_GAP = 16;
@@ -218,6 +220,28 @@ export function ToolButton<K extends string>({
   onPress: () => void;
 }) {
   const color = selected ? Colors.onPrimary : Colors.text;
+  if (tool.text) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={tool.label}
+        accessibilityState={{selected}}
+        onPress={onPress}
+        style={({pressed}) => [
+          styles.textButton,
+          vertical && styles.textButtonVertical,
+          pressed && styles.pressed,
+        ]}
+      >
+        <AppText
+          style={[styles.textButtonLabel, vertical && styles.textSmall]}
+          numberOfLines={vertical ? 3 : 1}
+        >
+          {tool.text}
+        </AppText>
+      </Pressable>
+    );
+  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -231,7 +255,16 @@ export function ToolButton<K extends string>({
         pressed && styles.pressed,
       ]}
     >
-      {tool.swatch?.kind === 'highlighter' ? (
+      {tool.swatch?.kind === 'pen' ? (
+        // A pen slot is just its color, as in note apps.
+        <View
+          style={[
+            styles.dot,
+            {backgroundColor: tool.swatch.color},
+            selected && styles.dotOn,
+          ]}
+        />
+      ) : tool.swatch?.kind === 'highlighter' ? (
         <View
           style={[
             styles.highlight,
@@ -242,23 +275,11 @@ export function ToolButton<K extends string>({
           ]}
         />
       ) : tool.icon ? (
-        <Icon name={tool.icon} size={20} color={color} />
+        <Icon name={tool.icon} size={22} color={color} />
       ) : (
         <AppText style={[styles.glyph, {color}]}>{tool.glyph}</AppText>
       )}
-      {tool.swatch?.kind === 'pen' ? (
-        <View
-          style={[
-            styles.ink,
-            {
-              height: Math.min(6, Math.max(2, tool.swatch.width)),
-              backgroundColor: tool.swatch.color,
-            },
-            selected && styles.inkOn,
-          ]}
-        />
-      ) : tool.swatch ? null : tool.caption ||
-        (tool.icon && !tool.hideLabel) ? (
+      {!tool.swatch && (tool.caption || (tool.icon && !tool.hideLabel)) ? (
         <AppText style={[styles.toolLabel, {color}]} numberOfLines={1}>
           {tool.caption ?? tool.label}
         </AppText>
@@ -348,9 +369,29 @@ const styles = StyleSheet.create({
     fontFamily: 'Georgia',
   },
   toolLabel: {fontSize: 10, lineHeight: 13, fontWeight: '600'},
-  ink: {width: 24, borderRadius: 3, marginTop: 3},
+  dot: {width: 22, height: 22, borderRadius: 11},
   // A black pen stays visible on the black selected background.
-  inkOn: {borderWidth: 1, borderColor: Colors.onPrimary},
+  dotOn: {borderWidth: 2, borderColor: Colors.onPrimary},
+  textButton: {
+    height: 40,
+    paddingHorizontal: 14,
+    marginHorizontal: 2,
+    borderRadius: 10,
+    backgroundColor: Colors.text,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  textButtonVertical: {
+    width: 52,
+    height: undefined,
+    minHeight: 48,
+    paddingHorizontal: 4,
+    paddingVertical: 6,
+    marginHorizontal: 0,
+    marginVertical: 2,
+  },
+  textButtonLabel: {color: Colors.onPrimary, fontSize: 14, fontWeight: '700'},
+  textSmall: {fontSize: 11, lineHeight: 14, textAlign: 'center'},
   highlight: {
     width: 26,
     height: 12,

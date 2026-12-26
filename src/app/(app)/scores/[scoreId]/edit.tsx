@@ -19,15 +19,19 @@ import {
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {FixMenu} from '@/components/editor/fix-menu';
+import {FixMenu, type FixItem} from '@/components/editor/fix-menu';
 import {MemoInput} from '@/components/editor/memo-input';
+import {MemoLayer} from '@/components/score/memo-layer';
 import {
   NoteModeSwitch,
   type NoteMode,
 } from '@/components/editor/note-mode-switch';
 import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
-import {PencilOnlyToggle} from '@/components/editor/pencil-only-toggle';
+import {
+  PencilOnlyToast,
+  PencilOnlyToggle,
+} from '@/components/editor/pencil-only-toggle';
 import {
   PageEraser,
   StrokeLayer,
@@ -43,7 +47,6 @@ import {
   type DockSide,
   type DockTool,
 } from '@/components/editor/tool-dock';
-import {NoteFilterMenu} from '@/components/score/note-filter';
 import {
   ScrollPageBadge,
   useScrollPage,
@@ -56,7 +59,7 @@ import {
 } from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {Chip, ErrorText, PartTabs} from '@/components/ui/controls';
+import {Chip, ErrorText, Select} from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
 import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
@@ -82,9 +85,6 @@ import {usePenSettings} from '@/hooks/use-pen-settings';
 import {usePrivateNotes} from '@/hooks/use-private-notes';
 import {formatDateTime} from '@/lib/format';
 import {
-  hasBothNoteKinds,
-  type NoteFilter,
-  passesNoteFilter,
   type Memo,
   onPart,
   readMemo,
@@ -128,41 +128,29 @@ type Tool = PenSlot | 'highlighter' | 'eraser' | 'text' | FixTool;
 /** Buttons on the tool bar: the fix tools share one. */
 type DockKey = PenSlot | 'highlighter' | 'eraser' | 'text' | 'fix';
 
-const FIX_GROUPS: {title: string; tools: DockTool<FixTool>[]}[] = [
+/** The fix tools as word chips (mockup: "기호 넣기" row, then measure and note checks). */
+const FIX_ITEMS: FixItem<FixTool>[] = [
+  {key: 'smartPen', label: '손으로 그려 기호 넣기', chip: '손으로 그리기'},
+  {key: 'p', label: '여리게 p', chip: 'p', glyph: true},
+  {key: 'f', label: '세게 f', chip: 'f', glyph: true},
+  {key: 'crescendo', label: '크레센도', chip: 'cresc.'},
+  {key: 'decrescendo', label: '데크레센도', chip: 'decresc.'},
+  {key: 'accent', label: '악센트', chip: '악센트'},
+  {key: 'staccato', label: '스타카토', chip: '스타카토'},
+  {key: 'excludeMeasure', label: '마디 제외', chip: '마디 제외'},
+  {key: 'correct', label: '인식 확인', chip: '인식 확인'},
+];
+const SYMBOL_KEYS = 7;
+const fixGroups = (uncertain: number) => [
+  {title: '기호 넣기', items: FIX_ITEMS.slice(0, SYMBOL_KEYS)},
   {
-    title: '기호',
-    tools: [
-      {key: 'smartPen', label: '악상 펜', icon: 'smartPen'},
-      {key: 'p', label: '여리게 p', glyph: 'p', caption: '여리게'},
-      {key: 'f', label: '세게 f', glyph: 'f', caption: '세게'},
-      // The two wedges and the accent all look like ">", so each gets a caption (#38).
-      {
-        key: 'crescendo',
-        label: '크레센도',
-        icon: 'crescendo',
-        caption: 'cresc.',
-      },
-      {
-        key: 'decrescendo',
-        label: '데크레센도',
-        icon: 'decrescendo',
-        caption: 'decresc.',
-      },
-      {key: 'accent', label: '악센트', glyph: '>', caption: '악센트'},
-      {key: 'staccato', label: '스타카토', glyph: '·', caption: '스타카토'},
-    ],
-  },
-  {
-    title: '마디 · 음표',
-    tools: [
-      {key: 'excludeMeasure', label: '마디 제외', icon: 'exclude'},
-      {key: 'correct', label: '인식 확인', icon: 'check'},
-    ],
+    items: FIX_ITEMS.slice(SYMBOL_KEYS).map(item =>
+      item.key === 'correct' ? {...item, count: uncertain} : item,
+    ),
   },
 ];
-const FIX_TOOLS = FIX_GROUPS.flatMap(group => group.tools);
 const fixToolOf = (tool: Tool | null) =>
-  FIX_TOOLS.find(item => item.key === tool);
+  FIX_ITEMS.find(item => item.key === tool);
 
 /** Pinch zoom range: half a page up to 4×, like common PDF and note apps. */
 const ZOOM_MIN = 0.5;
@@ -172,10 +160,9 @@ const clampZoom = (value: number) =>
 
 // TODO(needs confirmation: plan.md 5.1 #21): where the tool bar sits is kept only while the
 // app runs; there is no settings storage for it yet.
-let lastDockSide: DockSide = 'left';
-// Whether the tool bar was shown and which tool was last picked, kept the same way while
-// the app runs, so leaving and reopening the editor looks as it was left.
-let lastToolsOpen = true;
+let lastDockSide: DockSide = 'bottom';
+// Which tool was last picked, kept the same way while the app runs, so leaving and
+// reopening the editor looks as it was left.
 let lastPickedTool: Tool = 'pen0';
 /** Called only from event handlers. */
 const clockNow = () => Date.now();
@@ -442,9 +429,7 @@ function Editor({
       elements: buffer.elements.filter(e => ids.has(e.measureId)),
     };
   }, [buffer, partId]);
-  const [tool, setToolState] = useState<Tool | null>(() =>
-    lastToolsOpen ? lastPickedTool : null,
-  );
+  const [tool, setToolState] = useState<Tool | null>(lastPickedTool);
   const setTool = (next: Tool | null) => {
     if (next) lastPickedTool = next;
     setToolState(next);
@@ -452,27 +437,9 @@ function Editor({
   // The options panel beside the tool bar: a pen's colors and sizes, or the fix tools.
   const [panel, setPanel] = useState<DockKey | null>(null);
   const pens = usePenSettings();
-  // 필기 ▾ menu (#41): 모두 보기 · 숨기기 whenever there are notes. The editor holds shared
-  // notes only, so 내/공유 필기만 rarely shows here.
-  const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
-  const showFilter = editor.annotations.length > 0;
-  // With no notes left (e.g. the last one undone) the menu is gone, so nothing may stay
-  // hidden: the next stroke would vanish with no way to show it again.
-  if (!showFilter && noteFilter !== 'ALL') setNoteFilter('ALL');
-  const bothKinds = hasBothNoteKinds(editor.annotations);
-  const visibleNotes = useMemo(
-    () => editor.annotations.filter(a => passesNoteFilter(a, noteFilter)),
-    [editor.annotations, noteFilter],
-  );
-  // New strokes are shared notes; with 내 필기만 they would vanish as they are drawn.
-  const sharedHidden = noteFilter === 'MINE' || noteFilter === 'NONE';
-  /** Picking a pen means drawing, so hidden notes come back into view. */
-  const pickTool = (next: Tool | null) => {
-    setTool(next);
-    if ((isPenSlot(next) || next === 'highlighter') && sharedHidden) {
-      setNoteFilter('ALL');
-    }
-  };
+  // The editor holds shared notes only; 내 메모 is the other layer (no 필기 보기 menu here).
+  const visibleNotes = editor.annotations;
+  const pickTool = setTool;
   // Where the text tool was tapped: an input opens there.
   const [memoAt, setMemoAt] = useState<{
     pageIndex: number;
@@ -482,26 +449,11 @@ function Editor({
   } | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
-  const [changesOpen, setChangesOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   // The uploaded first version, never saved yet (api-spec §5.8): only it can be thrown away.
   const firstVersion = version.versionStatus === 'DRAFT';
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
-  // 편집 도구 켜기/끄기, as in note apps: off hides the tool bar and leaves the score to
-  // read and scroll; on brings back the tool last used.
-  const [toolsOpen, setToolsOpen] = useState(lastToolsOpen);
-  const toggleTools = () => {
-    if (toolsOpen) {
-      setToolState(null);
-      setPanel(null);
-      setMemoAt(null);
-    } else {
-      pickTool(lastPickedTool);
-    }
-    lastToolsOpen = !toolsOpen;
-    setToolsOpen(!toolsOpen);
-  };
 
   const [zoom, setZoom] = useState(1);
   // The measure whose recognized notes are being checked (인식 확인 tool), and the note
@@ -576,10 +528,16 @@ function Editor({
   );
 
   // Marks drawn on the staff: evaluation symbols (elements) always, the rest when shown.
-  const marks = useMemo(() => {
+  const {marks, placedMemos} = useMemo(() => {
     const result: Record<string, {symbols: PenSymbol[]; memos: Memo[]}> = {};
+    // Memos written where the page was tapped; older ones sit above their measure.
+    const placed: Memo[] = [];
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
+    const addMemo = (measureId: string, memo: Memo) => {
+      if (!memo.at) entry(measureId).memos.push(memo);
+      else if (measureById.has(measureId)) placed.push(memo);
+    };
     for (const element of editor.elements) {
       const placed = placedSymbolOf(element);
       if (placed) entry(element.measureId).symbols.push({...placed, element});
@@ -590,7 +548,8 @@ function Editor({
       if (symbol) entry(annotation.measureId).symbols.push({symbol});
       const memo = readMemo(annotation);
       if (memo) {
-        entry(annotation.measureId).memos.push(
+        addMemo(
+          annotation.measureId,
           noteMode === 'mine' ? {...memo, faded: true} : memo,
         );
       }
@@ -598,13 +557,11 @@ function Editor({
     if (noteMode === 'mine') {
       for (const annotation of myNotes.notes) {
         const memo = annotation.measureId ? readMemo(annotation) : null;
-        if (memo && annotation.measureId) {
-          entry(annotation.measureId).memos.push(memo);
-        }
+        if (memo && annotation.measureId) addMemo(annotation.measureId, memo);
       }
     }
-    return result;
-  }, [editor.elements, visibleNotes, noteMode, myNotes.notes]);
+    return {marks: result, placedMemos: placed};
+  }, [editor.elements, visibleNotes, noteMode, myNotes.notes, measureById]);
 
   // In 내 메모 my private notes are written and shown; shared ones stay visible, faded.
   const mine = noteMode === 'mine';
@@ -686,7 +643,7 @@ function Editor({
         }
       : null;
   // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
-  const canDraw = drawTool !== null && (mine || !sharedHidden);
+  const canDraw = drawTool !== null;
   const symbolTool: DynamicSymbol | null =
     tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
   // One finger draws with these tools, so the page does not scroll under it.
@@ -699,10 +656,14 @@ function Editor({
   );
   // Pencil only (note apps): fingers keep scrolling while a pen is picked.
   const pencilOnly = pens.settings.pencilOnly === true;
+  const [pencilToast, setPencilToast] = useState(false);
+  const hidePencilToast = () => setPencilToast(false);
   const onPencil = () => {
-    // The first time a pencil is used, turn 펜슬로만 on; after that the switch decides.
+    // The first time a pencil is used, turn 펜슬로만 on and say so once; after that the
+    // switch decides.
     if (pens.settings.pencilOnly === null) {
       pens.update(prev => ({...prev, pencilOnly: true}));
+      setPencilToast(true);
     }
   };
   const inkTool = canDraw || tool === 'smartPen' || tool === 'eraser';
@@ -756,10 +717,6 @@ function Editor({
     pageWidth,
     gap,
     scorePartId: partId,
-    // Saved handwriting is a shared note, so show shared notes again if they are hidden.
-    onHandwritingSaved: () => {
-      if (sharedHidden) setNoteFilter('ALL');
-    },
   });
 
   const onMeasurePress = (
@@ -866,6 +823,18 @@ function Editor({
     const index = PEN_SLOTS.indexOf(slot);
     return `펜 ${index + 1}, ${colorName(pens.settings.pens[index].color)}`;
   };
+  // The check bar steps aside while a tool panel or memo box is open, and in 내 메모 (it
+  // changes the score, which 내 메모 does not).
+  const checkBarShown =
+    uncertainQueue.length > 0 &&
+    !smartPen.proposal &&
+    !mine &&
+    panel === null &&
+    memoAt === null;
+  // What floats over the score's bottom edge starts above the tool bar when it is there.
+  const floatBase = dockSide === 'bottom' ? inset.bottom : 0;
+  const partName =
+    parts.find(p => p.scorePartId === partId)?.partName ?? '파트';
   const activeFix = fixToolOf(tool);
   const dockSelected: DockKey | null = activeFix
     ? 'fix'
@@ -895,17 +864,20 @@ function Editor({
         width: HIGHLIGHTER_WIDTHS[pens.settings.highlighter.size],
       },
     },
-    {key: 'eraser', label: '지우개', icon: 'eraser'},
-    {key: 'text', label: '글자', icon: 'text', endsGroup: true},
+    {key: 'eraser', label: '지우개', icon: 'eraser', hideLabel: true},
+    {
+      key: 'text',
+      label: '글자',
+      icon: 'text',
+      hideLabel: true,
+      endsGroup: true,
+    },
     // Shows the fix tool in use, so it is clear what a tap on the score does.
-    activeFix
-      ? {
-          ...activeFix,
-          key: 'fix',
-          label: `악보 고치기: ${activeFix.label}`,
-          caption: activeFix.caption ?? activeFix.label,
-        }
-      : {key: 'fix', label: '악보 고치기', icon: 'fix', caption: '고치기'},
+    {
+      key: 'fix',
+      label: activeFix ? `악보 고치기: ${activeFix.label}` : '악보 고치기',
+      text: `${activeFix ? activeFix.chip : '악보 고치기'} ▴`,
+    },
   ];
 
   /**
@@ -934,7 +906,7 @@ function Editor({
   const dockPanel =
     panel === 'fix' ? (
       <FixMenu
-        groups={FIX_GROUPS}
+        groups={fixGroups(uncertainQueue.length)}
         selected={activeFix?.key ?? null}
         onSelect={key => {
           setPanel(null);
@@ -979,10 +951,16 @@ function Editor({
 
   const addMemo = (text: string) => {
     const measure = memoAt ? measureById.get(memoAt.measureId) : undefined;
-    if (!measure) return;
+    if (!measure || !memoAt) return;
     const body = {
       measureId: measure.measureId,
-      sourcePosition: {},
+      // Where it was tapped, divided by page width like strokes (api-spec §5.13 leaves the
+      // shape open).
+      sourcePosition: {
+        page: memoAt.pageIndex,
+        x: memoAt.x / pageWidth,
+        y: memoAt.y / pageWidth,
+      },
       annotationType: 'MEMO' as const,
       contentPayload: {
         text,
@@ -1037,94 +1015,70 @@ function Editor({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View style={styles.titleRow}>
-            <IconButton
-              name="back"
-              label="악보 목록으로"
-              onPress={() =>
-                // Unsaved edits: the session asks before the screen goes away.
-                router.canGoBack()
-                  ? router.back()
-                  : router.navigate(Routes.scores)
-              }
-            />
-            <AppText style={styles.title} numberOfLines={1}>
-              {score.title}
-            </AppText>
-            {/* Decision #2: no version numbers. */}
-            <Chip label={firstVersion ? '첫 저장 전' : '편집 중'} />
-          </View>
-          <View style={styles.actions}>
-            {editor.hasChanges ? (
-              <AppText variant="caption" style={styles.unsaved}>
-                저장하지 않은 편집이 있어요
-              </AppText>
-            ) : null}
-            <IconButton
-              name="pen"
-              label={toolsOpen ? '편집 도구 숨기기' : '편집 도구 보이기'}
-              selected={toolsOpen}
-              onPress={toggleTools}
-            />
-            <IconButton
-              name="undo"
-              label="되돌리기"
-              onPress={editor.undo}
-              disabled={mine || !editor.canUndo}
-            />
-            <IconButton
-              name="redo"
-              label="다시 실행"
-              onPress={editor.redo}
-              disabled={mine || !editor.canRedo}
-            />
-            {firstVersion ? (
-              <Button
-                label="악보 버리기"
-                variant="danger"
-                onPress={() => setDiscardOpen(true)}
-              />
-            ) : null}
-            <Button
-              label="저장"
-              variant="primary"
+        <IconButton
+          name="back"
+          label="악보 목록으로"
+          onPress={() =>
+            // Unsaved edits: the session asks before the screen goes away.
+            router.canGoBack() ? router.back() : router.navigate(Routes.scores)
+          }
+        />
+        <AppText style={styles.title} numberOfLines={1}>
+          {score.title}
+        </AppText>
+        <Select
+          accessibilityLabel={`파트: ${partName}, 바꾸기`}
+          buttonLabel={`${partName} ▾`}
+          buttonSize="sm"
+          options={parts.map(p => ({
+            value: p.scorePartId,
+            label: p.partName,
+          }))}
+          value={partId}
+          onChange={onPartChange}
+        />
+        {/* Decision #2: no version numbers. */}
+        {firstVersion ? <Chip label="첫 저장 전" /> : null}
+        <View style={styles.flex} />
+        <NoteModeSwitch
+          value={noteMode}
+          onChange={changeNoteMode}
+          mineDisabled={firstVersion ? '첫 저장 뒤에 쓸 수 있어요' : undefined}
+        />
+        <IconButton
+          name="undo"
+          label="되돌리기"
+          onPress={editor.undo}
+          disabled={mine || !editor.canUndo}
+        />
+        <IconButton
+          name="redo"
+          label="다시 실행"
+          onPress={editor.redo}
+          disabled={mine || !editor.canRedo}
+        />
+        {firstVersion && !mine ? (
+          <Button
+            label="악보 버리기"
+            variant="danger"
+            size="sm"
+            onPress={() => setDiscardOpen(true)}
+          />
+        ) : null}
+        {/* 내 메모 saves as you write, so its status takes the 저장 button's place. */}
+        <View style={styles.saveSlot}>
+          {mine ? (
+            <MyNotesStatus notes={myNotes} />
+          ) : (
+            <SaveButton
+              count={editor.changes.length}
               onPress={() =>
                 uncertainEverywhere.length > 0
                   ? setSaveReminderOpen(true)
                   : setSaveOpen(true)
               }
-              disabled={!editor.hasChanges}
             />
-          </View>
-        </View>
-        <View style={styles.headerRow}>
-          <PartTabs
-            accessibilityLabel="파트"
-            options={parts.map(p => ({
-              value: p.scorePartId,
-              label: p.partName,
-            }))}
-            value={partId}
-            onChange={onPartChange}
-          />
-          <View style={styles.headerRight}>
-            {mine ? <MyNotesStatus notes={myNotes} /> : null}
-            <NoteModeSwitch
-              value={noteMode}
-              onChange={changeNoteMode}
-              mineDisabled={
-                firstVersion ? '첫 저장 뒤에 쓸 수 있어요' : undefined
-              }
-            />
-            {showFilter && !mine ? (
-              <NoteFilterMenu
-                value={noteFilter}
-                onChange={setNoteFilter}
-                bothKinds={bothKinds}
-              />
-            ) : null}
-          </View>
+          )}
         </View>
       </View>
 
@@ -1224,7 +1178,7 @@ function Editor({
                             }}
                           />
                         </PageEraser>
-                        {!sharedHidden && pageHeights[pageIndex] ? (
+                        {pageHeights[pageIndex] ? (
                           <View
                             style={[
                               StyleSheet.absoluteFill,
@@ -1302,6 +1256,13 @@ function Editor({
                           spots={spotsOf(pageIndex)}
                           onPress={onSpotPress}
                         />
+                        <MemoLayer
+                          memos={placedMemos.filter(
+                            m => m.at?.page === pageIndex,
+                          )}
+                          width={pageWidth}
+                          gap={gap}
+                        />
                         {memoAt?.pageIndex === pageIndex ? (
                           <MemoInput
                             key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
@@ -1321,34 +1282,39 @@ function Editor({
           </ScrollView>
         </GestureDetector>
 
-        {toolsOpen ? (
-          <ToolDock
-            side={dockSide}
-            onSideChange={side => {
-              lastDockSide = side;
-              setDockSide(side);
+        <ToolDock
+          side={dockSide}
+          onSideChange={side => {
+            lastDockSide = side;
+            setDockSide(side);
+          }}
+          tools={
+            mine
+              ? dockTools
+                  .filter(item => item.key !== 'fix')
+                  .map(item => ({...item, endsGroup: false}))
+              : dockTools
+          }
+          selected={dockSelected}
+          onSelect={onDockSelect}
+          panel={dockPanel}
+          extra={
+            <PencilOnlyToggle
+              on={pencilOnly}
+              onToggle={() =>
+                pens.update(prev => ({...prev, pencilOnly: !pencilOnly}))
+              }
+            />
+          }
+        />
+        {pencilToast ? (
+          <PencilOnlyToast
+            bottom={floatBase + (checkBarShown ? 88 : Spacing.lg)}
+            onDismiss={hidePencilToast}
+            onTurnOff={() => {
+              setPencilToast(false);
+              pens.update(prev => ({...prev, pencilOnly: false}));
             }}
-            tools={
-              mine
-                ? dockTools
-                    .filter(item => item.key !== 'fix')
-                    .map(item => ({...item, endsGroup: false}))
-                : dockTools
-            }
-            selected={dockSelected}
-            onSelect={onDockSelect}
-            panel={dockPanel}
-            extra={
-              // Shown once a pencil has been used; without one it means nothing.
-              pens.settings.pencilOnly === null ? null : (
-                <PencilOnlyToggle
-                  on={pencilOnly}
-                  onToggle={() =>
-                    pens.update(prev => ({...prev, pencilOnly: !pencilOnly}))
-                  }
-                />
-              )
-            }
           />
         ) : null}
 
@@ -1372,12 +1338,12 @@ function Editor({
           />
         ) : null}
 
-        {uncertainQueue.length > 0 && !smartPen.proposal ? (
+        {checkBarShown ? (
           <RecognitionCheckBar
             total={uncertainQueue.length}
             position={checkPosition}
             where={checkedNote ? describeNote(checkedNote) : ''}
-            bottom={Spacing.lg + (dockSide === 'bottom' ? inset.bottom : 0)}
+            bottom={Spacing.lg + floatBase}
             onStart={() => checkAt(0)}
             onConfirmAll={() => setConfirmAllOpen(true)}
             onConfirm={() => {
@@ -1407,7 +1373,7 @@ function Editor({
             page={scrollPage.page}
             pageCount={layout.pages.length}
             // Above the check bar when it is there.
-            bottom={uncertainQueue.length > 0 ? 88 : Spacing.lg}
+            bottom={floatBase + (checkBarShown ? 88 : Spacing.lg)}
           />
         ) : null}
 
@@ -1440,43 +1406,20 @@ function Editor({
         />
       ) : null}
 
-      <View style={styles.footer}>
-        {tool === 'correct' ? (
-          <AppText variant="caption">
-            마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
-          </AppText>
-        ) : null}
-        {tool === 'smartPen' ? (
-          <AppText variant="caption" accessibilityLiveRegion="polite">
-            {smartPen.notice ??
-              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
-          </AppText>
-        ) : null}
-        {sharedHidden && drawTool && !mine ? (
-          <AppText variant="caption">
-            필기를 숨겨 둔 동안은 그릴 수 없어요. 필기 메뉴에서 &apos;모두
-            보기&apos;를 고르면 다시 그릴 수 있어요.
-          </AppText>
-        ) : null}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityState={{expanded: changesOpen}}
-          onPress={() => setChangesOpen(!changesOpen)}
-          style={styles.changesToggle}
-        >
-          <AppText style={styles.changesText}>
-            저장하지 않은 편집 {editor.changes.length}건
-          </AppText>
-          <Icon name={changesOpen ? 'down' : 'up'} size={18} />
-        </Pressable>
-        {changesOpen
-          ? editor.changes.map((change, i) => (
-              <AppText key={`${change}-${i}`} variant="caption">
-                • {change}
-              </AppText>
-            ))
-          : null}
-      </View>
+      {tool === 'correct' || tool === 'smartPen' ? (
+        <View style={styles.footer}>
+          {tool === 'correct' ? (
+            <AppText variant="caption">
+              마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
+            </AppText>
+          ) : (
+            <AppText variant="caption" accessibilityLiveRegion="polite">
+              {smartPen.notice ??
+                '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
+            </AppText>
+          )}
+        </View>
+      ) : null}
 
       {saveReminderOpen ? (
         <Dialog
@@ -1586,7 +1529,32 @@ function Editor({
   );
 }
 
-/** 내 메모 saves as you write: 저장됨 · 저장 중 · could not save, with 다시 저장. */
+/** 저장 with the number of unsaved edits beside it, in place of a separate list. */
+function SaveButton({count, onPress}: {count: number; onPress: () => void}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`저장, 저장 안 한 편집 ${count}건`}
+      accessibilityState={{disabled: count === 0}}
+      disabled={count === 0}
+      onPress={onPress}
+      style={({pressed}) => [
+        styles.saveButton,
+        count === 0 && styles.disabled,
+        pressed && styles.pressed,
+      ]}
+    >
+      <AppText style={styles.saveText}>저장</AppText>
+      {count > 0 ? (
+        <View style={styles.saveCount}>
+          <AppText style={styles.saveCountText}>{count}</AppText>
+        </View>
+      ) : null}
+    </Pressable>
+  );
+}
+
+/** 내 메모 saves as you write: ● 저장됨 · 저장 중 · could not save, with 다시 저장. */
 function MyNotesStatus({notes}: {notes: ReturnType<typeof usePrivateNotes>}) {
   if (notes.status === 'failed') {
     return (
@@ -1598,10 +1566,12 @@ function MyNotesStatus({notes}: {notes: ReturnType<typeof usePrivateNotes>}) {
       </View>
     );
   }
+  const saving = notes.status === 'saving';
   return (
-    <AppText variant="caption" accessibilityLiveRegion="polite">
-      {notes.status === 'saving' ? '저장 중…' : '저장됨'}
-    </AppText>
+    <View style={styles.myStatus} accessibilityLiveRegion="polite">
+      <View style={[styles.savedDot, saving && styles.savingDot]} />
+      <AppText variant="caption">{saving ? '저장 중…' : '저장됨'}</AppText>
+    </View>
   );
 }
 
@@ -1680,36 +1650,48 @@ const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: Colors.background},
   flex: {flex: 1},
   header: {
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.md,
-    gap: Spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 60,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: Colors.line,
   },
-  headerRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: Spacing.lg,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    flexShrink: 1,
-    minWidth: 0,
-  },
   title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
-  actions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.xs},
-  unsaved: {marginRight: Spacing.xs},
-  myStatus: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  myStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: Spacing.sm,
+    flexShrink: 1,
+  },
+  // Same width for 저장 and 저장됨, so switching 내 메모 moves nothing beside it.
+  saveSlot: {minWidth: 92, alignItems: 'flex-end', flexShrink: 1},
+  savedDot: {width: 8, height: 8, borderRadius: 4, backgroundColor: '#1E9E55'},
+  savingDot: {backgroundColor: Colors.textFaint},
+  saveButton: {
+    height: 40,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+    backgroundColor: Colors.text,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  saveText: {color: Colors.onPrimary, fontSize: 14, fontWeight: '700'},
+  saveCount: {
+    minWidth: 20,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    backgroundColor: Colors.onPrimary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  saveCountText: {fontSize: 12, fontWeight: '700', color: Colors.text},
   myStatusError: {fontWeight: '700', color: Colors.text, flexShrink: 1},
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
   // 내 메모: a darker desk and a dashed frame, so it is clear these notes are only mine.
@@ -1761,11 +1743,4 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: Colors.line,
   },
-  changesToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 44,
-  },
-  changesText: {fontSize: 14, fontWeight: '700'},
 });
