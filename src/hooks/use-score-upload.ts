@@ -111,7 +111,18 @@ export function useScoreUpload() {
 
       update({step: 'parts'});
       while (p.partsCreated < data.parts.length) {
-        await createScorePart(scoreId, data.parts[p.partsCreated]);
+        try {
+          await createScorePart(scoreId, data.parts[p.partsCreated]);
+        } catch (error) {
+          // A retry after a lost response: the first request made the part. The form already
+          // rules out two rows with the same name, so a duplicate can only be our own part.
+          if (
+            !(error instanceof ApiError) ||
+            error.code !== 'PART_NAME_DUPLICATED'
+          ) {
+            throw error;
+          }
+        }
         p.partsCreated += 1;
         update({partsDone: p.partsCreated});
       }
