@@ -89,6 +89,7 @@ import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
 import {useEditDraft} from '@/hooks/use-edit-draft';
+import {useFirstTimeHint} from '@/hooks/use-first-time-hint';
 import {usePenSettings} from '@/hooks/use-pen-settings';
 import {usePrivateNotes} from '@/hooks/use-private-notes';
 import {formatDateTime} from '@/lib/format';
@@ -421,6 +422,8 @@ function Editor({
   // The options panel beside the tool bar: a pen's colors and sizes, or the fix tools.
   const [panel, setPanel] = useState<DockKey | null>(null);
   const pens = usePenSettings();
+  // The how-to text under the 악상 펜 shows only the first time it is picked.
+  const smartPenHint = useFirstTimeHint('smartPen', tool === 'smartPen');
   // The editor holds shared notes only; 내 메모 is the other layer (no 필기 보기 menu here).
   const visibleNotes = editor.annotations;
   const pickTool = setTool;
@@ -1483,7 +1486,7 @@ function Editor({
         />
       ) : null}
 
-      {tool === 'smartPen' ? (
+      {tool === 'smartPen' && (smartPen.notice || smartPenHint) ? (
         <View style={styles.footer}>
           <AppText variant="caption" accessibilityLiveRegion="polite">
             {smartPen.notice ??
