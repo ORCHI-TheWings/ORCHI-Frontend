@@ -43,6 +43,7 @@ import {
   passesNoteFilter,
   type Memo,
   readMemo,
+  onPart,
   readStroke,
   readSymbol,
   type Stroke,
@@ -221,8 +222,11 @@ function Viewer({
     return result;
   }, [elements, visibleNotes, partMeasureIds]);
   const strokes = useMemo(
-    () => visibleNotes.map(readStroke).filter((s): s is Stroke => s !== null),
-    [visibleNotes],
+    () =>
+      visibleNotes
+        .map(readStroke)
+        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+    [visibleNotes, partId],
   );
 
   const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);

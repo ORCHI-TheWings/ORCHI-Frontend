@@ -20,6 +20,10 @@ import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {FixMenu} from '@/components/editor/fix-menu';
 import {MemoInput} from '@/components/editor/memo-input';
+import {
+  NoteModeSwitch,
+  type NoteMode,
+} from '@/components/editor/note-mode-switch';
 import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
 import {
@@ -67,12 +71,14 @@ import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
 import {useEditDraft} from '@/hooks/use-edit-draft';
 import {usePenSettings} from '@/hooks/use-pen-settings';
+import {usePrivateNotes} from '@/hooks/use-private-notes';
 import {formatDateTime} from '@/lib/format';
 import {
   hasBothNoteKinds,
   type NoteFilter,
   passesNoteFilter,
   type Memo,
+  onPart,
   readMemo,
   readStroke,
   readSymbol,
@@ -177,9 +183,10 @@ async function loadEditor(scoreId: string) {
     version,
     group,
     memberCount,
-    // The editor works on the part's shared notes; private notes are the user's own and are
-    // not saved with save-edits (api-spec §5.13).
+    // Shared notes are edited and saved with save-edits; private notes (내 메모) are the
+    // user's own and saved one by one (api-spec §5.13).
     annotations: annotations.filter(a => a.visibility === 'SHARED'),
+    privateNotes: annotations.filter(a => a.visibility === 'PRIVATE'),
   };
 }
 
@@ -219,6 +226,13 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
   });
   const [partId, setPartId] = useState<string | undefined>();
   const selectedPartId = partId ?? data.parts[0]?.scorePartId;
+  // Kept here, not in the part's editor, so switching parts keeps them.
+  const [noteMode, setNoteMode] = useState<NoteMode>('part');
+  const privateNotes = usePrivateNotes({
+    versionId: data.version.versionId,
+    userId: user.userId,
+    initial: data.privateNotes,
+  });
   const notation = useAsync(
     selectedPartId
       ? `editor-notation|${data.version.versionId}|${selectedPartId}`
@@ -302,6 +316,9 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
         onLeave={leave}
         onReload={onReload}
         onFinished={stored.finish}
+        noteMode={noteMode}
+        onNoteModeChange={setNoteMode}
+        myNotes={privateNotes}
       />
       {stored.offer ? (
         <Dialog
@@ -381,6 +398,9 @@ function Editor({
   onLeave,
   onReload,
   onFinished,
+  noteMode,
+  onNoteModeChange,
+  myNotes,
 }: EditorData & {
   buffer: EditBuffer;
   partId: string;
@@ -391,6 +411,9 @@ function Editor({
   onReload: () => void;
   /** The edits were saved or thrown away: stop keeping them on the device. */
   onFinished: () => Promise<void>;
+  noteMode: NoteMode;
+  onNoteModeChange: (mode: NoteMode) => void;
+  myNotes: ReturnType<typeof usePrivateNotes>;
 }) {
   const me = useCurrentUser().userId;
   // The eraser removes only my own notes (strokes added in this session are mine too).
@@ -546,14 +569,38 @@ function Editor({
       const symbol = readSymbol(annotation);
       if (symbol) entry(annotation.measureId).symbols.push({symbol});
       const memo = readMemo(annotation);
-      if (memo) entry(annotation.measureId).memos.push(memo);
+      if (memo) {
+        entry(annotation.measureId).memos.push(
+          noteMode === 'mine' ? {...memo, faded: true} : memo,
+        );
+      }
+    }
+    if (noteMode === 'mine') {
+      for (const annotation of myNotes.notes) {
+        const memo = annotation.measureId ? readMemo(annotation) : null;
+        if (memo && annotation.measureId) {
+          entry(annotation.measureId).memos.push(memo);
+        }
+      }
     }
     return result;
-  }, [editor.elements, visibleNotes]);
+  }, [editor.elements, visibleNotes, noteMode, myNotes.notes]);
 
+  // In 내 메모 my private notes are written and shown; shared ones stay visible, faded.
+  const mine = noteMode === 'mine';
   const strokes = useMemo(
-    () => visibleNotes.map(readStroke).filter((s): s is Stroke => s !== null),
-    [visibleNotes],
+    () =>
+      visibleNotes
+        .map(readStroke)
+        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+    [visibleNotes, partId],
+  );
+  const myStrokes = useMemo(
+    () =>
+      myNotes.notes
+        .map(readStroke)
+        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+    [myNotes.notes, partId],
   );
 
   // 100% fits the page to the screen width; pinching re-lays the page out at the new size.
@@ -619,7 +666,7 @@ function Editor({
         }
       : null;
   // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
-  const canDraw = drawTool !== null && !sharedHidden;
+  const canDraw = drawTool !== null && (mine || !sharedHidden);
   const symbolTool: DynamicSymbol | null =
     tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
   // One finger draws with these tools, so the page does not scroll under it.
@@ -630,6 +677,7 @@ function Editor({
     symbols: marks,
     pageWidth,
     gap,
+    scorePartId: partId,
     // Saved handwriting is a shared note, so show shared notes again if they are hidden.
     onHandwritingSaved: () => {
       if (sharedHidden) setNoteFilter('ALL');
@@ -654,6 +702,23 @@ function Editor({
         measureId,
         !measure.isExcluded,
       );
+      return;
+    }
+    if (tool === 'eraser' && mine) {
+      // Only my private notes: shared ones are changed in 파트 악보.
+      const stroke = strokeNear(
+        myStrokes.filter(s => s.page === pageIndex),
+        location.x,
+        location.y,
+        pageWidth,
+      );
+      if (stroke) {
+        myNotes.remove(stroke.annotation);
+        return;
+      }
+      myNotes.notes
+        .filter(a => a.measureId === measureId && a.annotationType === 'MEMO')
+        .forEach(myNotes.remove);
       return;
     }
     if (tool === 'eraser') {
@@ -818,20 +883,30 @@ function Editor({
       />
     ) : null;
 
+  /** 내 메모 has no fix tools: they change the score everyone sees. */
+  const changeNoteMode = (next: NoteMode) => {
+    if (next === 'mine' && fixToolOf(tool)) pickTool('pen0');
+    if (next === 'mine' && panel === 'fix') setPanel(null);
+    setMemoAt(null);
+    onNoteModeChange(next);
+  };
+
   const addMemo = (text: string) => {
     const measure = memoAt ? measureById.get(memoAt.measureId) : undefined;
     if (!measure) return;
-    // Saved as a shared note with the other edits (save-edits annotations).
-    editor.addAnnotation(`${measure.displayNumber}마디 메모 추가`, {
+    const body = {
       measureId: measure.measureId,
       sourcePosition: {},
-      annotationType: 'MEMO',
+      annotationType: 'MEMO' as const,
       contentPayload: {
         text,
         color: pens.settings.text.color,
         size: pens.settings.text.size,
       },
-    });
+    };
+    // 내 메모 is saved at once; a shared note waits for 저장 with the other edits.
+    if (mine) myNotes.add(body);
+    else editor.addAnnotation(`${measure.displayNumber}마디 메모 추가`, body);
     setMemoAt(null);
   };
 
@@ -909,13 +984,13 @@ function Editor({
               name="undo"
               label="되돌리기"
               onPress={editor.undo}
-              disabled={!editor.canUndo}
+              disabled={mine || !editor.canUndo}
             />
             <IconButton
               name="redo"
               label="다시 실행"
               onPress={editor.redo}
-              disabled={!editor.canRedo}
+              disabled={mine || !editor.canRedo}
             />
             {firstVersion ? (
               <Button
@@ -947,7 +1022,15 @@ function Editor({
             onChange={onPartChange}
           />
           <View style={styles.headerRight}>
-            {showFilter ? (
+            {mine ? <MyNotesStatus notes={myNotes} /> : null}
+            <NoteModeSwitch
+              value={noteMode}
+              onChange={changeNoteMode}
+              mineDisabled={
+                firstVersion ? '첫 저장 뒤에 쓸 수 있어요' : undefined
+              }
+            />
+            {showFilter && !mine ? (
               <NoteFilterMenu
                 value={noteFilter}
                 onChange={setNoteFilter}
@@ -959,7 +1042,7 @@ function Editor({
       </View>
 
       <View
-        style={styles.canvas}
+        style={[styles.canvas, mine && styles.canvasMine]}
         onLayout={(event: LayoutChangeEvent) => {
           setCanvasWidth(event.nativeEvent.layout.width);
           setCanvasHeight(event.nativeEvent.layout.height);
@@ -1044,20 +1127,55 @@ function Editor({
                           }}
                         />
                         {!sharedHidden && pageHeights[pageIndex] ? (
+                          <View
+                            style={[
+                              StyleSheet.absoluteFill,
+                              mine && styles.faded,
+                            ]}
+                            pointerEvents={mine ? 'none' : 'box-none'}
+                          >
+                            <StrokeLayer
+                              width={pageWidth}
+                              height={pageHeights[pageIndex]}
+                              strokes={strokes.filter(
+                                s => s.page === pageIndex,
+                              )}
+                              drawTool={mine ? null : drawTool}
+                              onStrokeEnd={(points, drawn) =>
+                                editor.addAnnotation(
+                                  drawn.tool === 'pen'
+                                    ? '펜 필기 추가'
+                                    : '형광펜 표시 추가',
+                                  strokeBody(
+                                    pageIndex,
+                                    points,
+                                    drawn.tool,
+                                    {color: drawn.color, width: drawn.width},
+                                    partId,
+                                  ),
+                                )
+                              }
+                            />
+                          </View>
+                        ) : null}
+                        {mine && pageHeights[pageIndex] ? (
                           <StrokeLayer
                             width={pageWidth}
                             height={pageHeights[pageIndex]}
-                            strokes={strokes.filter(s => s.page === pageIndex)}
+                            strokes={myStrokes.filter(
+                              s => s.page === pageIndex,
+                            )}
                             drawTool={drawTool}
                             onStrokeEnd={(points, drawn) =>
-                              editor.addAnnotation(
-                                drawn.tool === 'pen'
-                                  ? '펜 필기 추가'
-                                  : '형광펜 표시 추가',
-                                strokeBody(pageIndex, points, drawn.tool, {
-                                  color: drawn.color,
-                                  width: drawn.width,
-                                }),
+                              // Saved at once, only for me (api-spec §5.13).
+                              myNotes.add(
+                                strokeBody(
+                                  pageIndex,
+                                  points,
+                                  drawn.tool,
+                                  {color: drawn.color, width: drawn.width},
+                                  partId,
+                                ),
                               )
                             }
                           />
@@ -1104,7 +1222,13 @@ function Editor({
               lastDockSide = side;
               setDockSide(side);
             }}
-            tools={dockTools}
+            tools={
+              mine
+                ? dockTools
+                    .filter(item => item.key !== 'fix')
+                    .map(item => ({...item, endsGroup: false}))
+                : dockTools
+            }
             selected={dockSelected}
             onSelect={onDockSelect}
             panel={dockPanel}
@@ -1202,7 +1326,7 @@ function Editor({
               '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
           </AppText>
         ) : null}
-        {sharedHidden && drawTool ? (
+        {sharedHidden && drawTool && !mine ? (
           <AppText variant="caption">
             필기를 숨겨 둔 동안은 그릴 수 없어요. 필기 메뉴에서 &apos;모두
             보기&apos;를 고르면 다시 그릴 수 있어요.
@@ -1336,6 +1460,25 @@ function Editor({
   );
 }
 
+/** 내 메모 saves as you write: 저장됨 · 저장 중 · could not save, with 다시 저장. */
+function MyNotesStatus({notes}: {notes: ReturnType<typeof usePrivateNotes>}) {
+  if (notes.status === 'failed') {
+    return (
+      <View style={styles.myStatus} accessibilityLiveRegion="polite">
+        <AppText variant="caption" style={styles.myStatusError}>
+          {notes.error ?? '메모를 저장하지 못했어요.'}
+        </AppText>
+        <Button label="다시 저장" size="sm" onPress={notes.retry} />
+      </View>
+    );
+  }
+  return (
+    <AppText variant="caption" accessibilityLiveRegion="polite">
+      {notes.status === 'saving' ? '저장 중…' : '저장됨'}
+    </AppText>
+  );
+}
+
 /** "150%" while pinching; when zoomed, tapping it goes back to fit width. */
 function ZoomBadge({
   zoom,
@@ -1440,7 +1583,17 @@ const styles = StyleSheet.create({
   title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
   actions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.xs},
   unsaved: {marginRight: Spacing.xs},
+  myStatus: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  myStatusError: {fontWeight: '700', color: Colors.text, flexShrink: 1},
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
+  // 내 메모: a darker desk and a dashed frame, so it is clear these notes are only mine.
+  canvasMine: {
+    backgroundColor: '#E2E2E6',
+    borderWidth: 2,
+    borderStyle: 'dashed',
+    borderColor: '#9A9AA0',
+  },
+  faded: {opacity: 0.35},
   canvasContent: {
     padding: Spacing.xl,
     justifyContent: 'center',

@@ -7,7 +7,8 @@ type Annotation = Schemas['Annotation'];
 /*
  * Annotation.sourcePosition / contentPayload are untyped objects in the spec
  * (api-spec §5.13). The demo uses:
- *   STROKE: sourcePosition {page, points: [[x, y], …]} (x, y divided by page width),
+ *   STROKE: sourcePosition {page, points: [[x, y], …], scorePartId?} (x, y divided by page
+ *           width; strokes are not tied to a measure, so the part they were drawn on is kept),
  *           contentPayload {tool: 'pen' | 'highlighter', color?: '#RRGGBB', width?: px}
  *   MEMO:   contentPayload {text, color?: '#RRGGBB', size?: 0–4}
  *   SYMBOL: contentPayload {symbol}
@@ -24,6 +25,8 @@ export type Stroke = {
   color: string;
   /** Line width in px at fit width. */
   width: number;
+  /** The part it was drawn on; strokes saved before this was kept have none. */
+  scorePartId?: string;
 };
 
 /** How strokes saved before colors and sizes existed are drawn. */
@@ -47,6 +50,7 @@ export function readStroke(annotation: Annotation): Stroke | null {
       typeof p[1] === 'number',
   );
   const payload = annotation.contentPayload;
+  const part = annotation.sourcePosition.scorePartId;
   const tool = payload.tool === 'highlighter' ? 'highlighter' : 'pen';
   return {
     annotation,
@@ -55,7 +59,13 @@ export function readStroke(annotation: Annotation): Stroke | null {
     tool,
     color: isColor(payload.color) ? payload.color : STROKE_DEFAULTS[tool].color,
     width: isWidth(payload.width) ? payload.width : STROKE_DEFAULTS[tool].width,
+    scorePartId: typeof part === 'string' ? part : undefined,
   };
+}
+
+/** Strokes of one part. Old strokes without a part show on every part, as before. */
+export function onPart(stroke: Stroke, scorePartId: string): boolean {
+  return stroke.scorePartId === undefined || stroke.scorePartId === scorePartId;
 }
 
 export function strokeBody(
@@ -63,17 +73,24 @@ export function strokeBody(
   points: [number, number][],
   tool: StrokeTool,
   style: {color: string; width: number} = STROKE_DEFAULTS[tool],
+  scorePartId?: string,
 ): Schemas['SharedAnnotationAddition'] {
   return {
     measureId: null,
-    sourcePosition: {page, points},
+    sourcePosition: scorePartId ? {page, points, scorePartId} : {page, points},
     annotationType: 'STROKE',
     contentPayload: {tool, color: style.color, width: style.width},
   };
 }
 
 /** Text written on a measure, with its color and size (a TEXT_SCALES index). */
-export type Memo = {text: string; color: string; size: number};
+export type Memo = {
+  text: string;
+  color: string;
+  size: number;
+  /** Drawn faintly: shared notes while writing my own (내 메모). */
+  faded?: boolean;
+};
 
 const DEFAULT_MEMO_SIZE = 2;
 
