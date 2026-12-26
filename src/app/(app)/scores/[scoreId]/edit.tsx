@@ -20,7 +20,15 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {MemoInput} from '@/components/editor/memo-input';
-import {MemoLayer} from '@/components/score/memo-layer';
+import {MemoEditBox} from '@/components/editor/memo-edit-box';
+import {TextBoxDraw} from '@/components/editor/text-box-draw';
+import {MemoLayer, memoBoxOf} from '@/components/score/memo-layer';
+import {
+  MEMO_LINE,
+  MEMO_MIN_GAPS,
+  measureAt,
+  type MemoBox,
+} from '@/score/memo-box';
 import {
   NoteModeSwitch,
   type NoteMode,
@@ -98,6 +106,7 @@ import {
   addCustomColor,
   HIGHLIGHTER_WIDTHS,
   PEN_WIDTHS,
+  TEXT_SCALES,
   type PenSettings,
 } from '@/score/pen-style';
 import {
@@ -415,12 +424,18 @@ function Editor({
   // The editor holds shared notes only; 내 메모 is the other layer (no 필기 보기 menu here).
   const visibleNotes = editor.annotations;
   const pickTool = setTool;
-  // Where the text tool was tapped: an input opens there.
-  const [memoAt, setMemoAt] = useState<{
+  // The box a memo is being written in (tapped, or dragged with the text tool): an input
+  // opens below it. x, y is its top-left corner and h its line height, in page pixels.
+  const [memoAt, setMemoAt] = useState<
+    ({pageIndex: number; measureId: string} & MemoBox) | null
+  >(null);
+  // A memo double-tapped with the text tool, to move or resize. Its id follows it, since a
+  // moved memo is saved as a new copy.
+  const textDragging = useRef(false);
+  const lastTextDragAt = useRef(0);
+  const [selectedMemo, setSelectedMemo] = useState<{
     pageIndex: number;
-    measureId: string;
-    x: number;
-    y: number;
+    id: {current: string};
   } | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
   const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
@@ -564,6 +579,8 @@ function Editor({
   const pageWidth = fitWidth * zoom;
   const gap = (wideCanvas ? 7 : 5) * zoom;
   const padding = pagePadding(pageWidth);
+  const defaultMemoHeight = gap * TEXT_SCALES[2] * MEMO_LINE;
+  const minMemoHeight = gap * MEMO_MIN_GAPS;
   const spotsOf = (pageIndex: number) =>
     uncertainSpots(layout.pages[pageIndex] ?? [], {
       pageWidth,
@@ -700,6 +717,11 @@ function Editor({
   ) => {
     const measure = measureById.get(measureId);
     if (!measure) return;
+    // A tap beside a selected memo lets go of it.
+    if (selectedMemo) {
+      setSelectedMemo(null);
+      return;
+    }
     const where = `${measure.displayNumber}마디`;
     // The lift after a rub can also land as a tap; it must not erase more.
     if (tool === 'eraser' && clockNow() - lastRubAt.current < 400) return;
@@ -758,7 +780,75 @@ function Editor({
       return;
     }
     if (tool === 'text') {
-      setMemoAt({pageIndex, measureId, x: location.x, y: location.y});
+      // The lift at the end of a dragged box can also land as a tap; the box wins.
+      if (textDragging.current || clockNow() - lastTextDragAt.current < 400) {
+        return;
+      }
+      // A tap writes at the default size, the line centered on the tap.
+      const h = defaultMemoHeight;
+      setMemoAt({
+        pageIndex,
+        measureId,
+        x: location.x,
+        y: location.y - h / 2,
+        h,
+      });
+    }
+  };
+
+  /** A box dragged with the text tool: its height sets the letter size. */
+  const onTextBox = (
+    pageIndex: number,
+    rect: {x: number; y: number; width: number; height: number},
+  ) => {
+    textDragging.current = false;
+    lastTextDragAt.current = clockNow();
+    setSelectedMemo(null);
+    const measureId = measureAt(
+      layout.pages[pageIndex] ?? [],
+      {pageWidth, padding, gap, systemTops},
+      rect.x + rect.width / 2,
+      rect.y + rect.height / 2,
+    );
+    if (!measureId) return;
+    const h = Math.max(minMemoHeight, rect.height);
+    setMemoAt({pageIndex, measureId, x: rect.x, y: rect.y, h});
+  };
+
+  const notesOfMode = mine ? myNotes.notes : editor.annotations;
+  const annotationOf = (id: string | undefined) =>
+    id ? notesOfMode.find(a => a.annotationId === id) : undefined;
+  /** My own memos can be moved; in 내 메모 only my private ones. */
+  const canSelectMemo = (memo: Memo) => {
+    const annotation = annotationOf(memo.annotationId);
+    return Boolean(annotation && (mine || isMine(annotation)));
+  };
+  const memoBody = (
+    annotation: Schemas['Annotation'],
+    page: number,
+    box: MemoBox,
+  ) => ({
+    measureId: annotation.measureId,
+    annotationType: annotation.annotationType,
+    contentPayload: annotation.contentPayload,
+    sourcePosition: {
+      page,
+      x: box.x / pageWidth,
+      y: box.y / pageWidth,
+      h: box.h / pageWidth,
+    },
+  });
+  /** Saves a selected memo's new place or size, as one change. */
+  const changeSelectedMemo = (box: MemoBox) => {
+    if (!selectedMemo) return;
+    const annotation = annotationOf(selectedMemo.id.current);
+    if (!annotation) return;
+    const body = memoBody(annotation, selectedMemo.pageIndex, box);
+    if (mine) {
+      setSelectedMemo({...selectedMemo, id: myNotes.replace(annotation, body)});
+    } else {
+      const id = editor.replaceAnnotation('메모 옮기기', annotation, body);
+      setSelectedMemo({...selectedMemo, id: {current: id}});
     }
   };
 
@@ -886,12 +976,12 @@ function Editor({
         page: memoAt.pageIndex,
         x: memoAt.x / pageWidth,
         y: memoAt.y / pageWidth,
+        h: memoAt.h / pageWidth,
       },
       annotationType: 'MEMO' as const,
       contentPayload: {
         text,
         color: pens.settings.text.color,
-        size: pens.settings.text.size,
       },
     };
     // 내 메모 is saved at once; a shared note waits for 저장 with the other edits.
@@ -1066,44 +1156,54 @@ function Editor({
                           );
                         }}
                       >
-                        <PageEraser
-                          enabled={tool === 'eraser'}
+                        <TextBoxDraw
+                          enabled={tool === 'text' && !selectedMemo}
+                          onStart={() => {
+                            textDragging.current = true;
+                          }}
                           pencilOnly={pencilOnly}
                           onPencil={onPencil}
-                          onRub={(x, y) => rub(pageIndex, x, y)}
-                          onEnd={finishRub}
+                          onBox={rect => onTextBox(pageIndex, rect)}
                         >
-                          <ScorePage
-                            tempo={
-                              pageIndex === 0
-                                ? tempoText(editor.elements)
-                                : null
-                            }
-                            systems={systems}
-                            width={pageWidth}
-                            gap={gap}
-                            pageNumber={pageIndex + 1}
-                            marks={marks}
-                            noteMarks={uncertainMarks}
-                            selectedMeasureId={
-                              memoAt?.measureId ??
-                              correcting ??
-                              checkedNote?.measureId ??
-                              null
-                            }
-                            onMeasurePress={(measureId, location) =>
-                              onMeasurePress(pageIndex, measureId, location)
-                            }
-                            onSystemLayout={(firstMeasureId, top) => {
-                              smartPen.onSystemLayout(firstMeasureId, top);
-                              setSystemTops(prev =>
-                                prev[firstMeasureId] === top
-                                  ? prev
-                                  : {...prev, [firstMeasureId]: top},
-                              );
-                            }}
-                          />
-                        </PageEraser>
+                          <PageEraser
+                            enabled={tool === 'eraser'}
+                            pencilOnly={pencilOnly}
+                            onPencil={onPencil}
+                            onRub={(x, y) => rub(pageIndex, x, y)}
+                            onEnd={finishRub}
+                          >
+                            <ScorePage
+                              tempo={
+                                pageIndex === 0
+                                  ? tempoText(editor.elements)
+                                  : null
+                              }
+                              systems={systems}
+                              width={pageWidth}
+                              gap={gap}
+                              pageNumber={pageIndex + 1}
+                              marks={marks}
+                              noteMarks={uncertainMarks}
+                              selectedMeasureId={
+                                memoAt?.measureId ??
+                                correcting ??
+                                checkedNote?.measureId ??
+                                null
+                              }
+                              onMeasurePress={(measureId, location) =>
+                                onMeasurePress(pageIndex, measureId, location)
+                              }
+                              onSystemLayout={(firstMeasureId, top) => {
+                                smartPen.onSystemLayout(firstMeasureId, top);
+                                setSystemTops(prev =>
+                                  prev[firstMeasureId] === top
+                                    ? prev
+                                    : {...prev, [firstMeasureId]: top},
+                                );
+                              }}
+                            />
+                          </PageEraser>
+                        </TextBoxDraw>
                         {pageHeights[pageIndex] ? (
                           <View
                             style={[
@@ -1188,12 +1288,56 @@ function Editor({
                           )}
                           width={pageWidth}
                           gap={gap}
+                          // Double-tapping a memo with the text tool selects it.
+                          onSelect={
+                            tool === 'text'
+                              ? memo => {
+                                  setMemoAt(null);
+                                  setSelectedMemo({
+                                    pageIndex,
+                                    id: {current: memo.annotationId ?? ''},
+                                  });
+                                }
+                              : undefined
+                          }
+                          canSelect={canSelectMemo}
+                          hiddenId={selectedMemo?.id.current ?? null}
                         />
+                        {selectedMemo?.pageIndex === pageIndex
+                          ? (() => {
+                              const memo = placedMemos.find(
+                                m => m.annotationId === selectedMemo.id.current,
+                              );
+                              return memo ? (
+                                <MemoEditBox
+                                  text={memo.text}
+                                  color={memo.color}
+                                  box={memoBoxOf(memo, pageWidth, gap)}
+                                  minHeight={minMemoHeight}
+                                  onChange={changeSelectedMemo}
+                                />
+                              ) : null;
+                            })()
+                          : null}
+                        {memoAt?.pageIndex === pageIndex ? (
+                          <View
+                            pointerEvents="none"
+                            style={[
+                              styles.memoBoxPreview,
+                              {
+                                left: memoAt.x,
+                                top: memoAt.y,
+                                height: memoAt.h,
+                              },
+                            ]}
+                          />
+                        ) : null}
                         {memoAt?.pageIndex === pageIndex ? (
                           <MemoInput
                             key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
                             x={memoAt.x}
-                            y={memoAt.y}
+                            // The input opens just below the box.
+                            y={memoAt.y + memoAt.h - 10}
                             pageWidth={pageWidth}
                             onSubmit={addMemo}
                             onClose={() => setMemoAt(null)}
@@ -1630,6 +1774,15 @@ const styles = StyleSheet.create({
     borderColor: '#9A9AA0',
   },
   faded: {opacity: 0.35},
+  // Where a memo is about to be written: as tall as its letters will be.
+  memoBoxPreview: {
+    position: 'absolute',
+    width: 120,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: Colors.text,
+    borderRadius: 4,
+  },
   canvasContent: {
     padding: Spacing.xl,
     justifyContent: 'center',

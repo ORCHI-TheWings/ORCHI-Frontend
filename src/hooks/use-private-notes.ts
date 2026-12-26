@@ -182,6 +182,20 @@ export function usePrivateNotes({
   };
   const remove = (annotation: Annotation) => removeMany([annotation]);
 
+  /** Swaps a note for a changed copy (moved or resized): deleted and written again. */
+  const replace = (annotation: Annotation, body: Body) => {
+    const removed: Entry = {
+      id: {current: annotation.annotationId},
+      body: bodyOf(annotation),
+    };
+    const added: Entry = {id: {current: ''}, body};
+    erase(annotation);
+    write(body, added);
+    record({added: [added], removed: [removed]});
+    /** Follows the copy's id (temporary, then the server's), so a selection can too. */
+    return added.id;
+  };
+
   /** Takes back the notes a step wrote and writes again the ones it erased. */
   const apply = (step: Step, direction: 'undo' | 'redo') => {
     const [takeBack, putBack] =
@@ -238,6 +252,7 @@ export function usePrivateNotes({
     add,
     remove,
     removeMany,
+    replace,
     retry,
     undo,
     redo,

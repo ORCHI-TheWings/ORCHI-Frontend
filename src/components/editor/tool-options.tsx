@@ -2,7 +2,6 @@ import {useState, type ReactNode} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {Icon} from '@/components/ui/icon';
-import {AppText} from '@/components/ui/text';
 import {Colors, Radius, Spacing} from '@/constants/theme';
 import {
   BASE_COLORS,
@@ -33,11 +32,10 @@ export const colorName = (color: string) => COLOR_NAMES[color] ?? `색 ${color}`
 const SIZES = Array.from({length: SIZE_COUNT}, (_, i) => i);
 const DOTS = [4, 6, 8, 11, 15];
 const BARS = [4, 6, 8, 11, 14];
-const LETTERS = [12, 14, 17, 21, 26];
 
 /**
- * Size and color of the pen, highlighter or text tool: five sizes as dots, bars or "가"
- * (no numbers), the default colors, colors added before, and "+" for another color.
+ * Size and color of the pen or highlighter (five sizes as dots or bars, no numbers), or the
+ * color of the text tool: the default colors, colors added before, and "+" for another color.
  */
 export function ToolOptions({
   kind,
@@ -63,59 +61,53 @@ export function ToolOptions({
 
   return (
     <View style={styles.panel}>
-      <View style={styles.row} accessibilityRole="radiogroup">
-        {SIZES.map(size => {
-          const selected = style.size === size;
-          return (
-            <Pressable
-              key={size}
-              accessibilityRole="radio"
-              accessibilityLabel={`굵기 ${size + 1}단계`}
-              accessibilityState={{selected}}
-              onPress={() => onChange({...style, size})}
-              style={({pressed}) => [
-                styles.cell,
-                selected && styles.cellOn,
-                pressed && styles.pressed,
-              ]}
-            >
-              {kind === 'text' ? (
-                <AppText
-                  style={{
-                    fontSize: LETTERS[size],
-                    lineHeight: LETTERS[size] + 4,
-                    color: style.color,
-                    fontWeight: '600',
-                  }}
-                >
-                  가
-                </AppText>
-              ) : kind === 'highlighter' ? (
-                <View
-                  style={[
-                    styles.bar,
-                    {
-                      height: BARS[size],
-                      backgroundColor: style.color,
-                      opacity: HIGHLIGHTER_OPACITY + 0.25,
-                    },
+      {/* Text is sized by the box it is written in, so it has colors only. */}
+      {kind === 'text' ? null : (
+        <>
+          <View style={styles.row} accessibilityRole="radiogroup">
+            {SIZES.map(size => {
+              const selected = style.size === size;
+              return (
+                <Pressable
+                  key={size}
+                  accessibilityRole="radio"
+                  accessibilityLabel={`굵기 ${size + 1}단계`}
+                  accessibilityState={{selected}}
+                  onPress={() => onChange({...style, size})}
+                  style={({pressed}) => [
+                    styles.cell,
+                    selected && styles.cellOn,
+                    pressed && styles.pressed,
                   ]}
-                />
-              ) : (
-                <View
-                  style={{
-                    width: DOTS[size],
-                    height: DOTS[size],
-                    borderRadius: DOTS[size] / 2,
-                    backgroundColor: style.color,
-                  }}
-                />
-              )}
-            </Pressable>
-          );
-        })}
-      </View>
-      <View style={styles.divider} />
+                >
+                  {kind === 'highlighter' ? (
+                    <View
+                      style={[
+                        styles.bar,
+                        {
+                          height: BARS[size],
+                          backgroundColor: style.color,
+                          opacity: HIGHLIGHTER_OPACITY + 0.25,
+                        },
+                      ]}
+                    />
+                  ) : (
+                    <View
+                      style={{
+                        width: DOTS[size],
+                        height: DOTS[size],
+                        borderRadius: DOTS[size] / 2,
+                        backgroundColor: style.color,
+                      }}
+                    />
+                  )}
+                </Pressable>
+              );
+            })}
+          </View>
+          <View style={styles.divider} />
+        </>
+      )}
       <View style={styles.row} accessibilityRole="radiogroup">
         {colors.map(color => (
           <Swatch
