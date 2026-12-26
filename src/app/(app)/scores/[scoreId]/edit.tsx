@@ -23,6 +23,7 @@ import {MemoInput} from '@/components/editor/memo-input';
 import {MemoEditBox} from '@/components/editor/memo-edit-box';
 import {TextBoxDraw} from '@/components/editor/text-box-draw';
 import {MemoLayer, memoBoxOf} from '@/components/score/memo-layer';
+import {ScoreSubBar} from '@/components/score/score-sub-bar';
 import {
   MEMO_LINE,
   MEMO_MIN_GAPS,
@@ -1042,17 +1043,6 @@ function Editor({
         <AppText style={styles.title} numberOfLines={1}>
           {score.title}
         </AppText>
-        <Select
-          accessibilityLabel={`파트: ${partName}, 바꾸기`}
-          buttonLabel={`${partName} ▾`}
-          buttonSize="sm"
-          options={parts.map(p => ({
-            value: p.scorePartId,
-            label: p.partName,
-          }))}
-          value={partId}
-          onChange={onPartChange}
-        />
         {/* Decision #2: no version numbers. */}
         {firstVersion ? <Chip label="첫 저장 전" /> : null}
         <View style={styles.flex} />
@@ -1097,6 +1087,19 @@ function Editor({
           )}
         </View>
       </View>
+      <ScoreSubBar>
+        <Select
+          accessibilityLabel={`파트: ${partName}, 바꾸기`}
+          buttonLabel={`${partName} ▾`}
+          buttonSize="sm"
+          options={parts.map(p => ({
+            value: p.scorePartId,
+            label: p.partName,
+          }))}
+          value={partId}
+          onChange={onPartChange}
+        />
+      </ScoreSubBar>
 
       <View
         style={[styles.canvas, mine && styles.canvasMine]}

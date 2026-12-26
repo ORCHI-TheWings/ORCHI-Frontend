@@ -14,6 +14,7 @@ import {useCurrentUser} from '@/auth/session';
 import {OriginalPages} from '@/components/score/original-pages';
 import {NoteFilterMenu} from '@/components/score/note-filter';
 import {ScorePager} from '@/components/score/score-pager';
+import {ScoreSubBar} from '@/components/score/score-sub-bar';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
 import {PartTabs, Select} from '@/components/ui/controls';
@@ -237,7 +238,6 @@ function Viewer({
 
   return (
     <View style={styles.root}>
-      {/* One row, laid out like the editor's: back · title · part ▾ · … · actions. */}
       <View style={styles.header}>
         <Pressable
           accessibilityRole="button"
@@ -252,6 +252,25 @@ function Viewer({
         <AppText style={styles.title} numberOfLines={1}>
           {score.title}
         </AppText>
+        <View style={styles.flex} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="PDF로 내보내기"
+          onPress={() => setPdfOpen(true)}
+          style={({pressed}) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <Icon name="export" />
+        </Pressable>
+        {/* Practice starts from the 연습 tab, not from the viewer. */}
+        {canEdit ? (
+          <Button
+            label="편집"
+            onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+          />
+        ) : null}
+      </View>
+      {/* Same fixed row as the editor's: part ▾ stays put whatever the title's length. */}
+      <ScoreSubBar>
         {mode === 'score' ? (
           <Select
             accessibilityLabel={`파트: ${partName}, 바꾸기`}
@@ -291,22 +310,7 @@ function Viewer({
             {files.length > 1 ? `${files.length}쪽` : '1개'}
           </AppText>
         )}
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="PDF로 내보내기"
-          onPress={() => setPdfOpen(true)}
-          style={({pressed}) => [styles.iconButton, pressed && styles.pressed]}
-        >
-          <Icon name="export" />
-        </Pressable>
-        {/* Practice starts from the 연습 tab, not from the viewer. */}
-        {canEdit ? (
-          <Button
-            label="편집"
-            onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
-          />
-        ) : null}
-      </View>
+      </ScoreSubBar>
 
       <View
         style={styles.canvas}
@@ -357,7 +361,6 @@ const styles = StyleSheet.create({
   // Same as the editor's header.
   header: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
     minHeight: 60,
