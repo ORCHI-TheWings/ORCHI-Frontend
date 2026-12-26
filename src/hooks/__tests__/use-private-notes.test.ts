@@ -106,3 +106,44 @@ it('brings an erased note back when the delete fails', async () => {
   await waitFor(() => expect(result.current.status).toBe('failed'));
   expect(result.current.notes).toEqual([note]);
 });
+
+it('undo deletes a saved note on the server and redo writes it again', async () => {
+  create.mockResolvedValueOnce(saved('a1')).mockResolvedValueOnce(saved('a2'));
+  remove.mockResolvedValue(undefined as never);
+  const {result} = await setup();
+
+  await act(async () => result.current.add(body));
+  await waitFor(() => expect(result.current.notes[0].annotationId).toBe('a1'));
+  expect(result.current.canUndo).toBe(true);
+
+  await act(async () => result.current.undo());
+  expect(result.current.notes).toHaveLength(0);
+  expect(remove).toHaveBeenCalledWith('a1');
+  expect(result.current.canRedo).toBe(true);
+
+  await act(async () => result.current.redo());
+  await waitFor(() => expect(result.current.notes[0]?.annotationId).toBe('a2'));
+  expect(create).toHaveBeenCalledTimes(2);
+
+  // Undo again follows the new id.
+  await act(async () => result.current.undo());
+  expect(remove).toHaveBeenLastCalledWith('a2');
+});
+
+it('undoing an erase writes the erased notes back in one step', async () => {
+  create.mockResolvedValue(saved('b9'));
+  remove.mockResolvedValue(undefined as never);
+  const {result} = await renderHook(() =>
+    usePrivateNotes({
+      versionId: 'v1',
+      userId: 'me',
+      initial: [saved('x1'), saved('x2')],
+    }),
+  );
+
+  await act(async () => result.current.removeMany(result.current.notes));
+  expect(result.current.notes).toHaveLength(0);
+  await act(async () => result.current.undo());
+  expect(result.current.notes).toHaveLength(2);
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+});

@@ -29,6 +29,7 @@ import {
 import {RecognitionCheckBar} from '@/components/editor/recognition-check-bar';
 import {SaveDialog} from '@/components/editor/save-dialog';
 import {
+  PencilOnlyBadge,
   PencilOnlyToast,
   PencilOnlyToggle,
 } from '@/components/editor/pencil-only-toggle';
@@ -654,8 +655,11 @@ function Editor({
     canvasHeight,
     Spacing.xl + inset.top,
   );
-  // Pencil only (note apps): fingers keep scrolling while a pen is picked.
-  const pencilOnly = pens.settings.pencilOnly === true;
+  // Pencil only (note apps): fingers keep scrolling while a pen is picked. A web browser
+  // cannot tell a pencil from a mouse well enough, so there the setting does nothing and its
+  // switch is not shown (a mouse that could not draw would look broken).
+  const pencilCapable = Platform.OS !== 'web';
+  const pencilOnly = pencilCapable && pens.settings.pencilOnly === true;
   const [pencilToast, setPencilToast] = useState(false);
   const hidePencilToast = () => setPencilToast(false);
   const onPencil = () => {
@@ -697,9 +701,7 @@ function Editor({
     lastRubAt.current = clockNow();
     setRubbedIds(new Set());
     if (mine) {
-      myNotes.notes
-        .filter(a => ids.has(a.annotationId))
-        .forEach(myNotes.remove);
+      myNotes.removeMany(myNotes.notes.filter(a => ids.has(a.annotationId)));
       return;
     }
     const annotations = editor.annotations.filter(a => ids.has(a.annotationId));
@@ -924,6 +926,16 @@ function Editor({
             : pens.settings[panel]
         }
         customColors={pens.settings.customColors}
+        footer={
+          panel === 'text' || !pencilCapable ? null : (
+            <PencilOnlyToggle
+              on={pencilOnly}
+              onToggle={() =>
+                pens.update(prev => ({...prev, pencilOnly: !pencilOnly}))
+              }
+            />
+          )
+        }
         onAddColor={color =>
           pens.update(prev => ({
             ...prev,
@@ -1048,14 +1060,14 @@ function Editor({
         <IconButton
           name="undo"
           label="되돌리기"
-          onPress={editor.undo}
-          disabled={mine || !editor.canUndo}
+          onPress={mine ? myNotes.undo : editor.undo}
+          disabled={mine ? !myNotes.canUndo : !editor.canUndo}
         />
         <IconButton
           name="redo"
           label="다시 실행"
-          onPress={editor.redo}
-          disabled={mine || !editor.canRedo}
+          onPress={mine ? myNotes.redo : editor.redo}
+          disabled={mine ? !myNotes.canRedo : !editor.canRedo}
         />
         {firstVersion && !mine ? (
           <Button
@@ -1299,12 +1311,17 @@ function Editor({
           onSelect={onDockSelect}
           panel={dockPanel}
           extra={
-            <PencilOnlyToggle
-              on={pencilOnly}
-              onToggle={() =>
-                pens.update(prev => ({...prev, pencilOnly: !pencilOnly}))
-              }
-            />
+            // While it is on, the bar says so; tapping opens the pen options with its switch.
+            pencilOnly ? (
+              <PencilOnlyBadge
+                onPress={() => {
+                  const slot =
+                    isPenSlot(tool) || tool === 'highlighter' ? tool : 'pen0';
+                  if (slot !== tool) pickTool(slot);
+                  setPanel(slot);
+                }}
+              />
+            ) : null
           }
         />
         {pencilToast ? (
@@ -1554,7 +1571,7 @@ function SaveButton({count, onPress}: {count: number; onPress: () => void}) {
   );
 }
 
-/** 내 메모 saves as you write: ● 저장됨 · 저장 중 · could not save, with 다시 저장. */
+/** 내 메모 saves as you write: ✓ 저장됨 · 저장 중 · could not save, with 다시 저장. */
 function MyNotesStatus({notes}: {notes: ReturnType<typeof usePrivateNotes>}) {
   if (notes.status === 'failed') {
     return (
@@ -1569,8 +1586,12 @@ function MyNotesStatus({notes}: {notes: ReturnType<typeof usePrivateNotes>}) {
   const saving = notes.status === 'saving';
   return (
     <View style={styles.myStatus} accessibilityLiveRegion="polite">
-      <View style={[styles.savedDot, saving && styles.savingDot]} />
-      <AppText variant="caption">{saving ? '저장 중…' : '저장됨'}</AppText>
+      {saving ? null : (
+        <Icon name="check" size={14} color={Colors.textSecondary} />
+      )}
+      <AppText variant="caption" style={styles.myStatusText}>
+        {saving ? '저장 중…' : '저장됨'}
+      </AppText>
     </View>
   );
 }
@@ -1670,8 +1691,7 @@ const styles = StyleSheet.create({
   },
   // Same width for 저장 and 저장됨, so switching 내 메모 moves nothing beside it.
   saveSlot: {minWidth: 92, alignItems: 'flex-end', flexShrink: 1},
-  savedDot: {width: 8, height: 8, borderRadius: 4, backgroundColor: '#1E9E55'},
-  savingDot: {backgroundColor: Colors.textFaint},
+  myStatusText: {color: Colors.textSecondary},
   saveButton: {
     height: 40,
     paddingHorizontal: 14,

@@ -1,4 +1,4 @@
-import {useCallback, useRef, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
@@ -11,6 +11,21 @@ type Body = Omit<Schemas['AnnotationCreateRequest'], 'visibility'>;
 type Failed =
   | {kind: 'add'; tempId: string; body: Body}
   | {kind: 'remove'; annotation: Annotation};
+
+/**
+ * One note in the undo history. Its id changes when a save comes back (temporary id → server
+ * id) and when undo or redo writes it again, so it is kept in a box that follows it.
+ */
+type Entry = {id: {current: string}; body: Body};
+/** One undo step: notes written and erased together (a rub erases several at once). */
+type Step = {added: Entry[]; removed: Entry[]};
+
+const bodyOf = (a: Annotation): Body => ({
+  measureId: a.measureId,
+  sourcePosition: a.sourcePosition,
+  annotationType: a.annotationType,
+  contentPayload: a.contentPayload,
+});
 
 export type PrivateNotesStatus = 'saved' | 'saving' | 'failed';
 
@@ -27,7 +42,8 @@ const describe = (error: unknown) =>
 /**
  * My private notes on the active version (내 메모, api-spec §5.13 E-15). Unlike shared notes
  * they are not part of 저장: each one is saved as soon as it is drawn or erased. A note shows
- * at once and stays if its save fails, so 다시 저장 can try again.
+ * at once and stays if its save fails, so 다시 저장 can try again. Undo and redo work too:
+ * undoing a note deletes it on the server, redoing writes it again.
  */
 export function usePrivateNotes({
   versionId,
@@ -45,9 +61,16 @@ export function usePrivateNotes({
   const nextId = useRef(0);
   // Notes erased while their save was still running: deleted once the save comes back.
   const erasedWhileSaving = useRef(new Set<string>());
+  const [undoSteps, setUndoSteps] = useState<Step[]>([]);
+  const [redoSteps, setRedoSteps] = useState<Step[]>([]);
+  // The notes as last rendered, for undo and redo (called from event handlers).
+  const notesRef = useRef(notes);
+  useEffect(() => {
+    notesRef.current = notes;
+  });
 
   const runAdd = useCallback(
-    async (tempId: string, body: Body) => {
+    async (tempId: string, body: Body, entry?: Entry) => {
       setPending(n => n + 1);
       try {
         const saved = await createAnnotation(versionId, {
@@ -57,6 +80,9 @@ export function usePrivateNotes({
         if (erasedWhileSaving.current.delete(tempId)) {
           await deleteAnnotation(saved.annotationId).catch(() => {});
           return;
+        }
+        if (entry && entry.id.current === tempId) {
+          entry.id.current = saved.annotationId;
         }
         setNotes(list =>
           list.map(a => (a.annotationId === tempId ? saved : a)),
@@ -86,10 +112,12 @@ export function usePrivateNotes({
     }
   }, []);
 
-  const add = useCallback(
-    (body: Body) => {
+  /** Shows a note and saves it; `entry` follows its id for undo. */
+  const write = useCallback(
+    (body: Body, entry?: Entry) => {
       nextId.current += 1;
       const tempId = `${LOCAL}${nextId.current}`;
+      if (entry) entry.id.current = tempId;
       setNotes(list => [
         ...list,
         {
@@ -102,12 +130,12 @@ export function usePrivateNotes({
           detached: false,
         },
       ]);
-      void runAdd(tempId, body);
+      void runAdd(tempId, body, entry);
     },
     [runAdd, userId, versionId],
   );
 
-  const remove = useCallback(
+  const erase = useCallback(
     (annotation: Annotation) => {
       setNotes(list =>
         list.filter(a => a.annotationId !== annotation.annotationId),
@@ -131,6 +159,60 @@ export function usePrivateNotes({
     [failed, runRemove],
   );
 
+  const record = (step: Step) => {
+    setUndoSteps(list => [...list, step]);
+    setRedoSteps([]);
+  };
+
+  const add = (body: Body) => {
+    const entry: Entry = {id: {current: ''}, body};
+    write(body, entry);
+    record({added: [entry], removed: []});
+  };
+
+  /** Erases notes as one undo step. */
+  const removeMany = (annotations: Annotation[]) => {
+    if (annotations.length === 0) return;
+    const removed = annotations.map(a => ({
+      id: {current: a.annotationId},
+      body: bodyOf(a),
+    }));
+    annotations.forEach(erase);
+    record({added: [], removed});
+  };
+  const remove = (annotation: Annotation) => removeMany([annotation]);
+
+  /** Takes back the notes a step wrote and writes again the ones it erased. */
+  const apply = (step: Step, direction: 'undo' | 'redo') => {
+    const [takeBack, putBack] =
+      direction === 'undo'
+        ? [step.added, step.removed]
+        : [step.removed, step.added];
+    for (const entry of takeBack) {
+      const note = notesRef.current.find(
+        a => a.annotationId === entry.id.current,
+      );
+      if (note) erase(note);
+    }
+    for (const entry of putBack) write(entry.body, entry);
+  };
+
+  const undo = () => {
+    const step = undoSteps.at(-1);
+    if (!step) return;
+    apply(step, 'undo');
+    setUndoSteps(list => list.slice(0, -1));
+    setRedoSteps(list => [...list, step]);
+  };
+
+  const redo = () => {
+    const step = redoSteps.at(-1);
+    if (!step) return;
+    apply(step, 'redo');
+    setRedoSteps(list => list.slice(0, -1));
+    setUndoSteps(list => [...list, step]);
+  };
+
   const retry = useCallback(() => {
     const again = failed;
     setFailed([]);
@@ -149,5 +231,17 @@ export function usePrivateNotes({
   const status: PrivateNotesStatus =
     pending > 0 ? 'saving' : failed.length > 0 ? 'failed' : 'saved';
 
-  return {notes, status, error, add, remove, retry};
+  return {
+    notes,
+    status,
+    error,
+    add,
+    remove,
+    removeMany,
+    retry,
+    undo,
+    redo,
+    canUndo: undoSteps.length > 0,
+    canRedo: redoSteps.length > 0,
+  };
 }

@@ -1,14 +1,16 @@
 import {useEffect, useRef} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
+import {Icon} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Colors} from '@/constants/theme';
 
 const TOAST_MS = 5000;
 
 /**
- * 펜슬로만: only the Apple Pencil draws, fingers scroll. A switch at the end of the tool
- * bar; it turns on by itself when a pencil is first used, and this turns it off or on.
+ * 펜슬로만: only the Apple Pencil draws, fingers scroll. A labeled switch in the pen and
+ * highlighter options (it is set once, not every stroke, so it stays off the tool bar); it
+ * turns on by itself when a pencil is first used, and this turns it off or on.
  */
 export function PencilOnlyToggle({
   on,
@@ -27,9 +29,25 @@ export function PencilOnlyToggle({
       hitSlop={6}
       style={({pressed}) => [styles.wrap, pressed && styles.pressed]}
     >
+      <AppText style={styles.label}>펜슬로만 그리기</AppText>
       <View style={[styles.track, on && styles.trackOn]}>
         <View style={[styles.knob, on && styles.knobOn]} />
       </View>
+    </Pressable>
+  );
+}
+
+/** On the tool bar while 펜슬로만 is on, so a finger that only scrolls is explained. */
+export function PencilOnlyBadge({onPress}: {onPress: () => void}) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel="펜슬로만 그리기 켜짐, 눌러서 설정 열기"
+      onPress={onPress}
+      style={({pressed}) => [styles.badge, pressed && styles.pressed]}
+    >
+      <Icon name="pen" size={14} color={Colors.textSecondary} />
+      <AppText style={styles.badgeText}>펜슬로만</AppText>
     </Pressable>
   );
 }
@@ -76,13 +94,25 @@ export function PencilOnlyToast({
 
 const styles = StyleSheet.create({
   wrap: {
-    minWidth: 60,
-    minHeight: 48,
-    paddingHorizontal: 6,
+    minHeight: 44,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
   },
+  label: {fontSize: 14, fontWeight: '600', color: Colors.text},
   pressed: {opacity: 0.7},
+  badge: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    marginLeft: 4,
+    borderRadius: 10,
+    backgroundColor: Colors.sidebar,
+  },
+  badgeText: {fontSize: 12, fontWeight: '700', color: Colors.textSecondary},
   track: {
     width: 46,
     height: 28,
