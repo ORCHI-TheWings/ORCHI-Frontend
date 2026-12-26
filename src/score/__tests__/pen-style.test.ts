@@ -1,5 +1,5 @@
 import type {Schemas} from '@/api/client';
-import {readMemo, readStroke, strokeBody} from '@/score/annotations';
+import {onPart, readMemo, readStroke, strokeBody} from '@/score/annotations';
 import {
   addCustomColor,
   DEFAULT_PEN_SETTINGS,
@@ -82,5 +82,20 @@ describe('stroke and memo payloads', () => {
       color: INK,
       size: 2,
     });
+  });
+});
+
+describe('strokes by part', () => {
+  it('keeps the part a stroke was drawn on; old strokes show everywhere', () => {
+    const body = strokeBody(0, [[0, 0]], 'pen', undefined, 'p1');
+    const stroke = readStroke(
+      annotation('STROKE', body.contentPayload, body.sourcePosition),
+    );
+    expect(stroke && onPart(stroke, 'p1')).toBe(true);
+    expect(stroke && onPart(stroke, 'p2')).toBe(false);
+    const old = readStroke(
+      annotation('STROKE', {tool: 'pen'}, {page: 0, points: [[0, 0]]}),
+    );
+    expect(old && onPart(old, 'p2')).toBe(true);
   });
 });
