@@ -4,6 +4,7 @@ import {AppState} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {ApiError} from '@/api/errors';
+import {listVersions} from '@/data/scores';
 import {
   createFirstVersion,
   createScore,
@@ -129,7 +130,23 @@ export function useScoreUpload() {
 
       update({step: 'files', filesDone: 0});
       if (!p.versionId) {
-        p.versionId = (await createFirstVersion(scoreId)).versionId;
+        try {
+          p.versionId = (await createFirstVersion(scoreId)).versionId;
+        } catch (error) {
+          // A retry after a lost response: the first request opened the draft. The score was
+          // made just now, so that draft is the only one open.
+          if (
+            !(error instanceof ApiError) ||
+            error.code !== 'DRAFT_ALREADY_OPEN'
+          ) {
+            throw error;
+          }
+          const draft = (await listVersions(scoreId)).find(
+            v => v.versionStatus === 'DRAFT',
+          );
+          if (!draft) throw error;
+          p.versionId = draft.versionId;
+        }
       }
       const versionId = p.versionId;
       if (!p.registered) {

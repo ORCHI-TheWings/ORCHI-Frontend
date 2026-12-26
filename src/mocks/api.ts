@@ -751,6 +751,17 @@ export function createScorePart(
 export function createFirstVersion(
   scoreId: string,
 ): Promise<S['ScoreVersion']> {
+  if (
+    mockVersions.some(v => v.scoreId === scoreId && v.versionStatus === 'DRAFT')
+  ) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'DRAFT_ALREADY_OPEN',
+      }),
+    );
+  }
   const version: S['ScoreVersion'] = {
     versionId: `mock-version-${scoreId.replace(/^mock-score-/, '')}-1`,
     scoreId,
