@@ -44,7 +44,10 @@ export function useInkGesture({
     },
     onTouchesDown: event => {
       if (!pencilOnly) return;
-      const pencil = event.pointerType === PointerType.STYLUS;
+      // A mouse or trackpad (iPad with a keyboard case) draws too: it never scrolls by drag.
+      const pencil =
+        event.pointerType === PointerType.STYLUS ||
+        event.pointerType === PointerType.MOUSE;
       if (!pencil) {
         GestureStateManager.fail(event.handlerTag);
         return;

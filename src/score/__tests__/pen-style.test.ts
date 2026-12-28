@@ -83,6 +83,14 @@ describe('stroke and memo payloads', () => {
       size: 2,
     });
   });
+
+  it('keeps where a memo was tapped; older memos have no place', () => {
+    const memo = readMemo(
+      annotation('MEMO', {text: '숨'}, {page: 1, x: 0.25, y: 0.5}),
+    );
+    expect(memo?.at).toEqual({page: 1, x: 0.25, y: 0.5});
+    expect(readMemo(annotation('MEMO', {text: '숨'}))?.at).toBeUndefined();
+  });
 });
 
 describe('strokes by part', () => {

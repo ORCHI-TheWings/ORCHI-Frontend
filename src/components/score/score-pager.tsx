@@ -18,6 +18,7 @@ import {
 
 import type {Schemas} from '@/api/client';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
+import {MemoLayer} from '@/components/score/memo-layer';
 import {usePageSwipe} from '@/components/score/page-pager';
 import {layoutScore, ScorePage, tempoText} from '@/components/score/score-page';
 import {systemHeight} from '@/components/score/staff-system';
@@ -28,7 +29,7 @@ import {
   Spacing,
   WIDE_LAYOUT_MIN_WIDTH,
 } from '@/constants/theme';
-import type {Stroke} from '@/score/annotations';
+import type {Memo, Stroke} from '@/score/annotations';
 
 /** Pinch zoom range: the whole page up to 4×. */
 const ZOOM_MAX = 4;
@@ -60,6 +61,7 @@ export function ScorePager({
   noteMarks,
   badges,
   strokes,
+  memos,
 }: {
   measures: Schemas['Measure'][];
   elements: Schemas['MusicElement'][];
@@ -67,6 +69,8 @@ export function ScorePager({
   noteMarks?: PageProps['noteMarks'];
   badges?: PageProps['badges'];
   strokes?: Stroke[];
+  /** Memos written where the page was tapped. */
+  memos?: Memo[];
 }) {
   const [area, setArea] = useState({width: 0, height: 0});
   const [requestedPage, setPage] = useState(0);
@@ -198,6 +202,13 @@ export function ScorePager({
               strokes={strokes.filter(s => s.page === page)}
               drawTool={null}
               onStrokeEnd={() => {}}
+            />
+          ) : null}
+          {memos ? (
+            <MemoLayer
+              memos={memos.filter(m => m.at?.page === page)}
+              width={pageWidth}
+              gap={baseGap * zoom}
             />
           ) : null}
         </Animated.View>

@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useState, type ReactNode} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import {Icon} from '@/components/ui/icon';
@@ -45,12 +45,15 @@ export function ToolOptions({
   customColors,
   onChange,
   onAddColor,
+  footer,
 }: {
   kind: OptionsKind;
   style: InkStyle;
   customColors: string[];
   onChange: (style: InkStyle) => void;
   onAddColor: (color: string) => void;
+  /** Below the colors, set apart by a line (the 펜슬로만 switch). */
+  footer?: ReactNode;
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const base: readonly string[] =
@@ -152,6 +155,7 @@ export function ToolOptions({
           ))}
         </View>
       ) : null}
+      {footer ? <View style={styles.footer}>{footer}</View> : null}
     </View>
   );
 }
@@ -191,6 +195,11 @@ function Swatch({
 }
 
 const styles = StyleSheet.create({
+  footer: {
+    borderTopWidth: 1,
+    borderTopColor: Colors.line,
+    paddingTop: Spacing.xs,
+  },
   panel: {
     padding: Spacing.sm,
     gap: Spacing.xs,
