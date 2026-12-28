@@ -38,15 +38,14 @@ async function setup(saves = true) {
     setExcluded: jest.fn(async () => saves),
     removeMany: jest.fn(async () => saves),
     addAnnotations: jest.fn(async () => saves),
+    elements: [],
   };
   const onHandwritingSaved = jest.fn();
   const hook = await renderHook(() =>
     useSmartPen({
       editor: editor as unknown as EditBuffer,
-      pages: [[]],
+      sheetOf: () => ({at: {fileOrder: 0, page: 0}, width: 600, rows: []}),
       symbols: {},
-      pageWidth: 600,
-      gap: 7,
       scorePartId: 'p1',
       onHandwritingSaved,
     }),

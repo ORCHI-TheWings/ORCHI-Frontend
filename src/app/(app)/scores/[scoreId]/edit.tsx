@@ -23,13 +23,18 @@ import {MemoInput} from '@/components/editor/memo-input';
 import {MemoEditBox} from '@/components/editor/memo-edit-box';
 import {TextBoxDraw} from '@/components/editor/text-box-draw';
 import {MemoLayer, memoBoxOf} from '@/components/score/memo-layer';
-import {ScoreSubBar} from '@/components/score/score-sub-bar';
 import {
-  MEMO_LINE,
-  MEMO_MIN_GAPS,
-  measureAt,
-  type MemoBox,
-} from '@/score/memo-box';
+  OriginalMarks,
+  type UncertainRing,
+} from '@/components/score/original-marks';
+import {
+  DEFAULT_SHEET_ASPECT,
+  OriginalSheet,
+  type SheetSize,
+} from '@/components/score/original-sheet';
+import {ScoreSubBar} from '@/components/score/score-sub-bar';
+import {SystemPressArea} from '@/components/score/staff-system';
+import {MEMO_LINE, MEMO_MIN_GAPS, type MemoBox} from '@/score/memo-box';
 import {
   NoteModeSwitch,
   type NoteMode,
@@ -60,25 +65,19 @@ import {
   ScrollPageBadge,
   useScrollPage,
 } from '@/components/score/scroll-page-badge';
-import {
-  layoutScore,
-  pagePadding,
-  ScorePage,
-  tempoText,
-} from '@/components/score/score-page';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {Chip, ErrorText, Select} from '@/components/ui/controls';
 import {Icon, type IconName} from '@/components/ui/icon';
-import {Dialog, ErrorView, LoadingView} from '@/components/ui/layout';
+import {
+  Dialog,
+  EmptyView,
+  ErrorView,
+  LoadingView,
+} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
-import {
-  Colors,
-  Radius,
-  Spacing,
-  WIDE_LAYOUT_MIN_WIDTH,
-} from '@/constants/theme';
+import {Colors, Radius, Spacing} from '@/constants/theme';
 import {
   discardDraft,
   findEditableVersion,
@@ -86,7 +85,12 @@ import {
   listAnnotations,
   scoreGroupOf,
 } from '@/data/editor';
-import {getScore, listScoreParts, loadPartNotation} from '@/data/scores';
+import {
+  getScore,
+  listScoreFiles,
+  listScoreParts,
+  loadPartNotation,
+} from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
 import {useEditDraft} from '@/hooks/use-edit-draft';
@@ -97,6 +101,7 @@ import {formatDateTime} from '@/lib/format';
 import {
   type Memo,
   onPart,
+  onSheet,
   readMemo,
   readStroke,
   readSymbol,
@@ -112,15 +117,19 @@ import {
   type PenSettings,
 } from '@/score/pen-style';
 import {
-  uncertainInPlayOrder,
-  uncertainSpots,
-  type UncertainSpot,
-} from '@/score/uncertain-notes';
+  boxAt,
+  elementBox,
+  rowLayout,
+  screenBoxes,
+  staffRows,
+  type RowLayout,
+} from '@/score/original-geometry';
+import {measureBoxes, measureRanges, sheetsOfPart} from '@/score/sheets';
+import type {UncertainSpot} from '@/score/uncertain-notes';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
 import {SmartPenBar} from '@/components/editor/smart-pen-bar';
 import {SmartPenLayer} from '@/components/editor/smart-pen-layer';
-import type {NoteMark} from '@/components/score/staff-system';
 import {useSmartPen} from '@/hooks/use-smart-pen';
 
 type PenSlot = 'pen0' | 'pen1' | 'pen2';
@@ -153,16 +162,34 @@ let lastPickedTool: Tool = 'pen0';
 /** Called only from event handlers. */
 const clockNow = () => Date.now();
 
+/**
+ * Strokes of a part on the originals. Strokes drawn on the app's own redrawn pages (no file)
+ * have no place on them and are not shown.
+ */
+function partStrokes(
+  annotations: Schemas['Annotation'][],
+  partId: string,
+): Stroke[] {
+  return annotations
+    .map(readStroke)
+    .filter(
+      (s): s is Stroke =>
+        s !== null && s.fileOrder !== undefined && onPart(s, partId),
+    );
+}
+
 async function loadEditor(scoreId: string) {
   const [score, parts, version] = await Promise.all([
     getScore(scoreId),
     listScoreParts(scoreId),
     findEditableVersion(scoreId),
   ]);
-  const [group, memberCount, annotations] = await Promise.all([
+  const [group, memberCount, annotations, files] = await Promise.all([
     scoreGroupOf(score.groupId),
     groupMemberCount(score.groupId).catch(() => null),
     listAnnotations(version.versionId),
+    // The uploaded pages everything is drawn on.
+    listScoreFiles(version.versionId),
   ]);
   return {
     score,
@@ -170,6 +197,7 @@ async function loadEditor(scoreId: string) {
     version,
     group,
     memberCount,
+    files,
     // Shared notes are edited and saved with save-edits; private notes (내 메모) are the
     // user's own and saved one by one (api-spec §5.13).
     annotations: annotations.filter(a => a.visibility === 'SHARED'),
@@ -380,6 +408,7 @@ function Editor({
   version,
   group,
   memberCount,
+  files,
   buffer,
   partId,
   onPartChange,
@@ -443,7 +472,6 @@ function Editor({
     id: {current: string};
   } | null>(null);
   const [canvasWidth, setCanvasWidth] = useState(0);
-  const [pageHeights, setPageHeights] = useState<Record<number, number>>({});
   const [saveOpen, setSaveOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   // The uploaded first version, never saved yet (api-spec §5.8): only it can be thrown away.
@@ -465,41 +493,35 @@ function Editor({
     advanced?: boolean;
   } | null>(null);
   const [saveReminderOpen, setSaveReminderOpen] = useState(false);
-  // Where each page and system sits, to find the "?" marks and scroll to them.
+  // Where each page sits, to find the "?" marks and scroll to them.
   const [pageTops, setPageTops] = useState<Record<number, number>>({});
-  const [systemTops, setSystemTops] = useState<Record<string, number>>({});
   const [canvasHeight, setCanvasHeight] = useState(0);
-
-  // Notes the recognizer was unsure of carry a "?" until checked (READ-008).
-  const uncertainMarks = useMemo(() => {
-    const result: Record<string, NoteMark> = {};
-    for (const element of editor.elements) {
-      if (element.recognitionStatus === 'UNCERTAIN') {
-        result[element.elementId] = {kind: 'uncertain'};
-      }
-    }
-    return result;
-  }, [editor.elements]);
 
   const measureById = useMemo(
     () => new Map(editor.measures.map(m => [m.measureId, m])),
     [editor.measures],
   );
-  const wideCanvas = canvasWidth >= WIDE_LAYOUT_MIN_WIDTH - 120;
-  const layout = useMemo(
-    () =>
-      layoutScore(editor.measures, editor.elements, {
-        perSystem: wideCanvas ? 4 : 2,
-        systemsPerPage: 8,
-      }),
-    [editor.measures, editor.elements, wideCanvas],
+  // The uploaded pages of this part, everything drawn over them (no page is redrawn).
+  const sheets = useMemo(
+    () => sheetsOfPart(files, editor.measures),
+    [files, editor.measures],
   );
+  const boxes = useMemo(() => measureBoxes(editor.measures), [editor.measures]);
+  const ranges = useMemo(() => measureRanges(boxes), [boxes]);
+  // Each page's size in its own pixels, known once its image is read.
+  const [sheetSizes, setSheetSizes] = useState<Record<string, SheetSize>>({});
 
-  // Uncertain notes stay marked and listed until checked (READ-008).
-  const uncertainQueue = useMemo(
-    () => uncertainInPlayOrder(layout.pages),
-    [layout.pages],
-  );
+  // Uncertain notes stay marked and listed until checked (READ-008), in play order.
+  const uncertainQueue = useMemo(() => {
+    const order = new Map(editor.measures.map(m => [m.measureId, m.playOrder]));
+    return editor.elements
+      .filter(e => e.recognitionStatus === 'UNCERTAIN')
+      .sort(
+        (a, b) =>
+          (order.get(a.measureId) ?? 0) - (order.get(b.measureId) ?? 0) ||
+          a.beatOffset - b.beatOffset,
+      );
+  }, [editor.measures, editor.elements]);
   let checkPosition: number | null = null;
   if (checking) {
     const found = uncertainQueue.findIndex(e => e.elementId === checking.id);
@@ -531,11 +553,15 @@ function Editor({
     const placed: Memo[] = [];
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
+    // Memos placed on the app's own drawn pages (no file) are not shown.
     const addMemo = (measureId: string, memo: Memo) => {
-      if (!memo.at) entry(measureId).memos.push(memo);
-      else if (measureById.has(measureId)) placed.push(memo);
+      if (memo.at?.fileOrder !== undefined && measureById.has(measureId)) {
+        placed.push(memo);
+      }
     };
+    // Recognized symbols are printed on the page already; only added ones are drawn.
     for (const element of editor.elements) {
+      if (element.recognitionStatus !== 'USER_ADDED') continue;
       const placed = placedSymbolOf(element);
       if (placed) entry(element.measureId).symbols.push({...placed, element});
     }
@@ -563,17 +589,11 @@ function Editor({
   // In 내 메모 my private notes are written and shown; shared ones stay visible, faded.
   const mine = noteMode === 'mine';
   const strokes = useMemo(
-    () =>
-      visibleNotes
-        .map(readStroke)
-        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+    () => partStrokes(visibleNotes, partId),
     [visibleNotes, partId],
   );
   const myStrokes = useMemo(
-    () =>
-      myNotes.notes
-        .map(readStroke)
-        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+    () => partStrokes(myNotes.notes, partId),
     [myNotes.notes, partId],
   );
 
@@ -584,25 +604,64 @@ function Editor({
     760,
   );
   const pageWidth = fitWidth * zoom;
-  const gap = (wideCanvas ? 7 : 5) * zoom;
-  const padding = pagePadding(pageWidth);
-  const defaultMemoHeight = gap * TEXT_SCALES[2] * MEMO_LINE;
-  const minMemoHeight = gap * MEMO_MIN_GAPS;
-  const spotsOf = (pageIndex: number) =>
-    uncertainSpots(layout.pages[pageIndex] ?? [], {
-      pageWidth,
-      padding,
-      gap,
-      systemTops,
-    });
+  /** Screen pixels per pixel of the page, once its size is known. */
+  const scaleOf = (pageIndex: number) => {
+    const size = sheetSizes[sheets[pageIndex]?.key ?? ''];
+    return size ? pageWidth / size.width : null;
+  };
+  // The staff lines of each page, in screen pixels.
+  const rowsByPage = useMemo(
+    () =>
+      sheets.map((sheet): RowLayout[] => {
+        const size = sheetSizes[sheet.key];
+        if (!size) return [];
+        return staffRows(
+          screenBoxes(boxes, sheet.key, pageWidth / size.width),
+        ).map(rowLayout);
+      }),
+    [sheets, sheetSizes, boxes, pageWidth],
+  );
+  /** The staff line spacing of a page on screen; memos are sized from it. */
+  const gapOf = (pageIndex: number) => {
+    const gaps = (rowsByPage[pageIndex] ?? [])
+      .map(r => r.gap)
+      .sort((a, b) => a - b);
+    return gaps[Math.floor(gaps.length / 2)] ?? pageWidth / 140;
+  };
+  const defaultMemoHeight = (pageIndex: number) =>
+    gapOf(pageIndex) * TEXT_SCALES[2] * MEMO_LINE;
+  const minMemoHeight = (pageIndex: number) => gapOf(pageIndex) * MEMO_MIN_GAPS;
+  /** Uncertain notes on a page: a ring around each, and the "?" to tap. */
+  const ringsOf = (pageIndex: number): UncertainRing[] => {
+    const sheet = sheets[pageIndex];
+    const scale = scaleOf(pageIndex);
+    if (!sheet || scale === null) return [];
+    const gap = gapOf(pageIndex);
+    const rings: UncertainRing[] = [];
+    for (const element of uncertainQueue) {
+      if (element.elementType !== 'NOTE') continue;
+      const at = elementBox(element);
+      if (!at || !onSheet(at, sheet)) continue;
+      const cx = (at.x + at.width / 2) * scale;
+      const cy = (at.y + at.height / 2) * scale;
+      // Between the note and its "?".
+      rings.push({spot: {element, x: cx + gap, y: cy - gap * 0.6}, cx, cy});
+    }
+    return rings;
+  };
+  const spotsOf = (pageIndex: number) => ringsOf(pageIndex).map(r => r.spot);
+  /** The measure under a point of a page. */
+  const measureIdAt = (pageIndex: number, x: number, y: number) =>
+    boxAt(
+      (rowsByPage[pageIndex] ?? []).map(r => r.row),
+      x,
+      y,
+    )?.measure.measureId ?? null;
 
   /** Scrolls so that the note's "?" is in view, a third from the top. */
   const reveal = (note: Schemas['MusicElement']) => {
-    const pageIndex = layout.pages.findIndex(systems =>
-      systems.some(system =>
-        system.some(view => view.measure.measureId === note.measureId),
-      ),
-    );
+    const at = elementBox(note);
+    const pageIndex = at ? sheets.findIndex(s => onSheet(at, s)) : -1;
     const top = pageTops[pageIndex];
     const spot = spotsOf(pageIndex).find(
       s => s.element.elementId === note.elementId,
@@ -664,7 +723,7 @@ function Editor({
   // "2 / 3쪽" while scrolling: the page whose top passed a third of the way down.
   const scrollPage = useScrollPage(
     pageTops,
-    layout.pages.length,
+    sheets.length,
     canvasHeight,
     Spacing.xl + inset.top,
   );
@@ -692,10 +751,13 @@ function Editor({
   const rubbed = useRef(new Set<string>());
   const [rubbedIds, setRubbedIds] = useState<ReadonlySet<string>>(new Set());
   const lastRubAt = useRef(0);
+  const strokesOn = (list: Stroke[], pageIndex: number) => {
+    const sheet = sheets[pageIndex];
+    return sheet ? list.filter(s => onSheet(s, sheet)) : [];
+  };
   const erasable = (pageIndex: number) =>
-    (mine ? myStrokes : strokes).filter(
+    strokesOn(mine ? myStrokes : strokes, pageIndex).filter(
       s =>
-        s.page === pageIndex &&
         (mine || isMine(s.annotation)) &&
         !rubbedIds.has(s.annotation.annotationId),
     );
@@ -727,10 +789,16 @@ function Editor({
   };
   const smartPen = useSmartPen({
     editor,
-    pages: layout.pages,
+    sheetOf: pageIndex => {
+      const sheet = sheets[pageIndex];
+      if (!sheet || scaleOf(pageIndex) === null) return null;
+      return {
+        at: {fileOrder: sheet.fileOrder, page: sheet.page},
+        width: pageWidth,
+        rows: rowsByPage[pageIndex] ?? [],
+      };
+    },
     symbols: marks,
-    pageWidth,
-    gap,
     scorePartId: partId,
   });
 
@@ -752,7 +820,7 @@ function Editor({
     if (tool === 'eraser' && mine) {
       // Only my private notes: shared ones are changed in 파트 악보.
       const stroke = strokeNear(
-        myStrokes.filter(s => s.page === pageIndex),
+        strokesOn(myStrokes, pageIndex),
         location.x,
         location.y,
         pageWidth,
@@ -770,7 +838,7 @@ function Editor({
     }
     if (tool === 'eraser') {
       const stroke = strokeNear(
-        strokes.filter(s => s.page === pageIndex && isMine(s.annotation)),
+        strokesOn(strokes, pageIndex).filter(s => isMine(s.annotation)),
         location.x,
         location.y,
         pageWidth,
@@ -809,7 +877,7 @@ function Editor({
         return;
       }
       // A tap writes at the default size, the line centered on the tap.
-      const h = defaultMemoHeight;
+      const h = defaultMemoHeight(pageIndex);
       setMemoAt({
         pageIndex,
         measureId,
@@ -828,14 +896,13 @@ function Editor({
     textDragging.current = false;
     lastTextDragAt.current = clockNow();
     setSelectedMemo(null);
-    const measureId = measureAt(
-      layout.pages[pageIndex] ?? [],
-      {pageWidth, padding, gap, systemTops},
+    const measureId = measureIdAt(
+      pageIndex,
       rect.x + rect.width / 2,
       rect.y + rect.height / 2,
     );
     if (!measureId) return;
-    const h = Math.max(minMemoHeight, rect.height);
+    const h = Math.max(minMemoHeight(pageIndex), rect.height);
     setMemoAt({pageIndex, measureId, x: rect.x, y: rect.y, h});
   };
 
@@ -847,28 +914,30 @@ function Editor({
     const annotation = annotationOf(memo.annotationId);
     return Boolean(annotation && (mine || isMine(annotation)));
   };
+  /** Where a memo box is on the original page it was written on. */
+  const memoPosition = (pageIndex: number, box: MemoBox) => {
+    const sheet = sheets[pageIndex];
+    return {
+      fileOrder: sheet?.fileOrder,
+      page: sheet?.page ?? 0,
+      x: box.x / pageWidth,
+      y: box.y / pageWidth,
+      h: box.h / pageWidth,
+    };
+  };
   const memoBody = (
     annotation: Schemas['Annotation'],
-    page: number,
+    pageIndex: number,
     box: MemoBox,
   ) => ({
     // The measure under the memo's new place (where its first letter sits): the eraser finds
     // memos by the measure tapped.
     measureId:
-      measureAt(
-        layout.pages[page] ?? [],
-        {pageWidth, padding, gap, systemTops},
-        box.x + box.h / 2,
-        box.y + box.h / 2,
-      ) ?? annotation.measureId,
+      measureIdAt(pageIndex, box.x + box.h / 2, box.y + box.h / 2) ??
+      annotation.measureId,
     annotationType: annotation.annotationType,
     contentPayload: annotation.contentPayload,
-    sourcePosition: {
-      page,
-      x: box.x / pageWidth,
-      y: box.y / pageWidth,
-      h: box.h / pageWidth,
-    },
+    sourcePosition: memoPosition(pageIndex, box),
   });
   /** Saves a selected memo's new place or size, as one change. */
   const changeSelectedMemo = (box: MemoBox) => {
@@ -1002,14 +1071,9 @@ function Editor({
     if (!measure || !memoAt) return;
     const body = {
       measureId: measure.measureId,
-      // Where it was tapped, divided by page width like strokes (api-spec §5.13 leaves the
-      // shape open).
-      sourcePosition: {
-        page: memoAt.pageIndex,
-        x: memoAt.x / pageWidth,
-        y: memoAt.y / pageWidth,
-        h: memoAt.h / pageWidth,
-      },
+      // Where it was written on the original page, divided by page width like strokes
+      // (api-spec §5.13 leaves the shape open).
+      sourcePosition: memoPosition(memoAt.pageIndex, memoAt),
       annotationType: 'MEMO' as const,
       contentPayload: {
         text,
@@ -1175,96 +1239,158 @@ function Editor({
               <Animated.View
                 style={[styles.pages, {transform: [{scale: pinchScale}]}]}
               >
+                {canvasWidth > 0 && sheets.length === 0 ? (
+                  <EmptyView
+                    title="원본 악보가 없어요"
+                    // TODO(needs confirmation: ORCHI-Backend page pixel size): PDF pages are
+                    // edited once the app knows the pixel size measure positions use.
+                    body="올린 사진 위에 필기하고 편집해요."
+                  />
+                ) : null}
                 {canvasWidth > 0
-                  ? layout.pages.map((systems, pageIndex) => (
-                      <View
-                        key={systems[0]?.[0]?.measure.measureId ?? pageIndex}
-                        onLayout={(event: LayoutChangeEvent) => {
-                          const {height, y} = event.nativeEvent.layout;
-                          setPageHeights(prev =>
-                            prev[pageIndex] === height
-                              ? prev
-                              : {...prev, [pageIndex]: height},
-                          );
-                          setPageTops(prev =>
-                            prev[pageIndex] === y
-                              ? prev
-                              : {...prev, [pageIndex]: y},
-                          );
-                        }}
-                      >
-                        <TextBoxDraw
-                          enabled={tool === 'text' && !selectedMemo}
-                          onStart={() => {
-                            textDragging.current = true;
+                  ? sheets.map((sheet, pageIndex) => {
+                      const size = sheetSizes[sheet.key];
+                      const sheetHeight =
+                        pageWidth *
+                        (size
+                          ? size.height / size.width
+                          : DEFAULT_SHEET_ASPECT);
+                      const gap = gapOf(pageIndex);
+                      const pageLabel = `원본 ${pageIndex + 1}쪽`;
+                      return (
+                        <View
+                          key={sheet.key}
+                          onLayout={(event: LayoutChangeEvent) => {
+                            const {y} = event.nativeEvent.layout;
+                            setPageTops(prev =>
+                              prev[pageIndex] === y
+                                ? prev
+                                : {...prev, [pageIndex]: y},
+                            );
                           }}
-                          pencilOnly={pencilOnly}
-                          onPencil={onPencil}
-                          onBox={rect => onTextBox(pageIndex, rect)}
                         >
-                          <PageEraser
-                            enabled={tool === 'eraser'}
+                          <TextBoxDraw
+                            enabled={tool === 'text' && !selectedMemo}
+                            onStart={() => {
+                              textDragging.current = true;
+                            }}
                             pencilOnly={pencilOnly}
                             onPencil={onPencil}
-                            onRub={(x, y) => rub(pageIndex, x, y)}
-                            onEnd={finishRub}
+                            onBox={rect => onTextBox(pageIndex, rect)}
                           >
-                            <ScorePage
-                              tempo={
-                                pageIndex === 0
-                                  ? tempoText(editor.elements)
-                                  : null
-                              }
-                              systems={systems}
+                            <PageEraser
+                              enabled={tool === 'eraser'}
+                              pencilOnly={pencilOnly}
+                              onPencil={onPencil}
+                              onRub={(x, y) => rub(pageIndex, x, y)}
+                              onEnd={finishRub}
+                            >
+                              <SystemPressArea
+                                label={`${pageLabel}${
+                                  ranges[sheet.key]
+                                    ? `, ${ranges[sheet.key]}마디`
+                                    : ''
+                                }`}
+                                onPress={(x, y) => {
+                                  const measureId = measureIdAt(
+                                    pageIndex,
+                                    x,
+                                    y,
+                                  );
+                                  if (measureId) {
+                                    onMeasurePress(pageIndex, measureId, {
+                                      x,
+                                      y,
+                                    });
+                                  }
+                                }}
+                              >
+                                <OriginalSheet
+                                  sheet={sheet}
+                                  width={pageWidth}
+                                  aspect={sheetHeight / pageWidth}
+                                  label={pageLabel}
+                                  onReload={onReload}
+                                  onSize={next =>
+                                    setSheetSizes(prev =>
+                                      prev[sheet.key]?.width === next.width &&
+                                      prev[sheet.key]?.height === next.height
+                                        ? prev
+                                        : {...prev, [sheet.key]: next},
+                                    )
+                                  }
+                                />
+                              </SystemPressArea>
+                            </PageEraser>
+                          </TextBoxDraw>
+                          {size ? (
+                            <OriginalMarks
                               width={pageWidth}
-                              gap={gap}
-                              pageNumber={pageIndex + 1}
-                              marks={marks}
-                              noteMarks={uncertainMarks}
+                              height={sheetHeight}
+                              rows={rowsByPage[pageIndex] ?? []}
+                              symbols={Object.fromEntries(
+                                Object.entries(marks).map(([id, m]) => [
+                                  id,
+                                  m.symbols,
+                                ]),
+                              )}
                               selectedMeasureId={
                                 // Not for a memo: its own box shows where it goes.
                                 correcting ?? checkedNote?.measureId ?? null
                               }
-                              onMeasurePress={(measureId, location) =>
-                                onMeasurePress(pageIndex, measureId, location)
-                              }
-                              onSystemLayout={(firstMeasureId, top) => {
-                                smartPen.onSystemLayout(firstMeasureId, top);
-                                setSystemTops(prev =>
-                                  prev[firstMeasureId] === top
-                                    ? prev
-                                    : {...prev, [firstMeasureId]: top},
-                                );
-                              }}
+                              uncertain={ringsOf(pageIndex)}
                             />
-                          </PageEraser>
-                        </TextBoxDraw>
-                        {pageHeights[pageIndex] ? (
-                          <View
-                            style={[
-                              StyleSheet.absoluteFill,
-                              mine && styles.faded,
-                            ]}
-                            pointerEvents={mine ? 'none' : 'box-none'}
-                          >
+                          ) : null}
+                          {size ? (
+                            <View
+                              style={[
+                                StyleSheet.absoluteFill,
+                                mine && styles.faded,
+                              ]}
+                              pointerEvents={mine ? 'none' : 'box-none'}
+                            >
+                              <StrokeLayer
+                                width={pageWidth}
+                                height={sheetHeight}
+                                strokes={strokesOn(strokes, pageIndex).filter(
+                                  s =>
+                                    !rubbedIds.has(s.annotation.annotationId),
+                                )}
+                                drawTool={mine ? null : drawTool}
+                                pencilOnly={pencilOnly}
+                                onPencil={onPencil}
+                                onStrokeEnd={(points, drawn) =>
+                                  editor.addAnnotation(
+                                    drawn.tool === 'pen'
+                                      ? '펜 필기 추가'
+                                      : '형광펜 표시 추가',
+                                    strokeBody(
+                                      sheet,
+                                      points,
+                                      drawn.tool,
+                                      {color: drawn.color, width: drawn.width},
+                                      partId,
+                                    ),
+                                  )
+                                }
+                              />
+                            </View>
+                          ) : null}
+                          {mine && size ? (
                             <StrokeLayer
                               width={pageWidth}
-                              height={pageHeights[pageIndex]}
-                              strokes={strokes.filter(
-                                s =>
-                                  s.page === pageIndex &&
-                                  !rubbedIds.has(s.annotation.annotationId),
+                              height={sheetHeight}
+                              strokes={strokesOn(myStrokes, pageIndex).filter(
+                                s => !rubbedIds.has(s.annotation.annotationId),
                               )}
-                              drawTool={mine ? null : drawTool}
+                              drawTool={drawTool}
                               pencilOnly={pencilOnly}
                               onPencil={onPencil}
                               onStrokeEnd={(points, drawn) =>
-                                editor.addAnnotation(
-                                  drawn.tool === 'pen'
-                                    ? '펜 필기 추가'
-                                    : '형광펜 표시 추가',
+                                // Saved at once, only for me (api-spec §5.13).
+                                myNotes.add(
                                   strokeBody(
-                                    pageIndex,
+                                    sheet,
                                     points,
                                     drawn.tool,
                                     {color: drawn.color, width: drawn.width},
@@ -1273,114 +1399,89 @@ function Editor({
                                 )
                               }
                             />
-                          </View>
-                        ) : null}
-                        {mine && pageHeights[pageIndex] ? (
-                          <StrokeLayer
-                            width={pageWidth}
-                            height={pageHeights[pageIndex]}
-                            strokes={myStrokes.filter(
-                              s =>
-                                s.page === pageIndex &&
-                                !rubbedIds.has(s.annotation.annotationId),
+                          ) : null}
+                          {size ? (
+                            <SmartPenLayer
+                              width={pageWidth}
+                              height={sheetHeight}
+                              active={tool === 'smartPen'}
+                              paused={smartPen.waiting}
+                              held={smartPen.heldStrokes(pageIndex)}
+                              onInk={strokes =>
+                                smartPen.onInk(pageIndex, strokes)
+                              }
+                            />
+                          ) : null}
+                          <UncertainMarkLayer
+                            spots={spotsOf(pageIndex)}
+                            onPress={onSpotPress}
+                          />
+                          <MemoLayer
+                            memos={placedMemos.filter(m =>
+                              onSheet(m.at, sheet),
                             )}
-                            drawTool={drawTool}
-                            pencilOnly={pencilOnly}
-                            onPencil={onPencil}
-                            onStrokeEnd={(points, drawn) =>
-                              // Saved at once, only for me (api-spec §5.13).
-                              myNotes.add(
-                                strokeBody(
-                                  pageIndex,
-                                  points,
-                                  drawn.tool,
-                                  {color: drawn.color, width: drawn.width},
-                                  partId,
-                                ),
-                              )
-                            }
-                          />
-                        ) : null}
-                        {pageHeights[pageIndex] ? (
-                          <SmartPenLayer
                             width={pageWidth}
-                            height={pageHeights[pageIndex]}
-                            active={tool === 'smartPen'}
-                            paused={smartPen.waiting}
-                            held={smartPen.heldStrokes(pageIndex)}
-                            onInk={strokes =>
-                              smartPen.onInk(pageIndex, strokes)
+                            gap={gap}
+                            // Double-tapping a memo with the text tool selects it.
+                            onSelect={
+                              tool === 'text'
+                                ? memo => {
+                                    setMemoAt(null);
+                                    setSelectedMemo({
+                                      pageIndex,
+                                      id: {current: memo.annotationId ?? ''},
+                                    });
+                                  }
+                                : undefined
                             }
+                            canSelect={canSelectMemo}
+                            hiddenId={selectedMemo?.id.current ?? null}
                           />
-                        ) : null}
-                        <UncertainMarkLayer
-                          spots={spotsOf(pageIndex)}
-                          onPress={onSpotPress}
-                        />
-                        <MemoLayer
-                          memos={placedMemos.filter(
-                            m => m.at?.page === pageIndex,
-                          )}
-                          width={pageWidth}
-                          gap={gap}
-                          // Double-tapping a memo with the text tool selects it.
-                          onSelect={
-                            tool === 'text'
-                              ? memo => {
-                                  setMemoAt(null);
-                                  setSelectedMemo({
-                                    pageIndex,
-                                    id: {current: memo.annotationId ?? ''},
-                                  });
-                                }
-                              : undefined
-                          }
-                          canSelect={canSelectMemo}
-                          hiddenId={selectedMemo?.id.current ?? null}
-                        />
-                        {selectedMemo?.pageIndex === pageIndex
-                          ? (() => {
-                              const memo = placedMemos.find(
-                                m => m.annotationId === selectedMemo.id.current,
-                              );
-                              return memo ? (
-                                <MemoEditBox
-                                  text={memo.text}
-                                  color={memo.color}
-                                  box={memoBoxOf(memo, pageWidth, gap)}
-                                  minHeight={minMemoHeight}
-                                  onChange={changeSelectedMemo}
-                                />
-                              ) : null;
-                            })()
-                          : null}
-                        {memoAt?.pageIndex === pageIndex ? (
-                          <View
-                            pointerEvents="none"
-                            style={[
-                              styles.memoBoxPreview,
-                              {
-                                left: memoAt.x,
-                                top: memoAt.y,
-                                height: memoAt.h,
-                              },
-                            ]}
-                          />
-                        ) : null}
-                        {memoAt?.pageIndex === pageIndex ? (
-                          <MemoInput
-                            key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
-                            x={memoAt.x}
-                            // The input opens just below the box.
-                            y={memoAt.y + memoAt.h - 10}
-                            pageWidth={pageWidth}
-                            onSubmit={addMemo}
-                            onClose={() => setMemoAt(null)}
-                            busy={false}
-                          />
-                        ) : null}
-                      </View>
-                    ))
+                          {selectedMemo?.pageIndex === pageIndex
+                            ? (() => {
+                                const memo = placedMemos.find(
+                                  m =>
+                                    m.annotationId === selectedMemo.id.current,
+                                );
+                                return memo ? (
+                                  <MemoEditBox
+                                    text={memo.text}
+                                    color={memo.color}
+                                    box={memoBoxOf(memo, pageWidth, gap)}
+                                    minHeight={minMemoHeight(pageIndex)}
+                                    onChange={changeSelectedMemo}
+                                  />
+                                ) : null;
+                              })()
+                            : null}
+                          {memoAt?.pageIndex === pageIndex ? (
+                            <View
+                              pointerEvents="none"
+                              style={[
+                                styles.memoBoxPreview,
+                                {
+                                  left: memoAt.x,
+                                  top: memoAt.y,
+                                  height: memoAt.h,
+                                },
+                              ]}
+                            />
+                          ) : null}
+                          {memoAt?.pageIndex === pageIndex ? (
+                            <MemoInput
+                              key={`${memoAt.measureId}-${memoAt.x}-${memoAt.y}`}
+                              x={memoAt.x}
+                              // The input opens just below the box.
+                              y={memoAt.y + memoAt.h - 10}
+                              pageWidth={pageWidth}
+                              onSubmit={addMemo}
+                              onClose={() => setMemoAt(null)}
+                              busy={false}
+                            />
+                          ) : null}
+                        </View>
+                      );
+                    })
                   : null}
               </Animated.View>
             </ScrollView>
@@ -1482,10 +1583,10 @@ function Editor({
           />
         ) : null}
 
-        {layout.pages.length > 1 ? (
+        {sheets.length > 1 ? (
           <ScrollPageBadge
             page={scrollPage.page}
-            pageCount={layout.pages.length}
+            pageCount={sheets.length}
             // Above the check bar when it is there.
             bottom={floatBase + (checkBarShown ? 88 : Spacing.lg)}
           />

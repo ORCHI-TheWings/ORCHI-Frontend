@@ -569,7 +569,7 @@ function StaffSystemImpl({
  * Reports where a tap landed inside the system. React Native Web leaves `locationX` empty
  * for presses, so the position is then taken from the page position minus the system's.
  */
-function SystemPressArea({
+export function SystemPressArea({
   onPress,
   label,
   children,
@@ -705,7 +705,7 @@ function Badge({
   );
 }
 
-function SymbolMark({
+export function SymbolMark({
   symbol,
   x,
   y,
