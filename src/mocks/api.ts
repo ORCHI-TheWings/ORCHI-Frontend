@@ -3,6 +3,8 @@
  * one endpoint of openapi.yaml and returns its generated response type. Used only when
  * EXPO_PUBLIC_USE_MOCKS=true (see src/data/).
  */
+import {Image} from 'react-native';
+
 import type {Schemas} from '@/api/client';
 import {ApiError} from '@/api/errors';
 import {
@@ -687,8 +689,8 @@ seedSession({
   runCount: 2,
 });
 seedSession({
-  scoreKey: 'newworld',
-  partSuffix: 'fl1',
+  scoreKey: 'fate',
+  partSuffix: 'vc',
   start: 1,
   end: 24,
   bpm: 96,
@@ -804,7 +806,37 @@ export function putToStorage(uploadUrl: string, uri: string): Promise<void> {
 }
 
 export function listScoreFiles(versionId: string): Promise<S['ScoreFile'][]> {
-  return delay(scoreFiles.get(versionId) ?? []);
+  return delay(scoreFiles.get(versionId) ?? demoScoreFiles(versionId));
+}
+
+const DEMO_PAGE_IMAGES = [
+  require('../../assets/demo/beethoven5/flute-1.jpg'),
+  require('../../assets/demo/beethoven5/flute-2.jpg'),
+  require('../../assets/demo/beethoven5/cello-1.jpg'),
+  require('../../assets/demo/beethoven5/cello-2.jpg'),
+];
+
+/** A bundled image's URL: a module id on native, an URL (or {uri}) on the web. */
+function assetUri(image: unknown): string {
+  if (typeof image === 'string') return image;
+  if (image && typeof image === 'object' && 'uri' in image)
+    return String(image.uri);
+  return Image.resolveAssetSource(image as number)?.uri ?? '';
+}
+
+/** Every version of the demo score shares the same uploaded pages (E-13). */
+function demoScoreFiles(versionId: string): S['ScoreFile'][] {
+  if (!/^mock-version-fate-\d+$/.test(versionId)) return [];
+  const expires = new Date(Date.now() + 24 * 3600_000).toISOString();
+  return DEMO_PAGE_IMAGES.map((image, fileOrder) => ({
+    fileId: `mock-file-${versionId}-${fileOrder}`,
+    versionId,
+    fileUri: `demo/beethoven5/${fileOrder}`,
+    fileType: 'IMAGE',
+    fileOrder,
+    downloadUrl: assetUri(image),
+    downloadUrlExpiresAt: expires,
+  }));
 }
 
 export function registerFiles(

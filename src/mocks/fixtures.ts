@@ -3,9 +3,11 @@
  * same shapes. The local backend has the AI worker off, so measures and notes never get
  * created there; this file stands in for them.
  *
- * No real score images are used (copyright): notes are generated and drawn as vector shapes.
+ * The demo score shows real originals: public-domain scans (Beethoven Symphony No. 5, see
+ * demo-pages.ts). Its notes are still generated, so they do not match the printed ones.
  */
 import type {Schemas} from '@/api/client';
+import {DEMO_PAGES, type DemoBox} from '@/mocks/demo-pages';
 import type {SpecPitch} from '@/score/notation';
 
 type Score = Schemas['UserScoreItem'];
@@ -62,42 +64,13 @@ const SCORE_SEEDS: ScoreSeed[] = [
     activeDaysAgo: 0,
     previousVersions: 2,
   },
-  {
-    key: 'newworld',
-    title: '신세계 교향곡',
-    bpm: 96,
-    tempoText: '힘차게',
-    group: mockGroups.flute1,
-    activeDaysAgo: 1,
-    previousVersions: 1,
-  },
-  {
-    key: 'faun',
-    title: '목신의 오후 전주곡',
-    bpm: 66,
-    tempoText: '아주 느리게',
-    group: mockGroups.flutePart,
-    activeDaysAgo: 9,
-    previousVersions: 0,
-  },
-  {
-    key: 'carmen',
-    title: '카르멘 모음곡',
-    bpm: 120,
-    tempoText: '경쾌하게',
-    group: mockGroups.orchestra,
-    activeDaysAgo: 11,
-    previousVersions: 1,
-  },
 ];
 
+// The demo score shows real originals (public-domain scans), so it has only the parts
+// whose pages are in the demo: see demo-pages.ts.
 const PART_SEEDS: {suffix: string; partName: string; instrumentId: string}[] = [
   {suffix: 'fl1', partName: '플루트 1st', instrumentId: 'mock-inst-flute'},
-  {suffix: 'fl2', partName: '플루트 2nd', instrumentId: 'mock-inst-flute'},
-  {suffix: 'vn1', partName: '바이올린 1st', instrumentId: 'mock-inst-violin'},
-  {suffix: 'cl', partName: '클라리넷', instrumentId: 'mock-inst-clarinet'},
   {suffix: 'vc', partName: '첼로', instrumentId: 'mock-inst-cello'},
-  {suffix: 'hn', partName: '호른', instrumentId: 'mock-inst-horn'},
 ];
 
 export const mockScores: Score[] = SCORE_SEEDS.map(seed => ({
@@ -207,6 +180,40 @@ function scoreKeyOfVersion(versionId: string): string {
   return versionId.replace(/^mock-version-/, '').replace(/-\d+$/, '');
 }
 
+/** The demo pages of a part of the demo score, in page order; null for other scores. */
+function demoBoxesOf(
+  versionId: string,
+  scorePartId: string,
+): {fileOrder: number; bbox: DemoBox | null}[] | null {
+  if (scoreKeyOfVersion(versionId) !== 'fate') return null;
+  const part = partSuffixOf(scorePartId) === 'vc' ? 'cello' : 'flute';
+  return DEMO_PAGES.filter(p => p.part === part).flatMap(p =>
+    p.boxes.map(bbox => ({fileOrder: p.fileOrder, bbox})),
+  );
+}
+
+/** Where a note sits on the page: across its measure by beat (4 beats a measure). */
+function elementPosition(
+  measure: Measure,
+  beatOffset: number,
+): Record<string, unknown> {
+  const at = measure.sourcePosition;
+  if (!at?.bbox) return {};
+  const {x, y, width, height} = at.bbox;
+  const margin = Math.round(width * 0.1);
+  const step = (width - margin * 2) / 4;
+  return {
+    fileOrder: at.fileOrder,
+    page: at.page,
+    bbox: {
+      x: Math.round(x + margin + step * beatOffset),
+      y,
+      width: Math.max(1, Math.round(Math.min(step, height * 0.4))),
+      height,
+    },
+  };
+}
+
 const measureCache = new Map<string, Measure[]>();
 const elementCache = new Map<string, MusicElement[]>();
 
@@ -219,7 +226,10 @@ export function generateMeasures(
   const cached = measureCache.get(cacheKey);
   if (cached) return cached;
   const measures: Measure[] = [];
-  for (let n = 1; n <= MOCK_MEASURE_COUNT; n++) {
+  const boxes = demoBoxesOf(versionId, scorePartId);
+  const count = boxes ? boxes.length : MOCK_MEASURE_COUNT;
+  for (let n = 1; n <= count; n++) {
+    const box = boxes?.[n - 1];
     measures.push({
       measureId: `mock-m-${versionId}-${partSuffixOf(scorePartId)}-${n}`,
       versionId,
@@ -228,9 +238,20 @@ export function generateMeasures(
       displayNumber: String(n),
       playOrder: n,
       isExcluded: false,
-      // Mock scores have no original pages, so no position on them either (as for a
-      // measure recognized before spec v1.6).
-      sourcePosition: null,
+      // Scores uploaded in the demo are not really read, so their measures have no place
+      // on the pages.
+      sourcePosition: box
+        ? {
+            fileOrder: box.fileOrder,
+            page: 0,
+            bbox: box.bbox && {
+              x: box.bbox[0],
+              y: box.bbox[1],
+              width: box.bbox[2],
+              height: box.bbox[3],
+            },
+          }
+        : null,
     });
   }
   measureCache.set(cacheKey, measures);
@@ -271,7 +292,7 @@ export function generateElements(
         beatOffset,
         duration,
         valuePayload,
-        sourcePosition: {},
+        sourcePosition: elementPosition(measure, beatOffset),
         recognitionStatus: uncertain ? 'UNCERTAIN' : 'RECOGNIZED',
       });
     };
