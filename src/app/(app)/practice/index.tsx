@@ -24,7 +24,13 @@ import {ListRow} from '@/components/ui/list-row';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Spacing} from '@/constants/theme';
-import {byDay, deleteSessions, loadHistory, timeOf} from '@/data/history-list';
+import {
+  accuracyLabel,
+  byDay,
+  deleteSessions,
+  loadHistory,
+  timeOf,
+} from '@/data/history-list';
 import {loadPracticeList} from '@/data/practice-list';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {useStartAgain} from '@/hooks/use-start-again';
@@ -192,7 +198,12 @@ export default function PracticeScreen() {
                       <Chip label="중단됨" />
                     ) : undefined
                   }
-                  subtitle={[part.partName, rangeLabel, `♩${session.bpm}`]
+                  subtitle={[
+                    part.partName,
+                    rangeLabel,
+                    `♩${session.bpm}`,
+                    accuracyLabel(session),
+                  ]
                     .filter(Boolean)
                     .join(' · ')}
                   accessibilityLabel={`${day.label} ${timeOf(session.startedAt)} ${score.title} ${part.partName}`}
