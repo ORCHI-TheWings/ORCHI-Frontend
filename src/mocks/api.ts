@@ -550,6 +550,24 @@ export function createAnnotation(
   return delay(annotation);
 }
 
+export function updateAnnotation(
+  annotationId: string,
+  body: S['AnnotationUpdateRequest'],
+): Promise<S['Annotation']> {
+  for (const list of annotations.values()) {
+    const index = list.findIndex(a => a.annotationId === annotationId);
+    if (index < 0) continue;
+    const {detached, ...rest} = body;
+    list[index] = {
+      ...list[index],
+      ...rest,
+      ...(detached === false ? {detached} : {}),
+    } as S['Annotation'];
+    return delay(list[index]);
+  }
+  return notFound();
+}
+
 export function deleteAnnotation(annotationId: string): Promise<void> {
   for (const list of annotations.values()) {
     const index = list.findIndex(a => a.annotationId === annotationId);

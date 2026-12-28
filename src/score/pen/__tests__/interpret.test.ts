@@ -215,7 +215,7 @@ describe('interpretInk', () => {
     });
   });
 
-  it('does not exclude for a small X or an already excluded measure', () => {
+  it('does not exclude for a small X, and reads an X on an excluded measure as bringing it back', () => {
     const small = cross(noteX(first, 0, 1), staffMiddle(first), 16, 16);
     expect(interpretInk(small, systems, GAP)).toEqual({
       kind: 'ink',
@@ -230,8 +230,8 @@ describe('interpretInk', () => {
       GAP * 5,
     );
     expect(interpretInk(ink, [excluded], GAP)).toEqual({
-      kind: 'ink',
-      reason: 'alreadyExcluded',
+      kind: 'include',
+      measure: excluded.measures[0].measure,
     });
   });
 
