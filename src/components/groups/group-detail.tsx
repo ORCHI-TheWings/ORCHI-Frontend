@@ -1,19 +1,21 @@
 import {router} from 'expo-router';
-import {type ReactNode, useState} from 'react';
+import {type ComponentRef, type ReactNode, useRef, useState} from 'react';
 import {
   type LayoutChangeEvent,
   Pressable,
   StyleSheet,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
+import {AddMembersPanel} from '@/components/groups/add-members-panel';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
-import {Checkbox, ErrorText, Select, TextField} from '@/components/ui/controls';
+import {ErrorText, Select, TextField} from '@/components/ui/controls';
 import {
   Dialog,
   ErrorView,
@@ -22,11 +24,16 @@ import {
   ScreenHeader,
 } from '@/components/ui/layout';
 import {Icon} from '@/components/ui/icon';
+import {
+  anchorAt,
+  type Anchor,
+  type MenuEntry,
+  PopupMenu,
+} from '@/components/ui/menu';
 import {AppText} from '@/components/ui/text';
 import {Routes} from '@/constants/routes';
 import {Colors, Radius, Spacing} from '@/constants/theme';
 import {
-  type AddFailure,
   confirmTextOf,
   doneTextOf,
   type GroupAction,
@@ -36,45 +43,20 @@ import {type GroupNode, loadManagedTree} from '@/data/group-tree';
 import {
   createSubGroup,
   deleteGroup,
-  getUserSummary,
   groupErrorMessage,
   leaveGroup,
-  listGroupMemberships,
+  loadMembers,
+  type MemberRow,
   renameGroup,
-  searchUsersByEmail,
 } from '@/data/groups';
 import {useAsync} from '@/hooks/use-async';
 
 type S = Schemas;
 
-type MemberRow = {membership: S['Membership']; name: string};
-
 const ROLE_LABELS: Record<S['MembershipRole'], string> = {
   LEADER: '관리자',
   MEMBER: '단원',
 };
-
-/**
- * Display names for a group's members.
- * TODO(needs confirmation: api-spec §5.3): memberships carry no name, so each member is read with
- * GET /users/{userId} (N+1).
- */
-async function loadMembers(groupId: string): Promise<MemberRow[]> {
-  const {memberships} = await listGroupMemberships(groupId);
-  const rows = await Promise.all(
-    memberships.map(async membership => {
-      const user = await getUserSummary(membership.userId).catch(() => null);
-      return {membership, name: user?.displayName ?? '이름 없음'};
-    }),
-  );
-  // Leader first, then by name.
-  return rows.sort(
-    (a, b) =>
-      Number(b.membership.role === 'LEADER') -
-        Number(a.membership.role === 'LEADER') ||
-      a.name.localeCompare(b.name, 'ko'),
-  );
-}
 
 const goToGroups = () =>
   router.canGoBack() ? router.back() : router.navigate(Routes.groups);
@@ -158,7 +140,9 @@ function ManageGroups({
 }) {
   const [pending, setPending] = useState<GroupAction | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
+  const addButton = useRef<ComponentRef<typeof View>>(null);
+  const window = useWindowDimensions();
   const [dialog, setDialog] = useState<
     'subgroup' | 'deleteRoot' | 'leave' | null
   >(null);
@@ -195,31 +179,60 @@ function ManageGroups({
           node={selected}
           memberCount={memberCount}
           leaderName={leaderNameOf(members.data)}
-          role="관리자"
           onRenamed={name =>
             changed({text: `그룹 이름을 '${name}'(으)로 바꿨어요.`})
           }
           action={
-            <Button
-              label={adding ? '추가 닫기' : '단원 추가'}
-              icon={adding ? undefined : 'plus'}
-              variant={adding ? 'secondary' : 'primary'}
-              onPress={() => {
-                setNotice(null);
-                setAdding(value => !value);
-              }}
-            />
+            <View style={styles.titleActions}>
+              <View ref={addButton} collapsable={false}>
+                <Button
+                  label="단원 추가"
+                  icon="plus"
+                  variant="primary"
+                  onPress={() => {
+                    setNotice(null);
+                    addButton.current?.measureInWindow((x, y, width, height) =>
+                      setAddAnchor(anchorAt({x, y, width, height}, window)),
+                    );
+                  }}
+                />
+              </View>
+              <GroupMenu
+                groupName={selected.group.name}
+                onSubgroup={() => {
+                  setNotice(null);
+                  setDialog('subgroup');
+                }}
+                onLeave={
+                  selected.myMembership ? () => setDialog('leave') : undefined
+                }
+                onDelete={() =>
+                  isRoot
+                    ? setDialog('deleteRoot')
+                    : ask({
+                        kind: 'deleteGroup',
+                        groupId: selected.group.groupId,
+                        groupName: selected.group.name,
+                      })
+                }
+              />
+            </View>
           }
         />
 
         {notice ? <NoticeCard notice={notice} /> : null}
 
-        {adding ? (
-          <MemberSearch
+        {addAnchor ? (
+          <AddMembersPanel
+            anchor={addAnchor}
             groupId={selected.group.groupId}
             groupName={selected.group.name}
-            members={members.data ?? []}
-            onAsk={ask}
+            rows={rows}
+            onClose={() => setAddAnchor(null)}
+            onAdded={(text, done) => {
+              changed({text});
+              if (done) setAddAnchor(null);
+            }}
           />
         ) : null}
 
@@ -236,42 +249,23 @@ function ManageGroups({
             .map(r => ({value: r.group.groupId, label: labelOf(r)}))}
           onAsk={ask}
         />
-
-        <GroupSettings
-          node={selected}
-          blocked={selected.childCount > 0 || memberCount >= 2}
-          onSubgroup={() => {
-            setNotice(null);
-            setDialog('subgroup');
-          }}
-          onLeave={selected.myMembership ? () => setDialog('leave') : undefined}
-          onDelete={() =>
-            isRoot
-              ? setDialog('deleteRoot')
-              : ask({
-                  kind: 'deleteGroup',
-                  groupId: selected.group.groupId,
-                  groupName: selected.group.name,
-                })
-          }
-        />
       </ScreenBody>
 
       {pending ? (
         <ActionDialog
           action={pending}
           onClose={() => setPending(null)}
-          onDone={failures => {
+          onDone={() => {
             const action = pending;
             setPending(null);
             // The group shown here was deleted: its tree can't be read again, so show the
             // top group instead of reloading into an error.
-            if (action.kind === 'deleteGroup' && failures.length === 0) {
+            if (action.kind === 'deleteGroup') {
               onChanged();
               onSelectGroup(root.group.groupId);
               return;
             }
-            changed({text: doneTextOf(action), failures});
+            changed({text: doneTextOf(action)});
           }}
         />
       ) : null}
@@ -320,7 +314,7 @@ function leaderNameOf(members: MemberRow[] | undefined): string | null {
   return members?.find(m => m.membership.role === 'LEADER')?.name ?? null;
 }
 
-type Notice = {text: string; failures?: AddFailure[]};
+type Notice = {text: string};
 
 /** Confirms one action and sends it; a failure keeps the dialog open with the reason. */
 function ActionDialog({
@@ -330,7 +324,7 @@ function ActionDialog({
 }: {
   action: GroupAction;
   onClose: () => void;
-  onDone: (failures: AddFailure[]) => void;
+  onDone: () => void;
 }) {
   const text = confirmTextOf(action);
   return (
@@ -341,24 +335,18 @@ function ActionDialog({
       destructive={text.destructive}
       describeError={groupErrorMessage}
       onClose={onClose}
-      onConfirm={async () => onDone(await runAction(action))}
+      onConfirm={async () => {
+        await runAction(action);
+        onDone();
+      }}
     />
   );
 }
 
 function NoticeCard({notice}: {notice: Notice}) {
-  const failures = notice.failures ?? [];
   return (
-    <View
-      style={[styles.notice, failures.length > 0 && styles.noticeFailed]}
-      accessibilityLiveRegion="polite"
-    >
+    <View style={styles.notice} accessibilityLiveRegion="polite">
       <AppText style={styles.bold}>{notice.text}</AppText>
-      {failures.map(f => (
-        <AppText key={f.userName} variant="caption">
-          {f.userName}님은 추가하지 못했어요 · {f.message}
-        </AppText>
-      ))}
     </View>
   );
 }
@@ -390,20 +378,18 @@ function LeaveDialog({
 
 /**
  * Breadcrumb, the group name (the pencil renames it in place), and one line of facts:
- * "단원 6명 · 하위 그룹 2개 · 관리자 김OO · 나는 관리자".
+ * 단원 6명, 하위 그룹 2개, 관리자 김OO (light label, bold value).
  */
 function GroupTitle({
   node,
   memberCount,
   leaderName,
-  role,
   onRenamed,
   action,
 }: {
   node: GroupNode;
   memberCount: number;
   leaderName: string | null;
-  role: string;
   /** Without it the name can't be changed (members). */
   onRenamed?: (name: string) => void;
   action?: ReactNode;
@@ -440,11 +426,12 @@ function GroupTitle({
   };
 
   const facts = [
-    `단원 ${memberCount}명`,
-    node.childCount > 0 ? `하위 그룹 ${node.childCount}개` : null,
-    leaderName ? `관리자 ${leaderName}` : null,
-    `나는 ${role}`,
-  ].filter(Boolean);
+    {label: '단원', value: `${memberCount}명`},
+    node.childCount > 0
+      ? {label: '하위 그룹', value: `${node.childCount}개`}
+      : null,
+    leaderName ? {label: '관리자', value: leaderName} : null,
+  ].filter(f => f !== null);
 
   return (
     <View style={styles.titleBlock}>
@@ -505,176 +492,74 @@ function GroupTitle({
           </View>
         )}
         <ErrorText message={nameError} />
-        <AppText style={styles.facts}>{facts.join(' · ')}</AppText>
+        <View style={styles.facts}>
+          {facts.map(f => (
+            <View key={f.label} style={styles.fact}>
+              <AppText style={styles.factLabel}>{f.label}</AppText>
+              <AppText style={styles.factValue}>{f.value}</AppText>
+            </View>
+          ))}
+        </View>
       </View>
       {action}
     </View>
   );
 }
 
-/** Less frequent actions at the bottom: make a subgroup, leave, delete. */
-function GroupSettings({
-  node,
-  blocked,
+/**
+ * "⋯" next to the title: the less frequent group actions (make a subgroup, leave, delete) in a
+ * small menu under the button. Members get only 그룹 나가기.
+ */
+function GroupMenu({
+  groupName,
   onSubgroup,
   onLeave,
   onDelete,
 }: {
-  node: GroupNode;
-  blocked: boolean;
-  onSubgroup: () => void;
-  onLeave?: () => void;
-  onDelete: () => void;
-}) {
-  return (
-    <View style={styles.settings}>
-      <AppText style={styles.sectionLabel}>그룹 설정</AppText>
-      <View style={styles.settingsActions}>
-        <Button label="하위 그룹 만들기" icon="plus" onPress={onSubgroup} />
-        {onLeave ? <Button label="그룹 나가기" onPress={onLeave} /> : null}
-        <Button
-          label="그룹 삭제"
-          variant="danger"
-          accessibilityLabel={`${node.group.name} 그룹 삭제`}
-          onPress={onDelete}
-        />
-      </View>
-      {blocked ? (
-        <AppText variant="caption">
-          하위 그룹이나 다른 구성원이 있으면 삭제할 수 없어요. 먼저 옮기거나
-          정리해 주세요.
-        </AppText>
-      ) : null}
-    </View>
-  );
-}
-
-/**
- * Search by email and add the checked people.
- * TODO(needs confirmation: plan.md 5.1 #28): the API matches one exact email only, so the
- * mockup's name search and the 소속 여부·상태 filters are left out.
- */
-function MemberSearch({
-  groupId,
-  groupName,
-  members,
-  onAsk,
-}: {
-  groupId: string;
   groupName: string;
-  members: MemberRow[];
-  onAsk: (action: GroupAction) => void;
+  onSubgroup?: () => void;
+  onLeave?: () => void;
+  onDelete?: () => void;
 }) {
-  const [email, setEmail] = useState('');
-  const [results, setResults] = useState<S['UserSummary'][] | null>(null);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [searching, setSearching] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const search = async () => {
-    const trimmed = email.trim();
-    if (!trimmed) {
-      setError('이메일을 입력해 주세요.');
-      return;
-    }
-    setSearching(true);
-    setError(null);
-    try {
-      setResults(await searchUsersByEmail(trimmed));
-      setChecked(new Set());
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setSearching(false);
-    }
-  };
-
-  const memberIds = new Set(members.map(m => m.membership.userId));
-  const selectable = (results ?? []).filter(
-    u => !memberIds.has(u.userId) && checked.has(u.userId),
+  const items: MenuEntry[] = [];
+  if (onSubgroup) {
+    items.push({
+      kind: 'item',
+      key: 'subgroup',
+      label: '하위 그룹 만들기',
+      onPress: onSubgroup,
+    });
+  }
+  if (onLeave) {
+    items.push({
+      kind: 'item',
+      key: 'leave',
+      label: '그룹 나가기',
+      onPress: onLeave,
+    });
+  }
+  if (onDelete) {
+    // Why it may be refused is in the confirm dialog that follows.
+    items.push({
+      kind: 'item',
+      key: 'delete',
+      label: '그룹 삭제',
+      destructive: true,
+      onPress: onDelete,
+    });
+  }
+  if (items.length === 0) return null;
+  const entries = items.flatMap((item, i): MenuEntry[] =>
+    i === 0 ? [item] : [{kind: 'divider', key: `d${i}`}, item],
   );
-
   return (
-    <View style={styles.card}>
-      <AppText style={styles.cardTitle}>단원 추가</AppText>
-      <View style={styles.searchRow}>
-        <TextField
-          value={email}
-          onChangeText={setEmail}
-          placeholder="이메일 주소 전체를 입력"
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="email-address"
-          onSubmitEditing={search}
-          accessibilityLabel="추가할 사람 이메일"
-          containerStyle={styles.flex}
-        />
-        <Button label="검색" onPress={search} loading={searching} />
-      </View>
-
-      {results ? (
-        <View>
-          {results.length === 0 ? (
-            <AppText variant="caption" style={styles.emptyRow}>
-              이 이메일로 가입한 사용자가 없어요.
-            </AppText>
-          ) : (
-            results.map(u => {
-              const member = memberIds.has(u.userId);
-              return (
-                <View
-                  key={u.userId}
-                  style={[
-                    styles.tableRow,
-                    checked.has(u.userId) && styles.tableRowChecked,
-                  ]}
-                >
-                  <View style={[styles.checkCell, member && styles.dimmed]}>
-                    <Checkbox
-                      checked={!member && checked.has(u.userId)}
-                      onChange={value => {
-                        if (member) return;
-                        const next = new Set(checked);
-                        if (value) next.add(u.userId);
-                        else next.delete(u.userId);
-                        setChecked(next);
-                      }}
-                      accessibilityLabel={`${u.displayName} 선택`}
-                    />
-                  </View>
-                  <AppText style={styles.nameCell} numberOfLines={1}>
-                    {u.displayName}
-                  </AppText>
-                  <AppText variant="caption">
-                    {member ? '이미 소속' : '미소속'}
-                  </AppText>
-                </View>
-              );
-            })
-          )}
-          <View style={styles.tableFooter}>
-            <AppText variant="caption">{selectable.length}명 선택</AppText>
-            <Button
-              label="추가"
-              variant="primary"
-              disabled={selectable.length === 0}
-              onPress={() =>
-                onAsk({
-                  kind: 'add',
-                  groupId,
-                  groupName,
-                  users: selectable.map(u => ({
-                    userId: u.userId,
-                    userName: u.displayName,
-                  })),
-                })
-              }
-            />
-          </View>
+    <PopupMenu accessibilityLabel={`${groupName} 그룹 메뉴`} entries={entries}>
+      {open => (
+        <View style={[styles.moreButton, open && styles.moreButtonOpen]}>
+          <Icon name="more" size={22} color={Colors.text} />
         </View>
-      ) : null}
-      <ErrorText message={error} />
-    </View>
+      )}
+    </PopupMenu>
   );
 }
 
@@ -705,57 +590,77 @@ function MemberList({
 }) {
   const leaderRow = members?.find(m => m.membership.role === 'LEADER');
   const menuOf = (membership: S['Membership'], name: string) => {
-    const options = [
-      {value: 'leader', label: '관리자로 지정'},
-      ...moveTargets.map(t => ({
-        value: `move:${t.value}`,
-        label: `${t.label}(으)로 옮기기`,
-      })),
-      {value: 'remove', label: '그룹에서 제외'},
+    const shortName = (label: string) => label.split(' / ').pop() ?? label;
+    const names = moveTargets.map(t => shortName(t.label));
+    const entries: MenuEntry[] = [
+      {
+        kind: 'item',
+        key: 'leader',
+        label: '관리자로 지정',
+        onPress: () =>
+          onAsk({
+            kind: 'leader',
+            groupId,
+            groupName,
+            membershipId: membership.membershipId,
+            userName: name,
+            formerLeaderName: leaderRow?.name ?? null,
+            formerLeaderIsMe: leaderRow?.membership.userId === userId,
+          }),
+      },
     ];
-    const pick = (value: string) => {
-      if (value === 'leader') {
-        onAsk({
-          kind: 'leader',
-          groupId,
-          groupName,
-          membershipId: membership.membershipId,
-          userName: name,
-          formerLeaderName: leaderRow?.name ?? null,
-          formerLeaderIsMe: leaderRow?.membership.userId === userId,
-        });
-      } else if (value === 'remove') {
-        onAsk({
-          kind: 'remove',
-          groupName,
-          membershipId: membership.membershipId,
-          userName: name,
-        });
-      } else {
-        const toGroupId = value.slice('move:'.length);
-        onAsk({
-          kind: 'move',
-          membershipId: membership.membershipId,
-          userName: name,
-          fromName: groupName,
-          toGroupId,
-          toName:
-            moveTargets
-              .find(t => t.value === toGroupId)
-              ?.label.split(' / ')
-              .pop() ?? '',
-        });
-      }
-    };
+    if (moveTargets.length > 0) {
+      entries.push(
+        {kind: 'divider', key: 'd1'},
+        {kind: 'header', key: 'move', label: '다른 그룹으로 옮기기'},
+        ...moveTargets.map((t, i): MenuEntry => {
+          const label = names[i];
+          // Two groups with the same name: tell them apart by where they sit.
+          const twin = names.filter(n => n === label).length > 1;
+          return {
+            kind: 'item',
+            key: `move:${t.value}`,
+            label,
+            note: twin
+              ? t.label.split(' / ').slice(0, -1).join(' › ')
+              : undefined,
+            onPress: () =>
+              onAsk({
+                kind: 'move',
+                membershipId: membership.membershipId,
+                userName: name,
+                fromName: groupName,
+                toGroupId: t.value,
+                toName: label,
+              }),
+          };
+        }),
+      );
+    }
+    entries.push(
+      {kind: 'divider', key: 'd2'},
+      {
+        kind: 'item',
+        key: 'remove',
+        label: '그룹에서 제외',
+        destructive: true,
+        onPress: () =>
+          onAsk({
+            kind: 'remove',
+            groupName,
+            membershipId: membership.membershipId,
+            userName: name,
+          }),
+      },
+    );
     return (
-      <Select
-        buttonLabel="관리"
-        buttonSize="sm"
-        accessibilityLabel={`${name} 관리`}
-        options={options}
-        value={undefined}
-        onChange={pick}
-      />
+      <PopupMenu accessibilityLabel={`${name} 관리`} entries={entries}>
+        {open => (
+          <View style={[styles.manageButton, open && styles.manageButtonOpen]}>
+            <AppText style={styles.manageText}>관리</AppText>
+          </View>
+        )}
+      </PopupMenu>
     );
   };
 
@@ -769,11 +674,6 @@ function MemberList({
       userId={userId}
       trailing={({membership, name}) =>
         membership.role === 'LEADER' ? null : menuOf(membership, name)
-      }
-      footnote={
-        leaderRow
-          ? '관리자는 다른 관리자를 정한 뒤에 옮기거나 제외할 수 있어요.'
-          : null
       }
     />
   );
@@ -804,6 +704,8 @@ function MemberSection({
   const [query, setQuery] = useState('');
   const [width, setWidth] = useState(0);
   const twoColumns = width >= TWO_COLUMNS_MIN_WIDTH;
+  // Both columns keep the same width, also when the last row has one person.
+  const cellWidth = twoColumns ? (width - Spacing.xl) / 2 : undefined;
   const shown = (members ?? []).filter(m =>
     m.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -815,7 +717,6 @@ function MemberSection({
         setWidth(event.nativeEvent.layout.width)
       }
     >
-      <AppText style={styles.sectionLabel}>단원</AppText>
       {loading && !members ? (
         <LoadingView />
       ) : error || !members ? (
@@ -847,36 +748,56 @@ function MemberSection({
               style={[styles.memberGrid, twoColumns && styles.memberGridTwo]}
             >
               {shown.map(row => (
-                <View
+                <MemberCell
                   key={row.membership.membershipId}
-                  style={[styles.memberRow, twoColumns && styles.memberRowHalf]}
-                >
-                  <View style={styles.avatar}>
-                    <AppText style={styles.avatarText}>
-                      {row.name.slice(0, 1)}
-                    </AppText>
-                  </View>
-                  <AppText style={styles.memberName} numberOfLines={1}>
-                    {row.name}
-                    {row.membership.userId === userId ? (
-                      <AppText variant="caption"> · 나</AppText>
-                    ) : null}
-                  </AppText>
-                  {row.membership.role === 'LEADER' ? (
-                    <View style={styles.roleTag}>
-                      <AppText style={styles.roleTagText}>
-                        {ROLE_LABELS.LEADER}
-                      </AppText>
-                    </View>
-                  ) : null}
-                  {trailing?.(row)}
-                </View>
+                  row={row}
+                  me={row.membership.userId === userId}
+                  width={cellWidth}
+                  trailing={trailing?.(row)}
+                />
               ))}
             </View>
           )}
           {footnote ? <AppText variant="caption">{footnote}</AppText> : null}
         </>
       )}
+    </View>
+  );
+}
+
+/** One member: avatar, name (mine after a round gray "나"), 관리자 tag, and the trailing menu. */
+function MemberCell({
+  row,
+  me,
+  width,
+  trailing,
+}: {
+  row: MemberRow;
+  me: boolean;
+  width: number | undefined;
+  trailing: ReactNode;
+}) {
+  return (
+    <View style={[styles.memberRow, width !== undefined && {width}]}>
+      <View style={styles.avatar}>
+        <AppText style={styles.avatarText}>{row.name.slice(0, 1)}</AppText>
+      </View>
+      <View style={styles.memberNameRow}>
+        {me ? (
+          <View style={styles.meBadge}>
+            <AppText style={styles.meBadgeText}>나</AppText>
+          </View>
+        ) : null}
+        <AppText style={styles.memberName} numberOfLines={1}>
+          {row.name}
+        </AppText>
+      </View>
+      {row.membership.role === 'LEADER' ? (
+        <View style={styles.roleTag}>
+          <AppText style={styles.roleTagText}>{ROLE_LABELS.LEADER}</AppText>
+        </View>
+      ) : null}
+      {trailing}
     </View>
   );
 }
@@ -1033,7 +954,12 @@ function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
           node={node}
           memberCount={members.data?.length ?? node.directMemberCount}
           leaderName={leaderNameOf(members.data)}
-          role="단원"
+          action={
+            <GroupMenu
+              groupName={node.group.name}
+              onLeave={node.myMembership ? () => setLeaving(true) : undefined}
+            />
+          }
         />
         <MemberSection
           members={members.data}
@@ -1042,16 +968,7 @@ function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
           onReload={members.reload}
           emptyText="아직 단원이 없어요."
           userId={user.userId}
-          footnote="그룹 구성은 관리자만 바꿀 수 있어요."
         />
-        {node.myMembership ? (
-          <View style={styles.settings}>
-            <AppText style={styles.sectionLabel}>그룹 설정</AppText>
-            <View style={styles.settingsActions}>
-              <Button label="그룹 나가기" onPress={() => setLeaving(true)} />
-            </View>
-          </View>
-        ) : null}
       </ScreenBody>
       {leaving && node.myMembership ? (
         <LeaveDialog
@@ -1076,6 +993,17 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
   },
   titleText: {flex: 1, minWidth: 240, gap: Spacing.xs},
+  titleActions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
+  moreButton: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    borderColor: Colors.line,
+  },
+  moreButtonOpen: {backgroundColor: Colors.navSelected},
   nameRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.xs},
   groupName: {fontSize: 28, lineHeight: 36, fontWeight: '700', flexShrink: 1},
   iconButton: {
@@ -1085,45 +1013,24 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.lg,
   },
-  facts: {fontSize: 15, color: Colors.textSecondary},
-  renameRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
-  sectionLabel: {fontSize: 14, fontWeight: '700', color: Colors.textSecondary},
-  card: {
-    gap: Spacing.md,
-    padding: Spacing.xl,
-    borderWidth: 1.5,
-    borderColor: Colors.line,
-    borderRadius: Radius.xl,
+  facts: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: Spacing.lg,
+    rowGap: Spacing.xs,
+    marginTop: Spacing.xs,
   },
-  cardTitle: {fontSize: 17, fontWeight: '700'},
+  fact: {flexDirection: 'row', alignItems: 'baseline', gap: 6},
+  factLabel: {fontSize: 14, color: Colors.textSecondary},
+  factValue: {fontSize: 15, fontWeight: '700', color: Colors.text},
+  renameRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
   notice: {
     gap: Spacing.xs,
     padding: Spacing.lg,
     borderRadius: Radius.lg,
     backgroundColor: Colors.sidebar,
   },
-  noticeFailed: {borderWidth: 1.5, borderColor: Colors.danger},
-  searchRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 52,
-    paddingHorizontal: Spacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.line,
-  },
-  tableRowChecked: {backgroundColor: Colors.sidebar},
-  checkCell: {width: 40},
-  dimmed: {opacity: 0.35},
-  nameCell: {flex: 1},
   emptyRow: {paddingVertical: Spacing.md},
-  tableFooter: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: Spacing.md,
-    gap: Spacing.md,
-  },
   members: {gap: Spacing.sm},
   filter: {
     flexDirection: 'row',
@@ -1141,6 +1048,16 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     columnGap: Spacing.xl,
   },
+  manageButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.lg,
+    borderWidth: 1.5,
+    borderColor: Colors.line,
+  },
+  manageButtonOpen: {backgroundColor: Colors.navSelected},
+  manageText: {fontSize: 13, fontWeight: '700', color: Colors.text},
   memberRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1149,7 +1066,6 @@ const styles = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: Colors.line,
   },
-  memberRowHalf: {width: '47%', flexGrow: 1},
   avatar: {
     width: 38,
     height: 38,
@@ -1161,7 +1077,22 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarText: {fontSize: 14, fontWeight: '700', color: Colors.textSecondary},
-  memberName: {flex: 1, fontSize: 15, fontWeight: '500'},
+  memberNameRow: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+  },
+  memberName: {flexShrink: 1, fontSize: 15, fontWeight: '500'},
+  meBadge: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: Colors.navSelected,
+  },
+  meBadgeText: {fontSize: 11, fontWeight: '700', color: Colors.textSecondary},
   roleTag: {
     paddingHorizontal: 9,
     paddingVertical: 3,
@@ -1169,13 +1100,6 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.navSelected,
   },
   roleTagText: {fontSize: 12, fontWeight: '700'},
-  settings: {
-    gap: Spacing.sm,
-    paddingTop: Spacing.lg,
-    borderTopWidth: 1,
-    borderTopColor: Colors.line,
-  },
-  settingsActions: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.sm},
   field: {gap: Spacing.sm},
   label: {fontSize: 14, fontWeight: '700'},
 });

@@ -1,6 +1,6 @@
 /**
  * Group management actions (ORG-003). Each one is confirmed in a dialog and sent right away;
- * nothing is staged on screen.
+ * nothing is staged on screen. Bringing people in (단원 추가) has no dialog: see bringIntoGroup.
  */
 import {
   addMember,
@@ -12,12 +12,6 @@ import {
 } from '@/data/groups';
 
 export type GroupAction =
-  | {
-      kind: 'add';
-      groupId: string;
-      groupName: string;
-      users: {userId: string; userName: string}[];
-    }
   | {
       kind: 'remove';
       groupName: string;
@@ -52,22 +46,9 @@ export type ConfirmText = {
   destructive: boolean;
 };
 
-function names(users: {userName: string}[]): string {
-  return users.length === 1
-    ? `${users[0].userName}님`
-    : `${users[0].userName}님 외 ${users.length - 1}명`;
-}
-
 /** What the confirmation dialog asks before the action is sent. */
 export function confirmTextOf(action: GroupAction): ConfirmText {
   switch (action.kind) {
-    case 'add':
-      return {
-        title: `${names(action.users)}을 ${action.groupName}에 추가할까요?`,
-        body: `추가하면 바로 ${action.groupName}의 악보와 공지를 볼 수 있어요.`,
-        confirmLabel: '추가',
-        destructive: false,
-      };
     case 'remove':
       return {
         title: `${action.userName}님을 ${action.groupName}에서 제외할까요?`,
@@ -106,8 +87,6 @@ export function confirmTextOf(action: GroupAction): ConfirmText {
 /** The notice shown after the action went through. */
 export function doneTextOf(action: GroupAction): string {
   switch (action.kind) {
-    case 'add':
-      return `${names(action.users)}을 ${action.groupName}에 추가했어요.`;
     case 'remove':
       return `${action.userName}님을 ${action.groupName}에서 제외했어요.`;
     case 'move':
@@ -119,42 +98,49 @@ export function doneTextOf(action: GroupAction): string {
   }
 }
 
-export type AddFailure = {userName: string; message: string};
-
-/**
- * Sends the action. Adding several people is one call each: when only some fail, the rest
- * stay added and the failures are returned; when all fail, the first error is thrown.
- */
-export async function runAction(action: GroupAction): Promise<AddFailure[]> {
+/** Sends the action. */
+export async function runAction(action: GroupAction): Promise<void> {
   switch (action.kind) {
-    case 'add': {
-      const failures: AddFailure[] = [];
-      let firstError: unknown;
-      for (const user of action.users) {
-        try {
-          await addMember(action.groupId, user.userId);
-        } catch (error) {
-          firstError ??= error;
-          failures.push({
-            userName: user.userName,
-            message: groupErrorMessage(error),
-          });
-        }
-      }
-      if (failures.length === action.users.length) throw firstError;
-      return failures;
-    }
     case 'remove':
       await removeMember(action.membershipId);
-      return [];
+      return;
     case 'move':
       await moveMember(action.membershipId, action.toGroupId);
-      return [];
+      return;
     case 'leader':
       await assignLeader(action.groupId, action.membershipId);
-      return [];
+      return;
     case 'deleteGroup':
       await deleteGroup(action.groupId);
-      return [];
+      return;
   }
+}
+
+/** Someone picked to join a group: moved from another group of the tree, or added from outside. */
+export type JoinPick =
+  | {kind: 'move'; userId: string; name: string; membershipId: string}
+  | {kind: 'add'; userId: string; name: string; email: string};
+
+/**
+ * Brings the picked people into `groupId`, one request each in order, and goes on past a
+ * failure: those who made it stay in, the rest come back with the reason.
+ * TODO(needs confirmation: api-spec §5.3): no bulk add or move exists. One person has one
+ * membership per tree, so people already in it are moved, not added (409 ALREADY_MEMBER).
+ */
+export async function bringIntoGroup(
+  groupId: string,
+  picks: JoinPick[],
+): Promise<{sent: number; failed: {pick: JoinPick; message: string}[]}> {
+  let sent = 0;
+  const failed: {pick: JoinPick; message: string}[] = [];
+  for (const pick of picks) {
+    try {
+      if (pick.kind === 'move') await moveMember(pick.membershipId, groupId);
+      else await addMember(groupId, pick.userId);
+      sent++;
+    } catch (error) {
+      failed.push({pick, message: groupErrorMessage(error)});
+    }
+  }
+  return {sent, failed};
 }
