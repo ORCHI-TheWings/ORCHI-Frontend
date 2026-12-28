@@ -19,11 +19,13 @@ export function useEditDraft({
   userId,
   scoreId,
   versionId,
+  versionStatus,
   log,
 }: {
   userId: string;
   scoreId: string;
   versionId: string;
+  versionStatus: string;
   log: EditLog;
 }) {
   const stored = useAsync(`edit-draft|${userId}|${scoreId}`, () =>
@@ -33,12 +35,13 @@ export function useEditDraft({
   const found = !decided && !stored.loading ? stored.data : null;
   const hasEdits = (draft: EditDraft) =>
     draft.history.length + draft.redo.length > 0;
+  // The same version in the same state; a first version saved since (DRAFT, now ACTIVE) is not.
+  const current = (draft: EditDraft) =>
+    draft.versionId === versionId && draft.versionStatus === versionStatus;
   /** Edits on the version being opened: they can be continued. */
-  const offer =
-    found && found.versionId === versionId && hasEdits(found) ? found : null;
+  const offer = found && current(found) && hasEdits(found) ? found : null;
   /** Edits on an older version (someone saved since): they can only be dropped. */
-  const outdated =
-    found && found.versionId !== versionId && hasEdits(found) ? found : null;
+  const outdated = found && !current(found) && hasEdits(found) ? found : null;
   const ready = !stored.loading && (decided || (!offer && !outdated));
 
   // Writes run one after another, so an older write never lands after a newer one.
@@ -59,10 +62,15 @@ export function useEditDraft({
       void enqueue(() => clearEditDraft(userId, scoreId));
     } else {
       void enqueue(() =>
-        writeEditDraft(userId, scoreId, {versionId, savedAt: nowIso(), ...log}),
+        writeEditDraft(userId, scoreId, {
+          versionId,
+          versionStatus,
+          savedAt: nowIso(),
+          ...log,
+        }),
       );
     }
-  }, [ready, log, enqueue, userId, scoreId, versionId]);
+  }, [ready, log, enqueue, userId, scoreId, versionId, versionStatus]);
 
   return {
     /** Still reading the device: wait before showing the editor's state. */
