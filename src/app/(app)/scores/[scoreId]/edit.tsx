@@ -203,6 +203,7 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
     userId: user.userId,
     scoreId: data.score.scoreId,
     versionId: data.version.versionId,
+    versionStatus: data.version.versionStatus,
     log: buffer.log,
   });
   const [restoring, setRestoring] = useState(false);
@@ -999,6 +1000,9 @@ function Editor({
           memberCount={memberCount}
           changes={editor.changes}
           edits={editor.edits}
+          // Saved on the server: drop the device copy now, not when the dialog closes, so
+          // the app closing in between cannot offer the same edits again.
+          onSaveSucceeded={() => void onFinished()}
           onSaved={next => {
             setSaveOpen(false);
             // Saved on the server: the copy on the device is done with.
