@@ -14,9 +14,10 @@ import {useCurrentUser} from '@/auth/session';
 import {OriginalPages} from '@/components/score/original-pages';
 import {NoteFilterMenu} from '@/components/score/note-filter';
 import {ScorePager} from '@/components/score/score-pager';
+import {ScoreSubBar} from '@/components/score/score-sub-bar';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
-import {PartTabs} from '@/components/ui/controls';
+import {PartTabs, Select} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
 import {
   EmptyView,
@@ -36,7 +37,6 @@ import {
   loadPartNotation,
 } from '@/data/scores';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
-import {formatRelativeDay} from '@/lib/format';
 import {
   hasBothNoteKinds,
   type NoteFilter,
@@ -199,6 +199,8 @@ function Viewer({
     [annotations, noteFilter],
   );
   const [pdfOpen, setPdfOpen] = useState(false);
+  const partName =
+    parts.find(p => p.scorePartId === partId)?.partName ?? '파트';
   // Without recognized measures (still reading, or reading failed) the originals are all
   // there is to show.
   const [mode, setMode] = useState<'score' | 'original'>(
@@ -244,94 +246,78 @@ function Viewer({
   return (
     <View style={styles.root}>
       <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <View style={styles.titleRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="뒤로"
-              onPress={() =>
-                router.canGoBack()
-                  ? router.back()
-                  : router.navigate(Routes.scores)
-              }
-              style={({pressed}) => [
-                styles.iconButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon name="back" />
-            </Pressable>
-            <View style={styles.titleText}>
-              <AppText style={styles.title} numberOfLines={1}>
-                {score.title}
-              </AppText>
-              <AppText variant="caption" numberOfLines={1}>
-                {formatRelativeDay(version.createdAt)} 업데이트
-              </AppText>
-            </View>
-          </View>
-          <View style={styles.actions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="PDF로 내보내기"
-              onPress={() => setPdfOpen(true)}
-              style={({pressed}) => [
-                styles.iconButton,
-                pressed && styles.pressed,
-              ]}
-            >
-              <Icon name="export" />
-            </Pressable>
-            {/* Practice starts from the 연습 tab, not from the viewer. */}
-            {canEdit ? (
-              <Button
-                label="편집"
-                onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
-              />
-            ) : null}
-          </View>
-        </View>
-        <View style={styles.headerRow}>
-          <View style={styles.tabsRow}>
-            {files.length > 0 ? (
-              <PartTabs
-                accessibilityLabel="보기"
-                options={[
-                  {value: 'score', label: '인식된 악보'},
-                  {value: 'original', label: '원본'},
-                ]}
-                value={mode}
-                onChange={setMode}
-              />
-            ) : null}
-            {mode === 'score' ? (
-              <PartTabs
-                accessibilityLabel="파트"
-                options={parts.map(p => ({
-                  value: p.scorePartId,
-                  label: p.partName,
-                }))}
-                value={partId}
-                onChange={onPartChange}
-              />
-            ) : null}
-          </View>
-          {mode === 'score' ? (
-            showFilter ? (
-              <NoteFilterMenu
-                value={noteFilter}
-                onChange={setNoteFilter}
-                bothKinds={bothKinds}
-              />
-            ) : null
-          ) : (
-            <AppText variant="caption">
-              올린 원본 그대로예요 ·{' '}
-              {files.length > 1 ? `${files.length}쪽` : '1개'}
-            </AppText>
-          )}
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="뒤로"
+          onPress={() =>
+            router.canGoBack() ? router.back() : router.navigate(Routes.scores)
+          }
+          style={({pressed}) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <Icon name="back" />
+        </Pressable>
+        <AppText style={styles.title} numberOfLines={1}>
+          {score.title}
+        </AppText>
+        <View style={styles.flex} />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="PDF로 내보내기"
+          onPress={() => setPdfOpen(true)}
+          style={({pressed}) => [styles.iconButton, pressed && styles.pressed]}
+        >
+          <Icon name="export" />
+        </Pressable>
+        {/* Practice starts from the 연습 tab, not from the viewer. */}
+        {canEdit ? (
+          <Button
+            label="편집"
+            onPress={() => router.push(Routes.scoreEditor(score.scoreId))}
+          />
+        ) : null}
       </View>
+      {/* Same fixed row as the editor's: part ▾ stays put whatever the title's length. */}
+      <ScoreSubBar>
+        {mode === 'score' ? (
+          <Select
+            accessibilityLabel={`파트: ${partName}, 바꾸기`}
+            buttonLabel={`${partName} ▾`}
+            buttonSize="xs"
+            options={parts.map(p => ({
+              value: p.scorePartId,
+              label: p.partName,
+            }))}
+            value={partId}
+            onChange={onPartChange}
+          />
+        ) : null}
+        {files.length > 0 ? (
+          <PartTabs
+            accessibilityLabel="보기"
+            options={[
+              {value: 'score', label: '인식된 악보'},
+              {value: 'original', label: '원본'},
+            ]}
+            value={mode}
+            onChange={setMode}
+          />
+        ) : null}
+        <View style={styles.flex} />
+        {mode === 'score' ? (
+          showFilter ? (
+            <NoteFilterMenu
+              value={noteFilter}
+              onChange={setNoteFilter}
+              bothKinds={bothKinds}
+            />
+          ) : null
+        ) : (
+          <AppText variant="caption" numberOfLines={1} style={styles.shrink}>
+            올린 원본 그대로예요 ·{' '}
+            {files.length > 1 ? `${files.length}쪽` : '1개'}
+          </AppText>
+        )}
+      </ScoreSubBar>
 
       <View
         style={styles.canvas}
@@ -379,37 +365,19 @@ function Viewer({
 const styles = StyleSheet.create({
   root: {flex: 1, backgroundColor: Colors.background},
   flex: {flex: 1},
+  // Same as the editor's header.
   header: {
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.md,
-    gap: Spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    minHeight: 60,
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.sm,
     borderBottomWidth: 1,
     borderBottomColor: Colors.line,
   },
-  headerRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: Spacing.md,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.xs,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  titleText: {flexShrink: 1, minWidth: 0},
-  title: {fontSize: 18, lineHeight: 24, fontWeight: '700'},
-  actions: {flexDirection: 'row', alignItems: 'center', gap: Spacing.sm},
-  tabsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    flexShrink: 1,
-  },
+  title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
+  shrink: {flexShrink: 1},
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
   canvasContent: {padding: Spacing.xl, justifyContent: 'center'},
   iconButton: {
