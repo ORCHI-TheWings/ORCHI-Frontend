@@ -1,5 +1,5 @@
 import {router, useLocalSearchParams} from 'expo-router';
-import {useMemo, useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
@@ -104,12 +104,15 @@ export default function ScoreViewerScreen() {
     groupId ? `viewer-manager|${user.userId}|${groupId}` : null,
     () => manageableScoreGroups(user.userId, [groupId ?? '']),
   );
-  useReloadOnFocus(managed.reload);
   const canEdit = !!groupId && !managed.loading && !!managed.data?.has(groupId);
-  const reloadBase = () => {
-    base.reload();
-    managed.reload();
-  };
+  const {reload: reloadScore} = base;
+  const {reload: reloadManaged} = managed;
+  const reloadBase = useCallback(() => {
+    reloadScore();
+    reloadManaged();
+  }, [reloadScore, reloadManaged]);
+  // Back from 편집: the score may have a new version (or its first), so read it again too.
+  useReloadOnFocus(reloadBase);
 
   if (base.data && !base.data.version) {
     const {score} = base.data;
@@ -136,7 +139,11 @@ export default function ScoreViewerScreen() {
       </>
     );
   }
-  if (base.loading || (base.data && notation.loading && !notation.data)) {
+  // A reload on focus keeps the page up until the new answer arrives.
+  if (
+    (base.loading && !base.data) ||
+    (base.data && notation.loading && !notation.data)
+  ) {
     return <LoadingView />;
   }
   if (base.error || notation.error || !base.data?.version || !notation.data) {

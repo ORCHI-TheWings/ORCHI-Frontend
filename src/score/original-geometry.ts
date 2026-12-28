@@ -162,7 +162,11 @@ export function rowLayout(row: StaffRow): RowLayout {
   };
 }
 
-/** The row layout a group of strokes is on: the row whose middle is nearest theirs. */
+/**
+ * The row layout a group of strokes is on. Dynamics are written under their staff, so ink
+ * between two lines belongs to the upper one: the lowest line whose staff starts above the
+ * ink (with one space of slack), else the first line.
+ */
 export function rowForInk(
   layouts: RowLayout[],
   ink: {x: number; y: number}[][],
@@ -177,14 +181,10 @@ export function rowForInk(
   }
   if (!Number.isFinite(minY)) return null;
   const middle = (minY + maxY) / 2;
-  let best: RowLayout | null = null;
-  for (const layout of layouts) {
-    if (
-      !best ||
-      Math.abs(layout.middle - middle) < Math.abs(best.middle - middle)
-    ) {
-      best = layout;
-    }
+  const sorted = [...layouts].sort((a, b) => a.middle - b.middle);
+  let best: RowLayout | null = sorted[0] ?? null;
+  for (const layout of sorted) {
+    if (layout.middle - layout.gap * 3 <= middle) best = layout;
   }
   return best;
 }
