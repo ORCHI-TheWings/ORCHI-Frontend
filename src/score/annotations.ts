@@ -42,13 +42,12 @@ export function strokeBody(
   page: number,
   points: [number, number][],
   tool: StrokeTool,
-): Schemas['AnnotationCreateRequest'] {
+): Schemas['SharedAnnotationAddition'] {
   return {
     measureId: null,
     sourcePosition: {page, points},
     annotationType: 'STROKE',
     contentPayload: {tool},
-    visibility: 'SHARED',
   };
 }
 

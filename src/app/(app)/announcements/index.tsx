@@ -54,7 +54,7 @@ export default function AnnouncementsScreen() {
           {data.length === 0 ? (
             <EmptyView
               title="아직 공지가 없어요"
-              body="관리자가 악보를 배포하거나 공지를 쓰면 여기에 보여요."
+              body="관리자가 악보를 바꾸거나 공지를 쓰면 여기에 보여요."
             />
           ) : (
             <View>

@@ -271,9 +271,7 @@ function UploadForm({
     if (missing || !groupId) return;
     upload.start({
       groupId,
-      // One name on screen; the API keeps both fields (api-spec §5.6).
       title: title.trim(),
-      songTitle: title.trim(),
       fileType: source,
       files: pages,
       parts: namedParts,

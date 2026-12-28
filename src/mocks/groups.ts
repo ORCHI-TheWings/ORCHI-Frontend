@@ -36,6 +36,7 @@ const groups: S['PartGroup'][] = [
     parentGroupId: null,
     rootGroupId: ROOT,
     name: mockGroups.orchestra.name,
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   },
   {
@@ -43,6 +44,7 @@ const groups: S['PartGroup'][] = [
     parentGroupId: ROOT,
     rootGroupId: ROOT,
     name: mockGroups.flutePart.name,
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   },
   {
@@ -50,6 +52,7 @@ const groups: S['PartGroup'][] = [
     parentGroupId: mockGroups.flutePart.groupId,
     rootGroupId: ROOT,
     name: mockGroups.flute1.name,
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   },
   {
@@ -57,6 +60,7 @@ const groups: S['PartGroup'][] = [
     parentGroupId: mockGroups.flutePart.groupId,
     rootGroupId: ROOT,
     name: '플루트 2nd',
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   },
 ];
@@ -194,6 +198,7 @@ export function createGroup(name: string): Promise<S['PartGroup']> {
     parentGroupId: null,
     rootGroupId: groupId,
     name,
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   };
   groups.push(group);
@@ -223,6 +228,7 @@ export function createSubGroup(
     parentGroupId,
     rootGroupId: parent.rootGroupId,
     name,
+    kind: 'ENSEMBLE',
     groupStatus: 'ACTIVE',
   };
   groups.push(group);

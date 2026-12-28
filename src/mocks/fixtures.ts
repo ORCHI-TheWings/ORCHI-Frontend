@@ -43,7 +43,6 @@ export const mockInstruments: Instrument[] = [
 type ScoreSeed = {
   key: string;
   title: string;
-  songTitle: string;
   bpm: number;
   tempoText: string;
   group: {groupId: string; name: string};
@@ -57,7 +56,6 @@ const SCORE_SEEDS: ScoreSeed[] = [
   {
     key: 'fate',
     title: '운명 교향곡',
-    songTitle: '교향곡 5번 1악장',
     bpm: 108,
     tempoText: '빠르게',
     group: mockGroups.flute1,
@@ -67,7 +65,6 @@ const SCORE_SEEDS: ScoreSeed[] = [
   {
     key: 'newworld',
     title: '신세계 교향곡',
-    songTitle: '교향곡 9번 4악장',
     bpm: 96,
     tempoText: '힘차게',
     group: mockGroups.flute1,
@@ -77,7 +74,6 @@ const SCORE_SEEDS: ScoreSeed[] = [
   {
     key: 'faun',
     title: '목신의 오후 전주곡',
-    songTitle: '목신의 오후에의 전주곡',
     bpm: 66,
     tempoText: '아주 느리게',
     group: mockGroups.flutePart,
@@ -87,7 +83,6 @@ const SCORE_SEEDS: ScoreSeed[] = [
   {
     key: 'carmen',
     title: '카르멘 모음곡',
-    songTitle: '카르멘 모음곡 1번',
     bpm: 120,
     tempoText: '경쾌하게',
     group: mockGroups.orchestra,
@@ -109,7 +104,6 @@ export const mockScores: Score[] = SCORE_SEEDS.map(seed => ({
   scoreId: `mock-score-${seed.key}`,
   groupId: seed.group.groupId,
   title: seed.title,
-  songTitle: seed.songTitle,
   sourceType: 'UPLOADED',
   group: {...seed.group},
 }));

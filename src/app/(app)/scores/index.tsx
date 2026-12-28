@@ -204,7 +204,7 @@ function ScoreCard({
             <AppText style={styles.cardTitle} numberOfLines={1}>
               {title}
             </AppText>
-            {published ? null : <Chip label="배포 전" />}
+            {published ? null : <Chip label="저장 전" />}
           </View>
           <AppText variant="caption" numberOfLines={1}>
             {subtitle}

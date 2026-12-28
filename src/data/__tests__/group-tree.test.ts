@@ -39,7 +39,14 @@ function makeGroup(
   name: string,
   groupStatus: PartGroup['groupStatus'] = 'ACTIVE',
 ): PartGroup {
-  return {groupId, parentGroupId, rootGroupId, name, groupStatus};
+  return {
+    groupId,
+    parentGroupId,
+    rootGroupId,
+    name,
+    kind: 'ENSEMBLE',
+    groupStatus,
+  };
 }
 
 function makeMembership(

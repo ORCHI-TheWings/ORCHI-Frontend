@@ -2,7 +2,7 @@ import {useCallback, useRef, useState} from 'react';
 
 import {pagePadding} from '@/components/score/score-page';
 import type {MeasureView} from '@/components/score/staff-system';
-import type {useDraftEditor} from '@/hooks/use-draft-editor';
+import type {EditBuffer} from '@/hooks/use-edit-buffer';
 import {strokeBody} from '@/score/annotations';
 import {SYMBOL_LABELS} from '@/score/notation';
 import {
@@ -13,7 +13,7 @@ import {
 } from '@/score/pen/interpret';
 import {systemGeometry} from '@/score/staff-geometry';
 
-type Editor = ReturnType<typeof useDraftEditor>;
+type Editor = EditBuffer;
 type Strokes = [number, number][][];
 
 /** "2박" for beat offset 1; half beats read "2.5박". */
@@ -118,7 +118,7 @@ export function useSmartPen({
     message: string,
   ) => {
     setUnsaved({pageIndex, strokes});
-    // Drafts can only hold SHARED annotations (plan.md 5.1 #19), as with the pen tool.
+    // Saved with the editor's other edits as shared notes, as with the pen tool.
     const saved = await editor.addAnnotations(
       '펜 필기 추가',
       strokes.map(points => strokeBody(pageIndex, points, 'pen')),
@@ -185,7 +185,6 @@ export function useSmartPen({
           `${measure.displayNumber}마디 ${SYMBOL_LABELS[symbol]} 추가`,
           measure.measureId,
           {
-            elementType: 'SYMBOL',
             beatOffset,
             duration,
             valuePayload: {symbol},

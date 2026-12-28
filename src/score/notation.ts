@@ -123,14 +123,14 @@ export const NOTE_LENGTHS: ReadonlyMap<number, NoteLength> = new Map([
 ]);
 
 /**
- * The PATCH body for a checked or corrected note (READ-008). A changed pitch goes back as the
+ * The correction for a checked or corrected note (READ-008). A changed pitch goes back as the
  * spec object, and a changed length sets `noteType` and `dots` from NOTE_LENGTHS; otherwise the
  * payload is sent as it was.
  */
 export function noteCorrection(
   element: MusicElement,
   draft: {pitch: string | null; duration: number},
-): Schemas['MusicElementUpdateRequest'] {
+): Omit<Schemas['MusicElementCorrection'], 'elementId'> {
   const pitch =
     draft.pitch !== null && draft.pitch !== notePitch(element)
       ? pitchFromName(draft.pitch)

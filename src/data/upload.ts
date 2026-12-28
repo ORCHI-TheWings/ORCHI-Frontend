@@ -28,7 +28,7 @@ export const UPLOAD_LIMITS = {
 
 export function createScore(
   groupId: string,
-  body: Pick<S['ScoreCreateRequest'], 'title' | 'songTitle'>,
+  body: Pick<S['ScoreCreateRequest'], 'title'>,
 ): Promise<S['Score']> {
   const request: S['ScoreCreateRequest'] = {...body, sourceType: 'UPLOADED'};
   if (USE_MOCKS) return mock.createScore(groupId, request);

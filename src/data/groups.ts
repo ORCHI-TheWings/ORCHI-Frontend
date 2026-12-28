@@ -226,13 +226,13 @@ export function groupErrorMessage(error: unknown): string {
       GROUP_HAS_OTHER_MEMBERS:
         '다른 구성원이 있어 삭제할 수 없어요. 구성원을 먼저 옮기거나 제외해 주세요.',
       FOREIGN_DRAFT_OPEN:
-        '다른 사람이 편집 중인 악보 초안이 있어 삭제할 수 없어요.',
+        '다른 사람이 올리고 아직 저장하지 않은 악보가 있어 삭제할 수 없어요.',
       LEADER_SUCCESSOR_REQUIRED:
         '관리자는 다른 관리자를 정한 뒤에 나가거나 옮기거나 제외할 수 있어요.',
       USE_DELETE_GROUP:
         '혼자 있는 그룹은 나갈 수 없어요. 그룹을 삭제해 주세요.',
       LEADER_HAS_OPEN_DRAFT:
-        '지금 관리자가 편집 중인 악보 초안이 있어요. 초안을 배포하거나 버린 뒤에 바꿀 수 있어요.',
+        '지금 관리자가 올리고 아직 저장하지 않은 악보가 있어요. 그 악보를 저장하거나 버린 뒤에 바꿀 수 있어요.',
       INVALID_REFERENCE: '같은 최상위 그룹 안에서만 옮길 수 있어요.',
       // TODO(needs confirmation: api-spec §5.3 소속 생성): the spec names no 409 code here; the
       // backend answers ALREADY_MEMBER when the user is already in the same tree.
