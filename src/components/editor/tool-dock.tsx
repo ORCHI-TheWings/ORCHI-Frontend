@@ -29,8 +29,6 @@ export type DockTool<K extends string> = {
   endsGroup?: boolean;
   /** A pen slot or the highlighter: drawn in its current color instead of a caption. */
   swatch?: {kind: 'pen' | 'highlighter'; color: string; width: number};
-  /** A black text button instead of an icon ("악보 고치기 ▴"). */
-  text?: string;
 };
 
 const EDGE_GAP = 16;
@@ -220,28 +218,6 @@ export function ToolButton<K extends string>({
   onPress: () => void;
 }) {
   const color = selected ? Colors.onPrimary : Colors.text;
-  if (tool.text) {
-    return (
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={tool.label}
-        accessibilityState={{selected}}
-        onPress={onPress}
-        style={({pressed}) => [
-          styles.textButton,
-          vertical && styles.textButtonVertical,
-          pressed && styles.pressed,
-        ]}
-      >
-        <AppText
-          style={[styles.textButtonLabel, vertical && styles.textSmall]}
-          numberOfLines={vertical ? 3 : 1}
-        >
-          {tool.text}
-        </AppText>
-      </Pressable>
-    );
-  }
   return (
     <Pressable
       accessibilityRole="button"
@@ -372,26 +348,6 @@ const styles = StyleSheet.create({
   dot: {width: 22, height: 22, borderRadius: 11},
   // A black pen stays visible on the black selected background.
   dotOn: {borderWidth: 2, borderColor: Colors.onPrimary},
-  textButton: {
-    height: 40,
-    paddingHorizontal: 14,
-    marginHorizontal: 2,
-    borderRadius: 10,
-    backgroundColor: Colors.text,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  textButtonVertical: {
-    width: 52,
-    height: undefined,
-    minHeight: 48,
-    paddingHorizontal: 4,
-    paddingVertical: 6,
-    marginHorizontal: 0,
-    marginVertical: 2,
-  },
-  textButtonLabel: {color: Colors.onPrimary, fontSize: 14, fontWeight: '700'},
-  textSmall: {fontSize: 11, lineHeight: 14, textAlign: 'center'},
   highlight: {
     width: 26,
     height: 12,

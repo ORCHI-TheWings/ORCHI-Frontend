@@ -19,7 +19,6 @@ import {
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
-import {FixMenu, type FixItem} from '@/components/editor/fix-menu';
 import {MemoInput} from '@/components/editor/memo-input';
 import {MemoLayer} from '@/components/score/memo-layer';
 import {
@@ -94,12 +93,7 @@ import {
   strokeBody,
   type Stroke,
 } from '@/score/annotations';
-import {
-  SYMBOL_LABELS,
-  notePitch,
-  placedSymbolOf,
-  type DynamicSymbol,
-} from '@/score/notation';
+import {notePitch, placedSymbolOf} from '@/score/notation';
 import {
   addCustomColor,
   HIGHLIGHTER_WIDTHS,
@@ -124,34 +118,14 @@ const isPenSlot = (tool: unknown): tool is PenSlot =>
   PEN_SLOTS.includes(tool as PenSlot);
 
 /** Tools behind "악보 고치기": they change the recognized score, not draw over it. */
-type FixTool = 'smartPen' | DynamicSymbol | 'excludeMeasure' | 'correct';
-type Tool = PenSlot | 'highlighter' | 'eraser' | 'text' | FixTool;
-/** Buttons on the tool bar: the fix tools share one. */
-type DockKey = PenSlot | 'highlighter' | 'eraser' | 'text' | 'fix';
-
-/** The fix tools as word chips (mockup: "기호 넣기" row, then measure and note checks). */
-const FIX_ITEMS: FixItem<FixTool>[] = [
-  {key: 'smartPen', label: '손으로 그려 기호 넣기', chip: '손으로 그리기'},
-  {key: 'p', label: '여리게 p', chip: 'p', glyph: true},
-  {key: 'f', label: '세게 f', chip: 'f', glyph: true},
-  {key: 'crescendo', label: '크레센도', chip: 'cresc.'},
-  {key: 'decrescendo', label: '데크레센도', chip: 'decresc.'},
-  {key: 'accent', label: '악센트', chip: '악센트'},
-  {key: 'staccato', label: '스타카토', chip: '스타카토'},
-  {key: 'excludeMeasure', label: '마디 제외', chip: '마디 제외'},
-  {key: 'correct', label: '인식 확인', chip: '인식 확인'},
-];
-const SYMBOL_KEYS = 7;
-const fixGroups = (uncertain: number) => [
-  {title: '기호 넣기', items: FIX_ITEMS.slice(0, SYMBOL_KEYS)},
-  {
-    items: FIX_ITEMS.slice(SYMBOL_KEYS).map(item =>
-      item.key === 'correct' ? {...item, count: uncertain} : item,
-    ),
-  },
-];
-const fixToolOf = (tool: Tool | null) =>
-  FIX_ITEMS.find(item => item.key === tool);
+/**
+ * Layout A (team decision 2026-12-26): after the note tools only 악상 펜. Marks are written by
+ * hand and read by the recognition model, which is quicker than picking stamps; a big X over
+ * a measure leaves it out of practice. Uncertain notes are checked from their "?" marks and
+ * the check bar.
+ */
+type Tool = PenSlot | 'highlighter' | 'eraser' | 'text' | 'smartPen';
+type DockKey = Tool;
 
 /** Pinch zoom range: half a page up to 4×, like common PDF and note apps. */
 const ZOOM_MIN = 0.5;
@@ -665,8 +639,6 @@ function Editor({
       : null;
   // One finger draws only while strokes can be drawn; with notes hidden it scrolls again.
   const canDraw = drawTool !== null;
-  const symbolTool: DynamicSymbol | null =
-    tool && tool in SYMBOL_LABELS ? (tool as DynamicSymbol) : null;
   // One finger draws with these tools, so the page does not scroll under it.
   // "2 / 3쪽" while scrolling: the page whose top passed a third of the way down.
   const scrollPage = useScrollPage(
@@ -749,18 +721,6 @@ function Editor({
     const measure = measureById.get(measureId);
     if (!measure) return;
     const where = `${measure.displayNumber}마디`;
-    if (tool === 'correct') {
-      setCorrecting(measureId);
-      return;
-    }
-    if (tool === 'excludeMeasure') {
-      editor.setExcluded(
-        measure.isExcluded ? `${where} 다시 포함` : `${where} 제외`,
-        measureId,
-        !measure.isExcluded,
-      );
-      return;
-    }
     // The lift after a rub can also land as a tap; it must not erase more.
     if (tool === 'eraser' && clockNow() - lastRubAt.current < 400) return;
     if (tool === 'eraser' && mine) {
@@ -819,25 +779,6 @@ function Editor({
     }
     if (tool === 'text') {
       setMemoAt({pageIndex, measureId, x: location.x, y: location.y});
-      return;
-    }
-    if (symbolTool) {
-      // One tap adds the symbol to the measure. It is added as an evaluation symbol, the
-      // default of the former property panel (plan.md 5.1 #20).
-      // TODO(needs confirmation: plan.md 5.1 #20): whether a symbol should count in
-      // judgment or only be shown; the panel that let the user choose was removed.
-      // TODO(needs confirmation: api-spec §5.12): beat position/duration of a symbol is
-      // not specified; the whole measure is used.
-      editor.addElement(
-        `${where} ${SYMBOL_LABELS[symbolTool]} 추가`,
-        measure.measureId,
-        {
-          beatOffset: 0,
-          duration: 4,
-          valuePayload: {symbol: symbolTool},
-          sourcePosition: {},
-        },
-      );
     }
   };
 
@@ -857,15 +798,7 @@ function Editor({
   const floatBase = dockSide === 'bottom' ? inset.bottom : 0;
   const partName =
     parts.find(p => p.scorePartId === partId)?.partName ?? '파트';
-  const activeFix = fixToolOf(tool);
-  const dockSelected: DockKey | null = activeFix
-    ? 'fix'
-    : isPenSlot(tool) ||
-        tool === 'highlighter' ||
-        tool === 'eraser' ||
-        tool === 'text'
-      ? tool
-      : null;
+  const dockSelected: DockKey | null = tool;
   const dockTools: DockTool<DockKey>[] = [
     ...PEN_SLOTS.map((slot, i) => ({
       key: slot,
@@ -894,25 +827,16 @@ function Editor({
       hideLabel: true,
       endsGroup: true,
     },
-    // Shows the fix tool in use, so it is clear what a tap on the score does.
-    {
-      key: 'fix',
-      label: activeFix ? `악보 고치기: ${activeFix.label}` : '악보 고치기',
-      text: `${activeFix ? activeFix.chip : '악보 고치기'} ▴`,
-    },
+    // Changes the score itself (marks, measures), so only in 파트 악보.
+    {key: 'smartPen', label: '악상 펜', icon: 'smartPen', caption: '악상 펜'},
   ];
 
   /**
    * Tapping a pen picks it; tapping it again opens its colors and sizes, as in note apps.
-   * "악보 고치기" opens the fix tools.
    */
   const onDockSelect = (key: DockKey) => {
     setMemoAt(null);
-    if (key === 'fix') {
-      setPanel(panel === 'fix' ? null : 'fix');
-      return;
-    }
-    if (key === 'eraser') {
+    if (key === 'eraser' || key === 'smartPen') {
       setPanel(null);
       pickTool(tool === key ? null : key);
       return;
@@ -926,17 +850,8 @@ function Editor({
   };
 
   const dockPanel =
-    panel === 'fix' ? (
-      <FixMenu
-        groups={fixGroups(uncertainQueue.length)}
-        selected={activeFix?.key ?? null}
-        onSelect={key => {
-          setPanel(null);
-          pickTool(tool === key ? null : key);
-        }}
-      />
-    ) : panel &&
-      (isPenSlot(panel) || panel === 'highlighter' || panel === 'text') ? (
+    panel &&
+    (isPenSlot(panel) || panel === 'highlighter' || panel === 'text') ? (
       <ToolOptions
         key={panel}
         kind={isPenSlot(panel) ? 'pen' : panel}
@@ -975,8 +890,7 @@ function Editor({
 
   /** 내 메모 has no fix tools: they change the score everyone sees. */
   const changeNoteMode = (next: NoteMode) => {
-    if (next === 'mine' && fixToolOf(tool)) pickTool('pen0');
-    if (next === 'mine' && panel === 'fix') setPanel(null);
+    if (next === 'mine' && tool === 'smartPen') pickTool('pen0');
     setMemoAt(null);
     onNoteModeChange(next);
   };
@@ -1325,7 +1239,7 @@ function Editor({
           tools={
             mine
               ? dockTools
-                  .filter(item => item.key !== 'fix')
+                  .filter(item => item.key !== 'smartPen')
                   .map(item => ({...item, endsGroup: false}))
               : dockTools
           }
@@ -1445,18 +1359,12 @@ function Editor({
         />
       ) : null}
 
-      {tool === 'correct' || tool === 'smartPen' ? (
+      {tool === 'smartPen' ? (
         <View style={styles.footer}>
-          {tool === 'correct' ? (
-            <AppText variant="caption">
-              마디를 누르면 그 마디의 음높이와 길이를 확인하고 고칠 수 있어요.
-            </AppText>
-          ) : (
-            <AppText variant="caption" accessibilityLiveRegion="polite">
-              {smartPen.notice ??
-                '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
-            </AppText>
-          )}
+          <AppText variant="caption" accessibilityLiveRegion="polite">
+            {smartPen.notice ??
+              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외하고, 제외한 마디에 다시 X를 치면 되돌려요.'}
+          </AppText>
         </View>
       ) : null}
 
