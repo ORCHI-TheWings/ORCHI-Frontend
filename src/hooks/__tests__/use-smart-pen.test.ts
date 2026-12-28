@@ -79,6 +79,21 @@ describe('useSmartPen', () => {
     expect(hook.result.current.heldStrokes(0)).toEqual([]);
   });
 
+  it('brings back an excluded measure crossed out again', async () => {
+    reads({kind: 'include', measure});
+    const {editor, hook} = await setup();
+    await act(async () => hook.result.current.onInk(0, STROKES));
+    expect(hook.result.current.proposal?.accept).toBe('다시 포함');
+    await act(async () => hook.result.current.accept());
+
+    expect(editor.setExcluded).toHaveBeenCalledWith(
+      '5마디 제외 취소',
+      'm5',
+      false,
+    );
+    expect(hook.result.current.proposal).toBeNull();
+  });
+
   it('keeps the proposal and the strokes when accepting fails', async () => {
     reads({kind: 'exclude', measure});
     const {editor, hook} = await setup(false);
