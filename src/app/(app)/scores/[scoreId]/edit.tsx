@@ -265,6 +265,7 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
     userId: user.userId,
     scoreId: data.score.scoreId,
     versionId: data.version.versionId,
+    versionStatus: data.version.versionStatus,
     log: buffer.log,
   });
   const [restoring, setRestoring] = useState(false);
@@ -514,6 +515,8 @@ function Editor({
   const [checking, setChecking] = useState<{
     id: string;
     index: number;
+    /** Moved on by itself after a check: scroll to the note, as ‹ › do. */
+    advanced?: boolean;
   } | null>(null);
   const [saveReminderOpen, setSaveReminderOpen] = useState(false);
   // Where each page and system sits, to find the "?" marks and scroll to them.
@@ -561,7 +564,7 @@ function Editor({
     } else {
       // The note was checked: go on to the one now at its place.
       const index = Math.min(checking.index, uncertainQueue.length - 1);
-      setChecking({id: uncertainQueue[index].elementId, index});
+      setChecking({id: uncertainQueue[index].elementId, index, advanced: true});
     }
   }
   const checkedNote =
@@ -659,6 +662,23 @@ function Editor({
       x: Math.max(0, Spacing.xl + inset.left + spot.x - canvasWidth / 2),
     });
   };
+  // Scrolling is a side effect, so the move made while rendering scrolls after it.
+  const revealRef = useRef(reveal);
+  useEffect(() => {
+    revealRef.current = reveal;
+  });
+  const advancedTo = checking?.advanced ? checkedNote : undefined;
+  const advancedRef = useRef(advancedTo);
+  useEffect(() => {
+    advancedRef.current = advancedTo;
+  });
+  // Once per move: keyed by the note, not by its object (which changes with every edit).
+  const advancedId = advancedTo?.elementId;
+  useEffect(() => {
+    if (advancedId && advancedRef.current) {
+      revealRef.current(advancedRef.current);
+    }
+  }, [advancedId]);
   const checkAt = (index: number) => {
     const note = uncertainQueue[index];
     if (!note) return;
@@ -1568,6 +1588,9 @@ function Editor({
           memberCount={memberCount}
           changes={editor.changes}
           edits={editor.edits}
+          // Saved on the server: drop the device copy now, not when the dialog closes, so
+          // the app closing in between cannot offer the same edits again.
+          onSaveSucceeded={() => void onFinished()}
           onSaved={next => {
             setSaveOpen(false);
             // Saved on the server: the copy on the device is done with.
