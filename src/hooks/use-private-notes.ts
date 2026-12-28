@@ -2,7 +2,11 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
-import {createAnnotation, deleteAnnotation} from '@/data/editor';
+import {
+  createAnnotation,
+  deleteAnnotation,
+  updateAnnotation,
+} from '@/data/editor';
 
 type Annotation = Schemas['Annotation'];
 type Body = Omit<Schemas['AnnotationCreateRequest'], 'visibility'>;
@@ -10,15 +14,21 @@ type Body = Omit<Schemas['AnnotationCreateRequest'], 'visibility'>;
 /** What could not be saved yet; 다시 저장 runs it again. */
 type Failed =
   | {kind: 'add'; tempId: string; body: Body}
-  | {kind: 'remove'; annotation: Annotation};
+  | {kind: 'remove'; annotation: Annotation}
+  | {kind: 'move'; id: string; body: Body; before: Body};
 
 /**
  * One note in the undo history. Its id changes when a save comes back (temporary id → server
  * id) and when undo or redo writes it again, so it is kept in a box that follows it.
  */
 type Entry = {id: {current: string}; body: Body};
-/** One undo step: notes written and erased together (a rub erases several at once). */
-type Step = {added: Entry[]; removed: Entry[]};
+/** A note moved or resized in place (PATCH): the same note before and after. */
+type Move = {entry: Entry; before: Body; after: Body};
+/**
+ * One undo step: notes written and erased together (a rub erases several at once), or moved.
+ * An entry's body is the note as it is now, so writing it again puts it back where it was.
+ */
+type Step = {added: Entry[]; removed: Entry[]; moved?: Move[]};
 
 const bodyOf = (a: Annotation): Body => ({
   measureId: a.measureId,
@@ -112,6 +122,33 @@ export function usePrivateNotes({
     }
   }, []);
 
+  /** Shows a note at its new place and saves the place (one request: nothing is lost). */
+  const runMove = useCallback(async (id: string, body: Body, before: Body) => {
+    const placed = (b: Body) => (a: Annotation) =>
+      a.annotationId === id
+        ? {
+            ...a,
+            measureId: b.measureId ?? null,
+            sourcePosition: b.sourcePosition,
+          }
+        : a;
+    setNotes(list => list.map(placed(body)));
+    setPending(n => n + 1);
+    try {
+      await updateAnnotation(id, {
+        measureId: body.measureId ?? null,
+        sourcePosition: body.sourcePosition,
+      });
+    } catch (e) {
+      // Not moved on the server: show it where it still is.
+      setNotes(list => list.map(placed(before)));
+      setFailed(list => [...list, {kind: 'move', id, body, before}]);
+      setError(describe(e));
+    } finally {
+      setPending(n => n - 1);
+    }
+  }, []);
+
   /** Shows a note and saves it; `entry` follows its id for undo. */
   const write = useCallback(
     (body: Body, entry?: Entry) => {
@@ -174,13 +211,20 @@ export function usePrivateNotes({
    * The entry already following a note, so that every step naming it sees the id it gets when
    * written again (undo of an erase saves it under a new id).
    */
-  const entryOf = (annotation: Annotation): Entry =>
-    [...undoSteps, ...redoSteps]
-      .flatMap(step => [...step.added, ...step.removed])
-      .find(entry => entry.id.current === annotation.annotationId) ?? {
-      id: {current: annotation.annotationId},
-      body: bodyOf(annotation),
-    };
+  const entryOf = (annotation: Annotation): Entry => {
+    const found = [...undoSteps, ...redoSteps]
+      .flatMap(step => [
+        ...step.added,
+        ...step.removed,
+        ...(step.moved ?? []).map(m => m.entry),
+      ])
+      .find(entry => entry.id.current === annotation.annotationId);
+    if (!found) {
+      return {id: {current: annotation.annotationId}, body: bodyOf(annotation)};
+    }
+    found.body = bodyOf(annotation);
+    return found;
+  };
 
   /** Erases notes as one undo step. */
   const removeMany = (annotations: Annotation[]) => {
@@ -191,17 +235,24 @@ export function usePrivateNotes({
   };
   const remove = (annotation: Annotation) => removeMany([annotation]);
 
-  /** Swaps a note for a changed copy (moved or resized): deleted and written again. */
+  /**
+   * Moves or resizes a note. A saved note is changed in place with one request; one still
+   * being saved has no server id yet, so it is swapped for a copy (deleted and written again).
+   * Returns the box that follows the note's id, so a selection can follow it too.
+   */
   const replace = (annotation: Annotation, body: Body) => {
-    const removed: Entry = {
-      id: {current: annotation.annotationId},
-      body: bodyOf(annotation),
-    };
+    const entry = entryOf(annotation);
+    if (!annotation.annotationId.startsWith(LOCAL)) {
+      const before = entry.body;
+      entry.body = body;
+      void runMove(annotation.annotationId, body, before);
+      record({added: [], removed: [], moved: [{entry, before, after: body}]});
+      return entry.id;
+    }
     const added: Entry = {id: {current: ''}, body};
     erase(annotation);
     write(body, added);
-    record({added: [added], removed: [removed]});
-    /** Follows the copy's id (temporary, then the server's), so a selection can too. */
+    record({added: [added], removed: [entry]});
     return added.id;
   };
 
@@ -218,6 +269,12 @@ export function usePrivateNotes({
       if (note) erase(note);
     }
     for (const entry of putBack) write(entry.body, entry);
+    for (const {entry, before, after} of step.moved ?? []) {
+      const [from, to] =
+        direction === 'undo' ? [after, before] : [before, after];
+      entry.body = to;
+      void runMove(entry.id.current, to, from);
+    }
   };
 
   const undo = () => {
@@ -242,14 +299,16 @@ export function usePrivateNotes({
     setError(null);
     for (const item of again) {
       if (item.kind === 'add') void runAdd(item.tempId, item.body);
-      else {
+      else if (item.kind === 'move') {
+        void runMove(item.id, item.body, item.before);
+      } else {
         setNotes(list =>
           list.filter(a => a.annotationId !== item.annotation.annotationId),
         );
         void runRemove(item.annotation);
       }
     }
-  }, [failed, runAdd, runRemove]);
+  }, [failed, runAdd, runMove, runRemove]);
 
   const status: PrivateNotesStatus =
     pending > 0 ? 'saving' : failed.length > 0 ? 'failed' : 'saved';

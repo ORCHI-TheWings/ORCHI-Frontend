@@ -848,7 +848,15 @@ function Editor({
     page: number,
     box: MemoBox,
   ) => ({
-    measureId: annotation.measureId,
+    // The measure under the memo's new place (where its first letter sits): the eraser finds
+    // memos by the measure tapped.
+    measureId:
+      measureAt(
+        layout.pages[page] ?? [],
+        {pageWidth, padding, gap, systemTops},
+        box.x + box.h / 2,
+        box.y + box.h / 2,
+      ) ?? annotation.measureId,
     annotationType: annotation.annotationType,
     contentPayload: annotation.contentPayload,
     sourcePosition: {
