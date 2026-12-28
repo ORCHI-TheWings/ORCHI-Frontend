@@ -191,14 +191,17 @@ export function removeMember(membershipId: string): Promise<S['Membership']> {
   return delay(membership);
 }
 
-export function createGroup(name: string): Promise<S['PartGroup']> {
+export function createGroup(
+  name: string,
+  kind: S['PartGroup']['kind'] = 'ENSEMBLE',
+): Promise<S['PartGroup']> {
   const groupId = `mock-group-${uuidv7()}`;
   const group: S['PartGroup'] = {
     groupId,
     parentGroupId: null,
     rootGroupId: groupId,
     name,
-    kind: 'ENSEMBLE',
+    kind,
     groupStatus: 'ACTIVE',
   };
   groups.push(group);
