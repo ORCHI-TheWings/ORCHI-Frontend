@@ -313,8 +313,44 @@ export function endPracticeSession(
       ...buildReportPayloads(all, measures),
     };
     reports.set(sessionId, report);
+    const summarized = {...ended, resultSummary: summaryOf(all)};
+    sessions.set(sessionId, summarized);
+    return delay({session: summarized, report});
   }
   return delay({session: ended, report});
+}
+
+/** The session's result summary as the server reads it from the report (api-spec §5.15). */
+function summaryOf(
+  all: S['ComprehensiveFeedback'][],
+): S['PracticeResultSummary'] {
+  const judgmentCounts: S['JudgmentCounts'] = {
+    WITHIN: 0,
+    OUT_OF_RANGE: 0,
+    MISSED: 0,
+    DEFERRED: 0,
+    UNSUPPORTED: 0,
+    NOT_EVALUATED: 0,
+  };
+  const problemMeasures = new Set<string>();
+  for (const feedback of all) {
+    judgmentCounts[feedback.judgmentStatus] += 1;
+    if (
+      feedback.judgmentStatus === 'OUT_OF_RANGE' ||
+      feedback.judgmentStatus === 'MISSED'
+    ) {
+      problemMeasures.add(feedback.measureId);
+    }
+  }
+  const judged =
+    judgmentCounts.WITHIN + judgmentCounts.OUT_OF_RANGE + judgmentCounts.MISSED;
+  return {
+    accuracy: judged > 0 ? judgmentCounts.WITHIN / judged : null,
+    judgmentCounts,
+    problemMeasureCount: problemMeasures.size,
+    // The mock does not join neighbouring measures into ranges.
+    problemRangeCount: problemMeasures.size,
+  };
 }
 
 export function getPracticeSession(
@@ -744,12 +780,23 @@ export function createScorePart(
   scoreId: string,
   body: S['ScorePartCreateRequest'],
 ): Promise<S['ScorePart']> {
-  const index = mockScoreParts.filter(p => p.scoreId === scoreId).length + 1;
+  const partName = body.partName.trim();
+  const existing = mockScoreParts.filter(p => p.scoreId === scoreId);
+  if (existing.some(p => p.partName === partName)) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'PART_NAME_DUPLICATED',
+      }),
+    );
+  }
+  const index = existing.length + 1;
   const part: S['ScorePart'] = {
     scorePartId: `mock-part-${scoreId.replace(/^mock-score-/, '')}-p${index}`,
     scoreId,
     instrumentId: body.instrumentId ?? null,
-    partName: body.partName,
+    partName,
   };
   mockScoreParts.push(part);
   return delay(part);
@@ -758,6 +805,17 @@ export function createScorePart(
 export function createFirstVersion(
   scoreId: string,
 ): Promise<S['ScoreVersion']> {
+  if (
+    mockVersions.some(v => v.scoreId === scoreId && v.versionStatus === 'DRAFT')
+  ) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'DRAFT_ALREADY_OPEN',
+      }),
+    );
+  }
   const version: S['ScoreVersion'] = {
     versionId: `mock-version-${scoreId.replace(/^mock-score-/, '')}-1`,
     scoreId,
