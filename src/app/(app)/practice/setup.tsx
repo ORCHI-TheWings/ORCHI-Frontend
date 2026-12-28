@@ -42,7 +42,7 @@ import {
   type RangeMode,
 } from '@/data/snapshots';
 import {useRetryBody} from '@/hooks/use-retry-body';
-import {useAsync} from '@/hooks/use-async';
+import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {nowIso} from '@/lib/format';
 import {uuidv7} from '@/lib/uuid';
 import {
@@ -98,6 +98,11 @@ export default function PracticeSetupScreen() {
     const accompaniments = await listAccompanimentParts(version.versionId);
     return {version, parts, accompaniments};
   });
+  // Coming back to this screen (after 편집 saved a new version, say) reads the scores and
+  // their published versions again, so practice never starts on an older version. The
+  // shown data stays until the new one arrives.
+  useReloadOnFocus(scores.reload);
+  useReloadOnFocus(base.reload);
 
   // TODO(needs confirmation: plan.md 5.1 #4): which part is "mine" is not stored anywhere;
   // the first part is the default.

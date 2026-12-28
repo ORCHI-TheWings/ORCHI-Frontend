@@ -201,4 +201,17 @@ const SHAPES = {
       <Path d="M4 4l16 16" />
     </>
   ),
+  search: (
+    <>
+      <Circle cx={11} cy={11} r={7} />
+      <Path d="m20 20-3.5-3.5" />
+    </>
+  ),
+  more: (
+    <>
+      <Circle cx={5} cy={12} r={1.2} />
+      <Circle cx={12} cy={12} r={1.2} />
+      <Circle cx={19} cy={12} r={1.2} />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
