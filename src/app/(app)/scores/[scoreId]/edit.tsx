@@ -90,6 +90,7 @@ import {
   listScoreFiles,
   listScoreParts,
   loadPartNotation,
+  loadPartPages,
 } from '@/data/scores';
 import {useAsync} from '@/hooks/use-async';
 import {type EditBuffer, useEditBuffer} from '@/hooks/use-edit-buffer';
@@ -123,7 +124,12 @@ import {
   staffRows,
   type RowLayout,
 } from '@/score/original-geometry';
-import {measureBoxes, measureRanges, sheetsOfPart} from '@/score/sheets';
+import {
+  measureBoxes,
+  measureRanges,
+  otherPartsPages,
+  sheetsOfPart,
+} from '@/score/sheets';
 import type {UncertainSpot} from '@/score/uncertain-notes';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
@@ -183,13 +189,17 @@ async function loadEditor(scoreId: string) {
     listScoreParts(scoreId),
     findEditableVersion(scoreId),
   ]);
-  const [group, memberCount, annotations, files] = await Promise.all([
-    scoreGroupOf(score.groupId),
-    groupMemberCount(score.groupId).catch(() => null),
-    listAnnotations(version.versionId),
-    // The uploaded pages everything is drawn on.
-    listScoreFiles(version.versionId),
-  ]);
+  const [group, memberCount, annotations, files, partPages] = await Promise.all(
+    [
+      scoreGroupOf(score.groupId),
+      groupMemberCount(score.groupId).catch(() => null),
+      listAnnotations(version.versionId),
+      // The uploaded pages everything is drawn on.
+      listScoreFiles(version.versionId),
+      // Pages holding only other parts are left out of a part's pages.
+      loadPartPages(version.versionId, parts).catch(() => ({})),
+    ],
+  );
   return {
     score,
     parts,
@@ -197,6 +207,7 @@ async function loadEditor(scoreId: string) {
     group,
     memberCount,
     files,
+    partPages,
     // Shared notes are edited and saved with save-edits; private notes (내 메모) are the
     // user's own and saved one by one (api-spec §5.13).
     annotations: annotations.filter(a => a.visibility === 'SHARED'),
@@ -407,6 +418,7 @@ function Editor({
   group,
   memberCount,
   files,
+  partPages,
   buffer,
   partId,
   onPartChange,
@@ -497,8 +509,9 @@ function Editor({
   );
   // The uploaded pages of this part, everything drawn over them (no page is redrawn).
   const sheets = useMemo(
-    () => sheetsOfPart(files, editor.measures),
-    [files, editor.measures],
+    () =>
+      sheetsOfPart(files, editor.measures, otherPartsPages(partPages, partId)),
+    [files, editor.measures, partPages, partId],
   );
   const boxes = useMemo(() => measureBoxes(editor.measures), [editor.measures]);
   const ranges = useMemo(() => measureRanges(boxes), [boxes]);
