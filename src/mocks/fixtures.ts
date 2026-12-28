@@ -228,6 +228,9 @@ export function generateMeasures(
       displayNumber: String(n),
       playOrder: n,
       isExcluded: false,
+      // Mock scores have no original pages, so no position on them either (as for a
+      // measure recognized before spec v1.6).
+      sourcePosition: null,
     });
   }
   measureCache.set(cacheKey, measures);

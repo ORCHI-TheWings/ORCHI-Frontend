@@ -18,6 +18,7 @@ const measure: Measure = {
   displayNumber: '5',
   playOrder: 5,
   isExcluded: false,
+  sourcePosition: null,
 };
 
 const STROKES: [number, number][][] = [

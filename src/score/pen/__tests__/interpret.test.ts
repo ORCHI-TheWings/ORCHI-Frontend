@@ -28,6 +28,7 @@ function measure(n: number, isExcluded = false): Measure {
     displayNumber: String(n),
     playOrder: n,
     isExcluded,
+    sourcePosition: null,
   };
 }
 
