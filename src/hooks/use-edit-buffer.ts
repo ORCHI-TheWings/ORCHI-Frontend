@@ -34,9 +34,8 @@ type Snapshot = {
 /*
  * Edits stay on the device until 저장 (api-spec v1.3 E-23): each change only updates the
  * lists here, and undo/redo replay them locally. Items added here get a `local:` id; the
- * server gives real ids when the edits are saved.
- * TODO(needs confirmation: team decision 2026-12-24 local temp save): the edits are lost
- * when the app is closed; keeping them needs a storage dependency.
+ * server gives real ids when the edits are saved. The log of changes (`EditLog`) is plain
+ * data, so it can be kept on the device and replayed after the app restarts.
  */
 type Op =
   | {kind: 'addAnnotation'; label: string; annotation: Annotation}
@@ -46,6 +45,9 @@ type Op =
   | {kind: 'removeElement'; label: string; element: Element}
   | {kind: 'correctElement'; label: string; before: Element; after: Element}
   | {kind: 'batch'; label: string; ops: Op[]};
+
+/** The changes made and undone, in order: enough to rebuild the edits. */
+export type EditLog = {history: Op[]; redo: Op[]};
 
 const LOCAL = 'local:';
 export const isLocalId = (id: string) => id.startsWith(LOCAL);
@@ -263,6 +265,27 @@ export function useEditBuffer({
   });
 
   const edits = useMemo(() => buildSaveEdits(base, state), [base, state]);
+  const log = useMemo<EditLog>(
+    () => ({history, redo: redoStack}),
+    [history, redoStack],
+  );
+
+  /**
+   * Replays a stored log. Every part the log touches must be loaded first, so that removed
+   * and corrected items are found in the lists.
+   */
+  const restore = (saved: EditLog) => {
+    setState(s =>
+      saved.history.reduce((acc, op) => applyOp(acc, op, false), s),
+    );
+    setHistory(saved.history);
+    setRedoStack(saved.redo);
+    // New items must not reuse a `local:` id from the log.
+    const numbers = JSON.stringify(saved).match(/"local:(\d+)"/g) ?? [];
+    for (const match of numbers) {
+      nextId.current = Math.max(nextId.current, Number(match.slice(7, -1)));
+    }
+  };
 
   return {
     measures: state.measures,
@@ -270,6 +293,8 @@ export function useEditBuffer({
     annotations: state.annotations,
     loadedParts,
     loadPart,
+    log,
+    restore,
     /** Labels of the edits made, in order (undone ones left out). */
     changes: history.map(op => op.label),
     /** The edits to save; empty when everything was undone. */
