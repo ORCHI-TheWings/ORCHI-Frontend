@@ -87,9 +87,12 @@ export function useSmartPen({
   symbols,
   pageWidth,
   gap,
+  scorePartId,
   onHandwritingSaved,
 }: {
   editor: Editor;
+  /** The part being edited; handwriting is kept on it. */
+  scorePartId: string;
   pages: MeasureView[][][];
   /** Symbols drawn under each measure, in drawing order, by measureId. */
   symbols: Record<string, {symbols: PenSymbol[]} | undefined>;
@@ -121,7 +124,9 @@ export function useSmartPen({
     // Saved with the editor's other edits as shared notes, as with the pen tool.
     const saved = await editor.addAnnotations(
       '펜 필기 추가',
-      strokes.map(points => strokeBody(pageIndex, points, 'pen')),
+      strokes.map(points =>
+        strokeBody(pageIndex, points, 'pen', undefined, scorePartId),
+      ),
     );
     if (!saved) {
       // Another change was being saved, or the request failed (the editor shows why).

@@ -462,6 +462,7 @@ function StaffSystemImpl({
           fontSize={fontSize}
           fontWeight="600"
           fill={memo.color}
+          fillOpacity={memo.faded ? 0.35 : 1}
         >
           {memo.text}
         </SvgText>,

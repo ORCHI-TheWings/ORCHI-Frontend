@@ -46,6 +46,7 @@ async function setup(saves = true) {
       symbols: {},
       pageWidth: 600,
       gap: 7,
+      scorePartId: 'p1',
       onHandwritingSaved,
     }),
   );
