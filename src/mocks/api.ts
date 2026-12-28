@@ -7,6 +7,7 @@ import {Image} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {ApiError} from '@/api/errors';
+import {DEMO_PAGES} from '@/mocks/demo-pages';
 import {
   findGeneratedElement,
   generateElements,
@@ -503,22 +504,39 @@ function seedAnnotations(versionId: string) {
   if (seededAnnotations.has(versionId)) return;
   seededAnnotations.add(versionId);
   if (!/^mock-version-fate-\d+$/.test(versionId)) return;
+  const measures = generateMeasures(versionId, 'mock-part-fate-fl1');
   const memo = (
     n: number,
     text: string,
     visibility: S['AnnotationVisibility'],
     authorId: string,
-  ): S['Annotation'] => ({
-    annotationId: uuidv7(),
-    versionId,
-    authorId,
-    measureId: `mock-m-${versionId}-fl1-${n}`,
-    sourcePosition: {},
-    annotationType: 'MEMO',
-    contentPayload: {text},
-    visibility,
-    detached: false,
-  });
+  ): S['Annotation'] => {
+    const measureId = `mock-m-${versionId}-fl1-${n}`;
+    // Written just above its measure on the original page (divided by page width).
+    const at = measures.find(m => m.measureId === measureId)?.sourcePosition;
+    const pageWidth = DEMO_PAGES.find(
+      p => p.fileOrder === at?.fileOrder,
+    )?.width;
+    return {
+      annotationId: uuidv7(),
+      versionId,
+      authorId,
+      measureId,
+      sourcePosition:
+        at?.bbox && pageWidth
+          ? {
+              fileOrder: at.fileOrder,
+              page: at.page,
+              x: at.bbox.x / pageWidth,
+              y: (at.bbox.y - at.bbox.height * 0.9) / pageWidth,
+            }
+          : {},
+      annotationType: 'MEMO',
+      contentPayload: {text},
+      visibility,
+      detached: false,
+    };
+  };
   annotations.set(versionId, [
     memo(1, '여리게 시작', 'SHARED', 'mock-user-conductor'),
     memo(5, '숨 쉬기', 'PRIVATE', mockUserId),

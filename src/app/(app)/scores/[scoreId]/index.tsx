@@ -1,23 +1,19 @@
 import {router, useLocalSearchParams} from 'expo-router';
 import {useMemo, useState} from 'react';
-import {
-  type LayoutChangeEvent,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  View,
-} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
+import {StrokeLayer} from '@/components/editor/stroke-layer';
+import {MemoLayer} from '@/components/score/memo-layer';
+import {OriginalPager} from '@/components/score/original-pager';
 import {OriginalPages} from '@/components/score/original-pages';
 import {NoteFilterMenu} from '@/components/score/note-filter';
-import {ScorePager} from '@/components/score/score-pager';
 import {ScoreSubBar} from '@/components/score/score-sub-bar';
 import {PdfExportDialog} from '@/components/score/pdf-export-dialog';
 import {Button} from '@/components/ui/button';
-import {PartTabs, Select} from '@/components/ui/controls';
+import {Select} from '@/components/ui/controls';
 import {Icon} from '@/components/ui/icon';
 import {
   EmptyView,
@@ -42,13 +38,18 @@ import {
   type NoteFilter,
   passesNoteFilter,
   type Memo,
-  readMemo,
   onPart,
+  onSheet,
+  readMemo,
   readStroke,
-  readSymbol,
   type Stroke,
 } from '@/score/annotations';
-import {placedSymbolOf, type PlacedSymbol} from '@/score/notation';
+import {
+  measureBoxes,
+  measureRanges,
+  sheetsOfPart,
+  staffGapOf,
+} from '@/score/sheets';
 
 async function loadViewer(scoreId: string) {
   const [score, version, parts] = await Promise.all([
@@ -70,9 +71,8 @@ async function loadViewer(scoreId: string) {
 }
 
 /**
- * Score viewer (SCORE-003): the current version of a score with its notes, one page at a
- * time, turned sideways. Pages keep the editor's layout so strokes drawn per page land in
- * the same place.
+ * Score viewer (SCORE-003): the current version of a score, as the uploaded original pages
+ * with the notes written over them, one page at a time, turned sideways.
  * Opens from the score lists; practice and editing start from here.
  */
 export default function ScoreViewerScreen() {
@@ -154,7 +154,6 @@ export default function ScoreViewerScreen() {
       partId={selectedPartId ?? ''}
       onPartChange={setPartId}
       measures={notation.data.measures}
-      elements={notation.data.elements}
       onReloadFiles={reloadBase}
       canEdit={canEdit}
     />
@@ -169,7 +168,6 @@ function Viewer({
   partId,
   onPartChange,
   measures,
-  elements,
   files,
   onReloadFiles,
   canEdit,
@@ -178,7 +176,6 @@ function Viewer({
   partId: string;
   onPartChange: (id: string) => void;
   measures: Schemas['Measure'][];
-  elements: Schemas['MusicElement'][];
   onReloadFiles: () => void;
   canEdit: boolean;
 }) {
@@ -194,47 +191,39 @@ function Viewer({
   const [pdfOpen, setPdfOpen] = useState(false);
   const partName =
     parts.find(p => p.scorePartId === partId)?.partName ?? '파트';
-  // Without recognized measures (still reading, or reading failed) the originals are all
-  // there is to show.
-  const [mode, setMode] = useState<'score' | 'original'>(
-    measures.length === 0 && files.length > 0 ? 'original' : 'score',
-  );
-  const [canvasWidth, setCanvasWidth] = useState(0);
-  const [canvasHeight, setCanvasHeight] = useState(0);
   const partMeasureIds = useMemo(
     () => new Set(measures.map(m => m.measureId)),
     [measures],
   );
-  const {marks, placedMemos} = useMemo(() => {
-    const result: Record<string, {symbols: PlacedSymbol[]; memos: Memo[]}> = {};
-    // Memos written where the page was tapped; older ones sit above their measure.
-    const placed: Memo[] = [];
-    const entry = (measureId: string) =>
-      (result[measureId] ??= {symbols: [], memos: []});
-    for (const element of elements) {
-      const placed = placedSymbolOf(element);
-      if (placed) entry(element.measureId).symbols.push(placed);
-    }
-    for (const annotation of visibleNotes) {
-      if (!annotation.measureId || !partMeasureIds.has(annotation.measureId))
-        continue;
-      const symbol = readSymbol(annotation);
-      if (symbol) entry(annotation.measureId).symbols.push({symbol});
-      const memo = readMemo(annotation);
-      if (memo?.at) placed.push(memo);
-      else if (memo) entry(annotation.measureId).memos.push(memo);
-    }
-    return {marks: result, placedMemos: placed};
-  }, [elements, visibleNotes, partMeasureIds]);
+  // Everything is drawn on the uploaded pages: notes saved on the app's own drawn pages
+  // (no file) are not shown.
+  const sheets = useMemo(
+    () => sheetsOfPart(files, measures),
+    [files, measures],
+  );
+  const boxes = useMemo(() => measureBoxes(measures), [measures]);
+  const ranges = useMemo(() => measureRanges(boxes), [boxes]);
+  const memos = useMemo(
+    () =>
+      visibleNotes
+        .filter(a => !a.measureId || partMeasureIds.has(a.measureId))
+        .map(readMemo)
+        .filter((m): m is Memo => m?.at?.fileOrder !== undefined),
+    [visibleNotes, partMeasureIds],
+  );
   const strokes = useMemo(
     () =>
       visibleNotes
         .map(readStroke)
-        .filter((s): s is Stroke => s !== null && onPart(s, partId)),
+        .filter(
+          (s): s is Stroke =>
+            s !== null && s.fileOrder !== undefined && onPart(s, partId),
+        ),
     [visibleNotes, partId],
   );
-
-  const fitWidth = Math.min(Math.max(canvasWidth - Spacing.xl * 2, 280), 760);
+  // TODO(needs confirmation: ORCHI-Backend page pixel size): a PDF is shown as it is, with
+  // nothing over it, until the app can learn the pixel size of its pages.
+  const pdf = files.some(f => f.fileType === 'PDF');
 
   return (
     <View style={styles.root}>
@@ -271,77 +260,64 @@ function Viewer({
       </View>
       {/* Same fixed row as the editor's: part ▾ stays put whatever the title's length. */}
       <ScoreSubBar>
-        {mode === 'score' ? (
-          <Select
-            accessibilityLabel={`파트: ${partName}, 바꾸기`}
-            buttonLabel={`${partName} ▾`}
-            buttonSize="xs"
-            options={parts.map(p => ({
-              value: p.scorePartId,
-              label: p.partName,
-            }))}
-            value={partId}
-            onChange={onPartChange}
-          />
-        ) : null}
-        {files.length > 0 ? (
-          <PartTabs
-            accessibilityLabel="보기"
-            options={[
-              {value: 'score', label: '인식된 악보'},
-              {value: 'original', label: '원본'},
-            ]}
-            value={mode}
-            onChange={setMode}
-          />
-        ) : null}
+        <Select
+          accessibilityLabel={`파트: ${partName}, 바꾸기`}
+          buttonLabel={`${partName} ▾`}
+          buttonSize="xs"
+          options={parts.map(p => ({
+            value: p.scorePartId,
+            label: p.partName,
+          }))}
+          value={partId}
+          onChange={onPartChange}
+        />
         <View style={styles.flex} />
-        {mode === 'score' ? (
-          showFilter ? (
-            <NoteFilterMenu
-              value={noteFilter}
-              onChange={setNoteFilter}
-              bothKinds={bothKinds}
-            />
-          ) : null
-        ) : (
-          <AppText variant="caption" numberOfLines={1} style={styles.shrink}>
-            올린 원본 그대로예요 ·{' '}
-            {files.length > 1 ? `${files.length}쪽` : '1개'}
-          </AppText>
-        )}
+        {showFilter ? (
+          <NoteFilterMenu
+            value={noteFilter}
+            onChange={setNoteFilter}
+            bothKinds={bothKinds}
+          />
+        ) : null}
       </ScoreSubBar>
 
-      <View
-        style={styles.canvas}
-        onLayout={(event: LayoutChangeEvent) => {
-          setCanvasWidth(event.nativeEvent.layout.width);
-          setCanvasHeight(event.nativeEvent.layout.height);
-        }}
-      >
-        {mode === 'original' ? (
-          <ScrollView contentContainerStyle={styles.canvasContent}>
-            {canvasWidth > 0 ? (
-              <OriginalPages
-                files={files}
-                width={fitWidth}
-                viewportHeight={canvasHeight}
-                onReload={onReloadFiles}
-              />
-            ) : null}
-          </ScrollView>
-        ) : measures.length === 0 ? (
+      <View style={styles.canvas}>
+        {pdf ? (
+          <OriginalPages
+            files={files}
+            width={0}
+            viewportHeight={0}
+            onReload={onReloadFiles}
+          />
+        ) : sheets.length === 0 ? (
           <EmptyView
-            title="아직 인식된 마디가 없어요"
-            body="악보 읽기가 끝나면 여기에 보여요."
+            title="원본 악보가 없어요"
+            body="올린 사진이나 PDF가 여기에 보여요."
           />
         ) : (
-          <ScorePager
-            measures={measures}
-            elements={elements}
-            marks={marks}
-            strokes={strokes}
-            memos={placedMemos}
+          <OriginalPager
+            sheets={sheets}
+            ranges={ranges}
+            onReload={onReloadFiles}
+            renderOverlay={(sheet, frame) => (
+              <>
+                <StrokeLayer
+                  width={frame.width}
+                  height={frame.height}
+                  strokes={strokes.filter(st => onSheet(st, sheet))}
+                  drawTool={null}
+                  onStrokeEnd={() => {}}
+                />
+                <MemoLayer
+                  memos={memos.filter(m => onSheet(m.at, sheet))}
+                  width={frame.width}
+                  gap={
+                    (staffGapOf(boxes, sheet.key) ?? frame.width / 140) *
+                    frame.scale
+                  }
+                />
+              </>
+            )}
           />
         )}
       </View>
@@ -372,7 +348,6 @@ const styles = StyleSheet.create({
   title: {flexShrink: 1, fontSize: 18, lineHeight: 24, fontWeight: '700'},
   shrink: {flexShrink: 1},
   canvas: {flex: 1, backgroundColor: Colors.sidebar},
-  canvasContent: {padding: Spacing.xl, justifyContent: 'center'},
   iconButton: {
     width: 44,
     height: 44,
