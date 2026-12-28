@@ -141,6 +141,7 @@ function ManageGroups({
   const [pending, setPending] = useState<GroupAction | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [addAnchor, setAddAnchor] = useState<Anchor | null>(null);
+  const [query, setQuery] = useState('');
   const addButton = useRef<ComponentRef<typeof View>>(null);
   const window = useWindowDimensions();
   const [dialog, setDialog] = useState<
@@ -179,6 +180,11 @@ function ManageGroups({
           node={selected}
           memberCount={memberCount}
           leaderName={leaderNameOf(members.data)}
+          search={
+            members.data?.length ? (
+              <MemberFilter value={query} onChange={setQuery} />
+            ) : null
+          }
           onRenamed={name =>
             changed({text: `그룹 이름을 '${name}'(으)로 바꿨어요.`})
           }
@@ -248,6 +254,7 @@ function ManageGroups({
             .filter(r => r.group.groupId !== selected.group.groupId)
             .map(r => ({value: r.group.groupId, label: labelOf(r)}))}
           onAsk={ask}
+          query={query}
         />
       </ScreenBody>
 
@@ -386,6 +393,7 @@ function GroupTitle({
   leaderName,
   onRenamed,
   action,
+  search,
 }: {
   node: GroupNode;
   memberCount: number;
@@ -393,6 +401,8 @@ function GroupTitle({
   /** Without it the name can't be changed (members). */
   onRenamed?: (name: string) => void;
   action?: ReactNode;
+  /** The member filter, at the right end of the facts line. */
+  search?: ReactNode;
 }) {
   const groupId = node.group.groupId;
   const name = node.group.name;
@@ -434,64 +444,69 @@ function GroupTitle({
   ].filter(f => f !== null);
 
   return (
-    <View style={styles.titleBlock}>
-      <View style={styles.titleText}>
-        {node.path.length > 0 ? (
-          <AppText variant="caption" numberOfLines={1}>
-            {node.path.join(' › ')}
-          </AppText>
-        ) : null}
-        {editing ? (
-          <View style={styles.renameRow}>
-            <TextField
-              accessibilityLabel="그룹 이름"
-              value={draftName}
-              onChangeText={setDraftName}
-              maxLength={50}
-              autoFocus
-              onSubmitEditing={confirmRename}
-              containerStyle={styles.flex}
-            />
-            <Button
-              label="취소"
-              disabled={renaming}
-              onPress={() => {
-                setEditing(false);
-                setDraftName(name);
-                setNameError(null);
-              }}
-            />
-            <Button
-              label="바꾸기"
-              variant="primary"
-              loading={renaming}
-              onPress={confirmRename}
-            />
-          </View>
-        ) : (
-          <View style={styles.nameRow}>
-            <AppText style={styles.groupName} numberOfLines={2}>
-              {name}
+    <View style={styles.titleWrap}>
+      <View style={styles.titleBlock}>
+        <View style={styles.titleText}>
+          {node.path.length > 0 ? (
+            <AppText variant="caption" numberOfLines={1}>
+              {node.path.join(' › ')}
             </AppText>
-            {onRenamed ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="그룹 이름 바꾸기"
+          ) : null}
+          {editing ? (
+            <View style={styles.renameRow}>
+              <TextField
+                accessibilityLabel="그룹 이름"
+                value={draftName}
+                onChangeText={setDraftName}
+                maxLength={50}
+                autoFocus
+                onSubmitEditing={confirmRename}
+                containerStyle={styles.flex}
+              />
+              <Button
+                label="취소"
+                disabled={renaming}
                 onPress={() => {
+                  setEditing(false);
                   setDraftName(name);
-                  setEditing(true);
+                  setNameError(null);
                 }}
-                style={({pressed}) => [
-                  styles.iconButton,
-                  pressed && styles.pressed,
-                ]}
-              >
-                <Icon name="edit" size={20} color={Colors.textFaint} />
-              </Pressable>
-            ) : null}
-          </View>
-        )}
-        <ErrorText message={nameError} />
+              />
+              <Button
+                label="바꾸기"
+                variant="primary"
+                loading={renaming}
+                onPress={confirmRename}
+              />
+            </View>
+          ) : (
+            <View style={styles.nameRow}>
+              <AppText style={styles.groupName} numberOfLines={2}>
+                {name}
+              </AppText>
+              {onRenamed ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="그룹 이름 바꾸기"
+                  onPress={() => {
+                    setDraftName(name);
+                    setEditing(true);
+                  }}
+                  style={({pressed}) => [
+                    styles.iconButton,
+                    pressed && styles.pressed,
+                  ]}
+                >
+                  <Icon name="edit" size={20} color={Colors.textFaint} />
+                </Pressable>
+              ) : null}
+            </View>
+          )}
+          <ErrorText message={nameError} />
+        </View>
+        {action}
+      </View>
+      <View style={styles.factsRow}>
         <View style={styles.facts}>
           {facts.map(f => (
             <View key={f.label} style={styles.fact}>
@@ -500,8 +515,8 @@ function GroupTitle({
             </View>
           ))}
         </View>
+        {search}
       </View>
-      {action}
     </View>
   );
 }
@@ -577,6 +592,7 @@ function MemberList({
   onReload,
   moveTargets,
   onAsk,
+  query,
 }: {
   userId: string;
   groupId: string;
@@ -587,6 +603,7 @@ function MemberList({
   onReload: () => void;
   moveTargets: {value: string; label: string}[];
   onAsk: (action: GroupAction) => void;
+  query: string;
 }) {
   const leaderRow = members?.find(m => m.membership.role === 'LEADER');
   const menuOf = (membership: S['Membership'], name: string) => {
@@ -672,6 +689,7 @@ function MemberList({
       onReload={onReload}
       emptyText="아직 단원이 없어요. 위의 '단원 추가'로 이메일을 찾아 넣어 주세요."
       userId={userId}
+      query={query}
       trailing={({membership, name}) =>
         membership.role === 'LEADER' ? null : menuOf(membership, name)
       }
@@ -680,6 +698,30 @@ function MemberList({
 }
 
 const TWO_COLUMNS_MIN_WIDTH = 620;
+
+/** The small name filter at the right of the facts line (search layout 3). */
+function MemberFilter({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <View style={styles.filter}>
+      <Icon name="search" size={16} color={Colors.textFaint} />
+      <TextInput
+        value={value}
+        onChangeText={onChange}
+        placeholder="이름으로 찾기"
+        placeholderTextColor={Colors.textFaint}
+        accessibilityLabel="단원 이름으로 찾기"
+        autoCorrect={false}
+        style={styles.filterInput}
+      />
+    </View>
+  );
+}
 
 /** The member list shared by managers and members: filter, rows, and the loading states. */
 function MemberSection({
@@ -691,6 +733,7 @@ function MemberSection({
   userId,
   trailing,
   footnote,
+  query,
 }: {
   members: MemberRow[] | undefined;
   loading: boolean;
@@ -700,8 +743,9 @@ function MemberSection({
   userId: string;
   trailing?: (row: MemberRow) => ReactNode;
   footnote?: string | null;
+  /** The name filter from MemberFilter. */
+  query: string;
 }) {
-  const [query, setQuery] = useState('');
   const [width, setWidth] = useState(0);
   const twoColumns = width >= TWO_COLUMNS_MIN_WIDTH;
   // Both columns keep the same width, also when the last row has one person.
@@ -727,18 +771,6 @@ function MemberSection({
         </AppText>
       ) : (
         <>
-          <View style={styles.filter}>
-            <Icon name="search" size={18} color={Colors.textFaint} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="단원 이름으로 찾기"
-              placeholderTextColor={Colors.textFaint}
-              accessibilityLabel="단원 이름으로 찾기"
-              autoCorrect={false}
-              style={styles.filterInput}
-            />
-          </View>
           {shown.length === 0 ? (
             <AppText variant="caption" style={styles.emptyRow}>
               &apos;{query.trim()}&apos;(이)라는 단원이 없어요.
@@ -945,6 +977,7 @@ function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
     loadMembers(node.group.groupId),
   );
   const [leaving, setLeaving] = useState(false);
+  const [query, setQuery] = useState('');
 
   return (
     <>
@@ -954,6 +987,11 @@ function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
           node={node}
           memberCount={members.data?.length ?? node.directMemberCount}
           leaderName={leaderNameOf(members.data)}
+          search={
+            members.data?.length ? (
+              <MemberFilter value={query} onChange={setQuery} />
+            ) : null
+          }
           action={
             <GroupMenu
               groupName={node.group.name}
@@ -968,6 +1006,7 @@ function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
           onReload={members.reload}
           emptyText="아직 단원이 없어요."
           userId={user.userId}
+          query={query}
         />
       </ScreenBody>
       {leaving && node.myMembership ? (
@@ -1013,12 +1052,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.lg,
   },
+  titleWrap: {gap: Spacing.sm},
+  factsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+    minHeight: 36,
+  },
   facts: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     columnGap: Spacing.lg,
     rowGap: Spacing.xs,
-    marginTop: Spacing.xs,
   },
   fact: {flexDirection: 'row', alignItems: 'baseline', gap: 6},
   factLabel: {fontSize: 14, color: Colors.textSecondary},
@@ -1035,13 +1082,15 @@ const styles = StyleSheet.create({
   filter: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 44,
+    gap: 6,
+    width: 240,
+    maxWidth: '100%',
+    height: 36,
     paddingHorizontal: Spacing.md,
-    borderRadius: Radius.lg,
+    borderRadius: 10,
     backgroundColor: Colors.fieldFill,
   },
-  filterInput: {flex: 1, minHeight: 44, fontSize: 15, color: Colors.text},
+  filterInput: {flex: 1, height: 36, fontSize: 14, color: Colors.text},
   memberGrid: {},
   memberGridTwo: {
     flexDirection: 'row',

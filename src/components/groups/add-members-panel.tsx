@@ -151,17 +151,6 @@ export function AddMembersPanel({
     }
   };
 
-  const moves = picks.filter(p => p.kind === 'move').length;
-  const adds = picks.length - moves;
-  const summary =
-    picks.length === 0
-      ? '넣을 사람을 골라 주세요.'
-      : moves && adds
-        ? `${moves}명은 옮기고, ${adds}명은 새로 넣어요.`
-        : moves
-          ? `${moves}명을 다른 그룹에서 옮겨요.`
-          : `${adds}명을 새로 넣어요.`;
-
   return (
     <Popover
       anchor={anchor}
@@ -227,6 +216,22 @@ export function AddMembersPanel({
           </AppText>
         ) : null}
 
+        {/* People found by email join the orchestra too; they come first. */}
+        {found.length > 0 ? (
+          <View>
+            <AppText style={styles.header}>새로 추가</AppText>
+            {found.map(f => (
+              <PickRow
+                key={f.userId}
+                name={f.name}
+                detail={f.email}
+                selected={picked(f.userId)}
+                onPress={() => toggle(f)}
+              />
+            ))}
+          </View>
+        ) : null}
+
         {groups.loading && !groups.data ? (
           <LoadingView />
         ) : groups.error ? (
@@ -254,25 +259,10 @@ export function AddMembersPanel({
           ))
         )}
 
-        {found.length > 0 ? (
-          <View>
-            <AppText style={styles.header}>이메일로 찾은 사람</AppText>
-            {found.map(f => (
-              <PickRow
-                key={f.userId}
-                name={f.name}
-                detail={f.email}
-                selected={picked(f.userId)}
-                onPress={() => toggle(f)}
-              />
-            ))}
-          </View>
-        ) : null}
-
         {!isEmail && sections.length === 0 && groups.data ? (
           <AppText variant="caption" style={styles.note}>
             {nameFilter
-              ? `'${query.trim()}'(이)라는 단원이 없어요. 악단 밖 사람은 가입한 이메일로 찾아 주세요.`
+              ? `'${query.trim()}'(이)라는 단원이 없어요. 가입한 이메일로 찾아 주세요.`
               : '가입한 이메일을 입력해 사람을 찾아 주세요.'}
           </AppText>
         ) : null}
@@ -285,9 +275,6 @@ export function AddMembersPanel({
           </AppText>
         ))}
         <View style={styles.footerRow}>
-          <AppText variant="caption" style={styles.flex}>
-            {summary}
-          </AppText>
           <Button
             label={picks.length > 0 ? `${picks.length}명 추가` : '추가'}
             variant="primary"
@@ -437,6 +424,6 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: '#EEEEF0',
   },
-  footerRow: {flexDirection: 'row', alignItems: 'center', gap: Spacing.md},
+  footerRow: {flexDirection: 'row', justifyContent: 'flex-end'},
   failure: {color: Colors.danger},
 });
