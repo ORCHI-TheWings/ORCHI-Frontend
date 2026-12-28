@@ -490,10 +490,18 @@ function PracticeRun({
       ? rest.left
       : null;
 
-  // The page turns by itself to the one holding the measure being played.
-  const autoPage = current
-    ? Math.max(0, sheetIndexOf(sheets, current))
-    : Math.max(0, first ? sheetIndexOf(sheets, first) : 0);
+  // The page turns by itself to the one holding the measure being played. A measure with no
+  // place on the originals (-1) keeps the page it was on, rather than jumping to the first.
+  const playedPage = current
+    ? sheetIndexOf(sheets, current)
+    : first
+      ? sheetIndexOf(sheets, first)
+      : 0;
+  const [lastPlayedPage, setLastPlayedPage] = useState(0);
+  if (playedPage >= 0 && playedPage !== lastPlayedPage) {
+    setLastPlayedPage(playedPage);
+  }
+  const autoPage = playedPage >= 0 ? playedPage : lastPlayedPage;
   const [manualPage, setManualPage] = useState<{
     page: number;
     anchor: number;
