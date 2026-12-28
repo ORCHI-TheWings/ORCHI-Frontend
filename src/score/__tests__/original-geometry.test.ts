@@ -79,6 +79,19 @@ describe('rowLayout', () => {
     expect(back.y).toBeCloseTo(140);
   });
 
+  it('gives ink between two lines to the upper one, written under its staff', () => {
+    const layouts = [rowLayout(bottom), rowLayout(top)];
+    const at = (y: number) => rowForInk(layouts, [[{x: 100, y}]])?.row;
+    // Under the upper staff, nearer the lower one: still the upper line's.
+    expect(at(172)).toBe(top);
+    expect(at(190)).toBe(top);
+    // Within a space above the lower staff, and on it: the lower line's.
+    expect(at(197)).toBe(bottom);
+    expect(at(214)).toBe(bottom);
+    // Above the first line.
+    expect(at(40)).toBe(top);
+  });
+
   /** Reads ink drawn on the sheet as the editor does. */
   const read = (ink: {x: number; y: number}[][]) => {
     const row = rowForInk([rowLayout(top), rowLayout(bottom)], ink);
