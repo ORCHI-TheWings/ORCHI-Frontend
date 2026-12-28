@@ -52,14 +52,20 @@ describe('readPenSettings', () => {
 
 describe('stroke and memo payloads', () => {
   it('saves and reads back a stroke color and width', () => {
-    const body = strokeBody(0, [[0.1, 0.2]], 'pen', {
+    const body = strokeBody({fileOrder: 1, page: 0}, [[0.1, 0.2]], 'pen', {
       color: '#D93025',
       width: 5,
     });
     const stroke = readStroke(
       annotation('STROKE', body.contentPayload, body.sourcePosition),
     );
-    expect(stroke).toMatchObject({tool: 'pen', color: '#D93025', width: 5});
+    expect(stroke).toMatchObject({
+      fileOrder: 1,
+      page: 0,
+      tool: 'pen',
+      color: '#D93025',
+      width: 5,
+    });
   });
 
   it('draws strokes saved before colors existed as before', () => {
@@ -102,7 +108,13 @@ describe('stroke and memo payloads', () => {
 
 describe('strokes by part', () => {
   it('keeps the part a stroke was drawn on; old strokes show everywhere', () => {
-    const body = strokeBody(0, [[0, 0]], 'pen', undefined, 'p1');
+    const body = strokeBody(
+      {fileOrder: 0, page: 0},
+      [[0, 0]],
+      'pen',
+      undefined,
+      'p1',
+    );
     const stroke = readStroke(
       annotation('STROKE', body.contentPayload, body.sourcePosition),
     );

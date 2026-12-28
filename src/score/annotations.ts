@@ -85,16 +85,20 @@ export function onPart(stroke: Stroke, scorePartId: string): boolean {
   return stroke.scorePartId === undefined || stroke.scorePartId === scorePartId;
 }
 
+/** A stroke drawn on a page of the originals (`at`), its points divided by the page width. */
 export function strokeBody(
-  page: number,
+  at: {fileOrder: number; page: number},
   points: [number, number][],
   tool: StrokeTool,
   style: {color: string; width: number} = STROKE_DEFAULTS[tool],
   scorePartId?: string,
 ): Schemas['SharedAnnotationAddition'] {
+  const {fileOrder, page} = at;
   return {
     measureId: null,
-    sourcePosition: scorePartId ? {page, points, scorePartId} : {page, points},
+    sourcePosition: scorePartId
+      ? {fileOrder, page, points, scorePartId}
+      : {fileOrder, page, points},
     annotationType: 'STROKE',
     contentPayload: {tool, color: style.color, width: style.width},
   };

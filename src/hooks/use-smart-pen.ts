@@ -1,17 +1,15 @@
-import {useCallback, useRef, useState} from 'react';
+import {useState} from 'react';
 
-import {pagePadding} from '@/components/score/score-page';
-import type {MeasureView} from '@/components/score/staff-system';
 import type {EditBuffer} from '@/hooks/use-edit-buffer';
 import {strokeBody} from '@/score/annotations';
 import {SYMBOL_LABELS} from '@/score/notation';
+import {rowForInk, type RowLayout} from '@/score/original-geometry';
 import {
   interpretInk,
   type PenReading,
   type PenSymbol,
   type PenSystem,
 } from '@/score/pen/interpret';
-import {systemGeometry} from '@/score/staff-geometry';
 
 type Editor = EditBuffer;
 type Strokes = [number, number][][];
@@ -81,23 +79,30 @@ export type PenProposal = {
  * needs a step to check the result). Strokes that read as nothing are saved as handwriting
  * at once. Until a save succeeds the strokes stay on screen.
  */
+/** A page of the originals as the smart pen reads it. */
+export type PenSheet = {
+  /** Which original page it is, kept with strokes saved as handwriting. */
+  at: {fileOrder: number; page: number};
+  /** Its width on screen: stroke points are divided by it. */
+  width: number;
+  /** Its staff lines, in screen pixels. */
+  rows: RowLayout[];
+};
+
 export function useSmartPen({
   editor,
-  pages,
+  sheetOf,
   symbols,
-  pageWidth,
-  gap,
   scorePartId,
   onHandwritingSaved,
 }: {
   editor: Editor;
   /** The part being edited; handwriting is kept on it. */
   scorePartId: string;
-  pages: MeasureView[][][];
+  /** The page with index `pageIndex`; null until it is laid out. */
+  sheetOf: (pageIndex: number) => PenSheet | null;
   /** Symbols drawn under each measure, in drawing order, by measureId. */
   symbols: Record<string, {symbols: PenSymbol[]} | undefined>;
-  pageWidth: number;
-  gap: number;
   /** Strokes were saved as handwriting: the screen should be showing handwriting. */
   onHandwritingSaved?: () => void;
 }) {
@@ -108,12 +113,6 @@ export function useSmartPen({
     strokes: Strokes;
   } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  // Top of each system on its page, by the system's first measure.
-  const systemTops = useRef(new Map<string, number>());
-
-  const onSystemLayout = useCallback((firstMeasureId: string, top: number) => {
-    systemTops.current.set(firstMeasureId, top);
-  }, []);
 
   const saveAsHandwriting = async (
     pageIndex: number,
@@ -121,11 +120,16 @@ export function useSmartPen({
     message: string,
   ) => {
     setUnsaved({pageIndex, strokes});
+    const sheet = sheetOf(pageIndex);
+    if (!sheet) {
+      setNotice('필기를 아직 저장하지 못했어요.');
+      return;
+    }
     // Saved with the editor's other edits as shared notes, as with the pen tool.
     const saved = await editor.addAnnotations(
       '펜 필기 추가',
       strokes.map(points =>
-        strokeBody(pageIndex, points, 'pen', undefined, scorePartId),
+        strokeBody(sheet.at, points, 'pen', undefined, scorePartId),
       ),
     );
     if (!saved) {
@@ -140,26 +144,36 @@ export function useSmartPen({
 
   /** Strokes of one group, from the layer of `pageIndex`. */
   const onInk = (pageIndex: number, strokes: Strokes) => {
-    const padding = pagePadding(pageWidth);
-    const systems: PenSystem[] = [];
-    for (const system of pages[pageIndex] ?? []) {
-      const top = systemTops.current.get(system[0]?.measure.measureId ?? '');
-      if (top === undefined) continue;
-      systems.push({
-        left: padding,
-        top,
-        geometry: systemGeometry(pageWidth - padding * 2, gap, system.length),
-        measures: system.map(view => ({
-          ...view,
-          symbols: symbols[view.measure.measureId]?.symbols ?? [],
-        })),
-      });
-    }
+    const sheet = sheetOf(pageIndex);
+    const width = sheet?.width ?? 0;
     // Stroke points are stored divided by the page width (StrokeLayer).
     const ink = strokes.map(stroke =>
-      stroke.map(([x, y]) => ({x: x * pageWidth, y: y * pageWidth})),
+      stroke.map(([x, y]) => ({x: x * width, y: y * width})),
     );
-    const reading = interpretInk(ink, systems, gap);
+    // The staff line the ink is on, laid out as the app's staff system (original-geometry):
+    // the reading works on that system's coordinates.
+    const row = sheet ? rowForInk(sheet.rows, ink) : null;
+    const systems: PenSystem[] = row
+      ? [
+          {
+            left: 0,
+            top: 0,
+            geometry: row.geometry,
+            measures: row.row.map(({measure}) => ({
+              measure,
+              elements: editor.elements.filter(
+                e => e.measureId === measure.measureId,
+              ),
+              symbols: symbols[measure.measureId]?.symbols ?? [],
+            })),
+          },
+        ]
+      : [];
+    const reading = interpretInk(
+      row ? ink.map(stroke => stroke.map(row.toSystem)) : ink,
+      systems,
+      row?.gap ?? 1,
+    );
     setNotice(null);
     if (reading.kind === 'ink') {
       void saveAsHandwriting(pageIndex, strokes, NOT_A_SYMBOL[reading.reason]);
@@ -237,7 +251,6 @@ export function useSmartPen({
     waiting: proposal !== null || unsaved !== null,
     canRetrySave: unsaved !== null,
     onInk,
-    onSystemLayout,
     accept,
     keepAsHandwriting,
     retrySave,
