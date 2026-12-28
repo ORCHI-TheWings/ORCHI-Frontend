@@ -128,12 +128,15 @@ async function describeGroup(
       getScorePart(session.scorePartId),
     ),
     range && range.mode !== 'ALL'
-      ? rangeDisplayNumbers(range, () =>
-          cached(
-            caches.notations,
-            `${session.versionId}|${session.scorePartId}`,
-            () => loadPartNotation(session.versionId, session.scorePartId),
-          ).then(n => n.measures),
+      ? rangeDisplayNumbers(
+          range,
+          () =>
+            cached(
+              caches.notations,
+              `${session.versionId}|${session.scorePartId}`,
+              () => loadPartNotation(session.versionId, session.scorePartId),
+            ).then(n => n.measures),
+          session.rangeDisplayNumbers,
         )
       : null,
   ]);

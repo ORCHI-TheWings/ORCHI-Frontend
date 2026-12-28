@@ -4,6 +4,7 @@ import {AppState} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {ApiError} from '@/api/errors';
+import {listVersions} from '@/data/scores';
 import {
   createFirstVersion,
   createScore,
@@ -111,14 +112,41 @@ export function useScoreUpload() {
 
       update({step: 'parts'});
       while (p.partsCreated < data.parts.length) {
-        await createScorePart(scoreId, data.parts[p.partsCreated]);
+        try {
+          await createScorePart(scoreId, data.parts[p.partsCreated]);
+        } catch (error) {
+          // A retry after a lost response: the first request made the part. The form already
+          // rules out two rows with the same name, so a duplicate can only be our own part.
+          if (
+            !(error instanceof ApiError) ||
+            error.code !== 'PART_NAME_DUPLICATED'
+          ) {
+            throw error;
+          }
+        }
         p.partsCreated += 1;
         update({partsDone: p.partsCreated});
       }
 
       update({step: 'files', filesDone: 0});
       if (!p.versionId) {
-        p.versionId = (await createFirstVersion(scoreId)).versionId;
+        try {
+          p.versionId = (await createFirstVersion(scoreId)).versionId;
+        } catch (error) {
+          // A retry after a lost response: the first request opened the draft. The score was
+          // made just now, so that draft is the only one open.
+          if (
+            !(error instanceof ApiError) ||
+            error.code !== 'DRAFT_ALREADY_OPEN'
+          ) {
+            throw error;
+          }
+          const draft = (await listVersions(scoreId)).find(
+            v => v.versionStatus === 'DRAFT',
+          );
+          if (!draft) throw error;
+          p.versionId = draft.versionId;
+        }
       }
       const versionId = p.versionId;
       if (!p.registered) {
