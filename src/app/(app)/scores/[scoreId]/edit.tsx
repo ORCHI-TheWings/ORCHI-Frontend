@@ -1103,7 +1103,9 @@ function Editor({
             <MyNotesStatus notes={myNotes} />
           ) : (
             <SaveButton
-              count={editor.changes.length}
+              // Steps that cancel out (drawn, then erased) leave nothing to send: off then, so
+              // an unchanged score sends no announcement.
+              count={editor.hasChanges ? editor.changes.length : 0}
               onPress={() =>
                 uncertainEverywhere.length > 0
                   ? setSaveReminderOpen(true)
