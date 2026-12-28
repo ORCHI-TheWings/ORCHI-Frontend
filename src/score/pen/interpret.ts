@@ -44,11 +44,13 @@ export type PenReading =
       duration: number;
     }
   | {kind: 'exclude'; measure: Measure}
+  /** An X over a measure already left out: bring it back (the X toggles, like the old tool). */
+  | {kind: 'include'; measure: Measure}
   | {kind: 'erase'; elements: MusicElement[]}
   /** Not turned into anything: the caller keeps the strokes as plain handwriting. */
   | {
       kind: 'ink';
-      reason: 'unread' | 'acrossMeasures' | 'tooShort' | 'alreadyExcluded';
+      reason: 'unread' | 'acrossMeasures' | 'tooShort';
     };
 
 /** Beat offsets a symbol can attach to: the note onsets, or the four beats of an empty measure. */
@@ -125,9 +127,10 @@ export function interpretInk(
     middleY >= geometry.staffTop - gap &&
     middleY <= geometry.staffBottom + gap
   ) {
-    return target.measure.isExcluded
-      ? {kind: 'ink', reason: 'alreadyExcluded'}
-      : {kind: 'exclude', measure: target.measure};
+    return {
+      kind: target.measure.isExcluded ? 'include' : 'exclude',
+      measure: target.measure,
+    };
   }
 
   // Ink covering symbols the user added removes them, whatever shape it has. Recognized
