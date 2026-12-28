@@ -33,7 +33,7 @@ import {
   type SheetSize,
 } from '@/components/score/original-sheet';
 import {ScoreSubBar} from '@/components/score/score-sub-bar';
-import {SystemPressArea} from '@/components/score/staff-system';
+import {SystemPressArea} from '@/components/score/score-marks';
 import {MEMO_LINE, MEMO_MIN_GAPS, type MemoBox} from '@/score/memo-box';
 import {
   NoteModeSwitch,
@@ -130,7 +130,7 @@ import {
   otherPartsPages,
   sheetsOfPart,
 } from '@/score/sheets';
-import type {UncertainSpot} from '@/score/uncertain-notes';
+import type {UncertainSpot} from '@/components/editor/uncertain-mark-layer';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
 import {SmartPenBar} from '@/components/editor/smart-pen-bar';

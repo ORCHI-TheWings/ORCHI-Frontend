@@ -26,7 +26,7 @@ import {
   type SheetSize,
 } from '@/components/score/original-sheet';
 import {PageIndicator, usePageSwipe} from '@/components/score/page-pager';
-import type {MeasureBadge, NoteMark} from '@/components/score/staff-system';
+import type {MeasureBadge, NoteMark} from '@/components/score/score-marks';
 import {useShell} from '@/components/shell/app-shell';
 import {Button} from '@/components/ui/button';
 import {

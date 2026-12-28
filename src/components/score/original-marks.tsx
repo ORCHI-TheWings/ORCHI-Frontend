@@ -16,12 +16,12 @@ import {
   SymbolMark,
   type MeasureBadge,
   type NoteMark,
-} from '@/components/score/staff-system';
+} from '@/components/score/score-marks';
 import {JudgmentColors} from '@/constants/theme';
 import type {RowLayout, ScreenBox} from '@/score/original-geometry';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {INK} from '@/score/pen-style';
-import type {UncertainSpot} from '@/score/uncertain-notes';
+import type {UncertainSpot} from '@/components/editor/uncertain-mark-layer';
 
 /** A note the recognizer was unsure of, drawn on the original: the middle of its glyph. */
 export type UncertainRing = {spot: UncertainSpot; cx: number; cy: number};

@@ -10,7 +10,7 @@ import {
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {CoverageBar, SessionChips} from '@/components/practice/summary-parts';
-import {StaffSystem, type MeasureView} from '@/components/score/staff-system';
+import {MeasureCrop} from '@/components/score/measure-crop';
 import {Button} from '@/components/ui/button';
 import {ConfirmDialog} from '@/components/ui/confirm-dialog';
 import {ErrorText} from '@/components/ui/controls';
@@ -42,7 +42,12 @@ import {useAsync} from '@/hooks/use-async';
 import {useStartAgain} from '@/hooks/use-start-again';
 import {percent} from '@/lib/format';
 import {sessionMarks} from '@/score/judgment';
-import {elementsByMeasure, sortByPlayOrder} from '@/score/notation';
+import {
+  measureBoxes,
+  otherPartsPages,
+  sheetIndexOf,
+  sheetsOfPart,
+} from '@/score/sheets';
 
 export default function PracticeResultScreen() {
   const {sessionId} = useLocalSearchParams<{sessionId: string}>();
@@ -271,30 +276,27 @@ function ProblemList({
   summary: SessionSummary;
   problems: ProblemItem[];
 }) {
-  const {notation, runs} = summary;
+  const {notation, runs, files, partPages, session} = summary;
   const [open, setOpen] = useState<string | null>(null);
   const [width, setWidth] = useState(0);
-  const ordered = useMemo(
-    () => sortByPlayOrder(notation.measures),
+  const {noteMarks, badges} = useMemo(() => sessionMarks(runs), [runs]);
+  // A problem measure is cut out of the original page it is on.
+  const sheets = useMemo(
+    () =>
+      sheetsOfPart(
+        files,
+        notation.measures,
+        otherPartsPages(partPages, session.scorePartId),
+      ),
+    [files, notation.measures, partPages, session.scorePartId],
+  );
+  const boxes = useMemo(
+    () => measureBoxes(notation.measures),
     [notation.measures],
   );
-  const byMeasure = useMemo(
-    () => elementsByMeasure(notation.elements),
-    [notation.elements],
-  );
-  const {noteMarks, badges} = useMemo(() => sessionMarks(runs), [runs]);
-
-  /*
-   * The excerpt is drawn from measure/element data, not cut out of the page image.
-   * TODO(needs confirmation: plan.md 5.0 #18): Measure has no page coordinates yet.
-   */
-  const excerpt = (measureId: string): MeasureView[] => {
-    const index = ordered.findIndex(m => m.measureId === measureId);
-    if (index < 0) return [];
-    return ordered.slice(index, index + 2).map(measure => ({
-      measure,
-      elements: byMeasure.get(measure.measureId) ?? [],
-    }));
+  const sheetOf = (measureId: string) => {
+    const measure = notation.measures.find(m => m.measureId === measureId);
+    return measure ? sheets[sheetIndexOf(sheets, measure)] : undefined;
   };
 
   return (
@@ -306,7 +308,7 @@ function ProblemList({
       {problems.map(problem => {
         const key = `${problem.measureId}-${problem.metricType}`;
         const expanded = open === key;
-        const measures = expanded ? excerpt(problem.measureId) : [];
+        const sheet = expanded ? sheetOf(problem.measureId) : undefined;
         return (
           <View key={key} style={styles.problem}>
             <View style={styles.problemRow}>
@@ -353,12 +355,13 @@ function ProblemList({
             </View>
             {expanded ? (
               <View style={styles.excerpt}>
-                {measures.length > 0 && width > 0 ? (
-                  <StaffSystem
-                    measures={measures}
+                {sheet && width > 0 ? (
+                  <MeasureCrop
+                    sheet={sheet}
+                    boxes={boxes}
+                    measureId={problem.measureId}
                     width={width - Spacing.lg * 2}
-                    gap={7}
-                    highlightMeasureId={problem.measureId}
+                    elements={notation.elements}
                     badges={badges}
                     noteMarks={noteMarks}
                   />
@@ -368,8 +371,8 @@ function ProblemList({
                   </AppText>
                 )}
                 <AppText variant="caption">
-                  {summary.isLatest ? '최신 악보' : '연습 당시 악보'} ·{' '}
-                  {problem.displayNumber}마디부터
+                  {summary.isLatest ? '최신 악보' : '연습 당시 악보'} 원본 ·{' '}
+                  {problem.displayNumber}마디와 앞뒤 마디
                 </AppText>
               </View>
             ) : null}
