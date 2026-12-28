@@ -1820,6 +1820,24 @@ export interface components {
             readonly playOrder: number;
             /** @description 편집 저장(`save-edits`)으로만 바뀐다 */
             isExcluded: boolean;
+            /** @description 원본 악보에서의 위치 (인식 결과). 이 개정(v1.6) 전에 인식한 마디는 `null`이다 */
+            readonly sourcePosition: components["schemas"]["MeasureSourcePosition"] | null;
+        };
+        /** @description 마디가 원본 악보에서 차지하는 위치. 인식 워커가 낸 값을 서버가 바꾸지 않고 저장한다 (E-27) */
+        MeasureSourcePosition: {
+            /** @description 마디가 있는 원본 파일. `ScoreFile.fileOrder`와 같은 값 */
+            fileOrder: number;
+            /** @description 그 파일 안의 쪽 번호. 0부터 센다. 이미지 파일은 항상 0 */
+            page: number;
+            /** @description 그 쪽에서 마디가 차지하는 사각형. 위치를 모르면 `null` */
+            bbox: components["schemas"]["PixelBox"] | null;
+        };
+        /** @description 원본 쪽의 픽셀 사각형. 원점은 쪽의 왼쪽 위다. 사진에 회전 정보(EXIF)가 있으면 그 방향으로 돌린 뒤의 픽셀이다 */
+        PixelBox: {
+            x: number;
+            y: number;
+            width: number;
+            height: number;
         };
         MusicElement: {
             /** Format: uuid */
@@ -1836,7 +1854,7 @@ export interface components {
             valuePayload: {
                 [key: string]: unknown;
             };
-            /** @description 원본 페이지·좌표. 생성 후 바뀌지 않는다 */
+            /** @description 원본 페이지·좌표. 생성 후 바뀌지 않는다. 인식한 요소의 값은 `MeasureSourcePosition`과 같은 형식이다 */
             sourcePosition: {
                 [key: string]: unknown;
             };
