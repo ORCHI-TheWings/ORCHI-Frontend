@@ -612,7 +612,7 @@ export interface paths {
         put?: never;
         /**
          * 파트 추가
-         * @description `addPart(part_name, instrument?)` 대응
+         * @description `addPart(part_name, instrument?)` 대응. 한 악보의 파트 이름은 서로 다르다 (E-26)
          */
         post: operations["createScorePart"];
         delete?: never;
@@ -639,7 +639,7 @@ export interface paths {
         head?: never;
         /**
          * 파트 수정
-         * @description 본문 `partName`·`instrumentId` (SP4)
+         * @description 본문 `partName`·`instrumentId` (SP4). 자기 이름을 그대로 보내는 것은 된다
          */
         patch: operations["updateScorePart"];
         trace?: never;
@@ -1589,16 +1589,19 @@ export interface components {
             scoreId: string;
             /** Format: uuid */
             instrumentId?: string | null;
+            /** @description 한 악보 안에서 서로 다르다 (E-26) */
             partName: string;
         };
         /** @description `addPart(part_name, instrument?)` 본문 */
         ScorePartCreateRequest: {
+            /** @description 앞뒤 공백은 지우고 저장한다 */
             partName: string;
             /** Format: uuid */
             instrumentId?: string | null;
         };
         /** @description 본문 `partName`·`instrumentId` (SP4) */
         ScorePartUpdateRequest: {
+            /** @description 앞뒤 공백은 지우고 저장한다 */
             partName?: string;
             /** Format: uuid */
             instrumentId?: string | null;
@@ -3499,6 +3502,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `PART_NAME_DUPLICATED` 이 악보에 같은 이름의 파트가 있음 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "PART_NAME_DUPLICATED";
+                    };
+                };
+            };
         };
     };
     getScorePart: {
@@ -3554,6 +3569,18 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description `PART_NAME_DUPLICATED` 이 악보의 다른 파트가 이미 쓰는 이름임 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "PART_NAME_DUPLICATED";
+                    };
+                };
+            };
         };
     };
     listScoreVersions: {
