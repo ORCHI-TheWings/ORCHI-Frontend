@@ -726,12 +726,23 @@ export function createScorePart(
   scoreId: string,
   body: S['ScorePartCreateRequest'],
 ): Promise<S['ScorePart']> {
-  const index = mockScoreParts.filter(p => p.scoreId === scoreId).length + 1;
+  const partName = body.partName.trim();
+  const existing = mockScoreParts.filter(p => p.scoreId === scoreId);
+  if (existing.some(p => p.partName === partName)) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'PART_NAME_DUPLICATED',
+      }),
+    );
+  }
+  const index = existing.length + 1;
   const part: S['ScorePart'] = {
     scorePartId: `mock-part-${scoreId.replace(/^mock-score-/, '')}-p${index}`,
     scoreId,
     instrumentId: body.instrumentId ?? null,
-    partName: body.partName,
+    partName,
   };
   mockScoreParts.push(part);
   return delay(part);
@@ -740,6 +751,17 @@ export function createScorePart(
 export function createFirstVersion(
   scoreId: string,
 ): Promise<S['ScoreVersion']> {
+  if (
+    mockVersions.some(v => v.scoreId === scoreId && v.versionStatus === 'DRAFT')
+  ) {
+    return Promise.reject(
+      new ApiError(409, {
+        title: 'Conflict',
+        status: 409,
+        code: 'DRAFT_ALREADY_OPEN',
+      }),
+    );
+  }
   const version: S['ScoreVersion'] = {
     versionId: `mock-version-${scoreId.replace(/^mock-score-/, '')}-1`,
     scoreId,
