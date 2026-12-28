@@ -313,8 +313,44 @@ export function endPracticeSession(
       ...buildReportPayloads(all, measures),
     };
     reports.set(sessionId, report);
+    const summarized = {...ended, resultSummary: summaryOf(all)};
+    sessions.set(sessionId, summarized);
+    return delay({session: summarized, report});
   }
   return delay({session: ended, report});
+}
+
+/** The session's result summary as the server reads it from the report (api-spec §5.15). */
+function summaryOf(
+  all: S['ComprehensiveFeedback'][],
+): S['PracticeResultSummary'] {
+  const judgmentCounts: S['JudgmentCounts'] = {
+    WITHIN: 0,
+    OUT_OF_RANGE: 0,
+    MISSED: 0,
+    DEFERRED: 0,
+    UNSUPPORTED: 0,
+    NOT_EVALUATED: 0,
+  };
+  const problemMeasures = new Set<string>();
+  for (const feedback of all) {
+    judgmentCounts[feedback.judgmentStatus] += 1;
+    if (
+      feedback.judgmentStatus === 'OUT_OF_RANGE' ||
+      feedback.judgmentStatus === 'MISSED'
+    ) {
+      problemMeasures.add(feedback.measureId);
+    }
+  }
+  const judged =
+    judgmentCounts.WITHIN + judgmentCounts.OUT_OF_RANGE + judgmentCounts.MISSED;
+  return {
+    accuracy: judged > 0 ? judgmentCounts.WITHIN / judged : null,
+    judgmentCounts,
+    problemMeasureCount: problemMeasures.size,
+    // The mock does not join neighbouring measures into ranges.
+    problemRangeCount: problemMeasures.size,
+  };
 }
 
 export function getPracticeSession(
