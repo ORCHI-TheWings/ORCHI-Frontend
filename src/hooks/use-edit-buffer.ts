@@ -306,6 +306,20 @@ export function useEditBuffer({
     redo,
     addAnnotation: (label: string, body: NoteBody) =>
       apply({kind: 'addAnnotation', label, annotation: newNote(body)}),
+    /** Swaps a note for a changed copy (a memo moved or resized), as one undo step. */
+    replaceAnnotation: (label: string, before: Annotation, body: NoteBody) => {
+      const after = newNote(body);
+      void apply({
+        kind: 'batch',
+        label,
+        ops: [
+          {kind: 'removeAnnotation', label, annotation: before},
+          {kind: 'addAnnotation', label, annotation: after},
+        ],
+      });
+      /** The copy's id, so a selection can follow it. */
+      return after.annotationId;
+    },
     /** Several notes as one change (one undo step). */
     addAnnotations: (label: string, bodies: NoteBody[]) =>
       apply({

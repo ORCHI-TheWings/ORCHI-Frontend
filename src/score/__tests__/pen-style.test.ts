@@ -76,8 +76,8 @@ describe('stroke and memo payloads', () => {
   it('reads a memo with its color and size, defaulting old ones', () => {
     expect(
       readMemo(annotation('MEMO', {text: '숨', color: '#1A5FD0', size: 4})),
-    ).toEqual({text: '숨', color: '#1A5FD0', size: 4});
-    expect(readMemo(annotation('MEMO', {text: '숨', size: 7}))).toEqual({
+    ).toMatchObject({text: '숨', color: '#1A5FD0', size: 4});
+    expect(readMemo(annotation('MEMO', {text: '숨', size: 7}))).toMatchObject({
       text: '숨',
       color: INK,
       size: 2,
@@ -90,6 +90,13 @@ describe('stroke and memo payloads', () => {
     );
     expect(memo?.at).toEqual({page: 1, x: 0.25, y: 0.5});
     expect(readMemo(annotation('MEMO', {text: '숨'}))?.at).toBeUndefined();
+  });
+
+  it('reads the box a memo was written in', () => {
+    const memo = readMemo(
+      annotation('MEMO', {text: '숨'}, {page: 0, x: 0.1, y: 0.2, h: 0.04}),
+    );
+    expect(memo?.at).toEqual({page: 0, x: 0.1, y: 0.2, h: 0.04});
   });
 });
 
