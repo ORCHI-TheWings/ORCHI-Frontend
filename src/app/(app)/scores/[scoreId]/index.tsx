@@ -41,6 +41,7 @@ import {
   hasBothNoteKinds,
   type NoteFilter,
   passesNoteFilter,
+  type Memo,
   readMemo,
   readStroke,
   readSymbol,
@@ -209,8 +210,7 @@ function Viewer({
     [measures],
   );
   const marks = useMemo(() => {
-    const result: Record<string, {symbols: PlacedSymbol[]; memos: string[]}> =
-      {};
+    const result: Record<string, {symbols: PlacedSymbol[]; memos: Memo[]}> = {};
     const entry = (measureId: string) =>
       (result[measureId] ??= {symbols: [], memos: []});
     for (const element of elements) {

@@ -1,10 +1,17 @@
-import {Fragment, useRef, useState, type ComponentRef} from 'react';
+import {
+  Fragment,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from 'react';
 import {Animated, Pressable, ScrollView, StyleSheet, View} from 'react-native';
 import {GestureDetector, usePanGesture} from 'react-native-gesture-handler';
 
 import {Icon, type IconName} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Colors, Radius} from '@/constants/theme';
+import {HIGHLIGHTER_OPACITY} from '@/score/pen-style';
 
 export type DockSide = 'top' | 'bottom' | 'left' | 'right';
 
@@ -20,6 +27,8 @@ export type DockTool<K extends string> = {
   caption?: string;
   /** Tools after this one start a new group (a divider is drawn). */
   endsGroup?: boolean;
+  /** A pen slot or the highlighter: drawn in its current color instead of a caption. */
+  swatch?: {kind: 'pen' | 'highlighter'; color: string; width: number};
 };
 
 const EDGE_GAP = 16;
@@ -54,12 +63,15 @@ export function ToolDock<K extends string>({
   tools,
   selected,
   onSelect,
+  panel,
 }: {
   side: DockSide;
   onSideChange: (side: DockSide) => void;
   tools: DockTool<K>[];
   selected: K | null;
   onSelect: (key: K) => void;
+  /** Options of the selected tool, shown beside the bar on the score's side. */
+  panel?: ReactNode;
 }) {
   const vertical = side === 'left' || side === 'right';
   const overlay = useRef<ComponentRef<typeof View>>(null);
@@ -178,11 +190,19 @@ export function ToolDock<K extends string>({
           </ScrollView>
         </Animated.View>
       </View>
+      {panel && !dragging ? (
+        <View
+          pointerEvents="box-none"
+          style={[styles.panel, styles[`panel_${side}`]]}
+        >
+          {panel}
+        </View>
+      ) : null}
     </View>
   );
 }
 
-function ToolButton<K extends string>({
+export function ToolButton<K extends string>({
   tool,
   selected,
   vertical,
@@ -207,12 +227,34 @@ function ToolButton<K extends string>({
         pressed && styles.pressed,
       ]}
     >
-      {tool.icon ? (
+      {tool.swatch?.kind === 'highlighter' ? (
+        <View
+          style={[
+            styles.highlight,
+            {
+              backgroundColor: tool.swatch.color,
+              opacity: HIGHLIGHTER_OPACITY + 0.35,
+            },
+          ]}
+        />
+      ) : tool.icon ? (
         <Icon name={tool.icon} size={20} color={color} />
       ) : (
         <AppText style={[styles.glyph, {color}]}>{tool.glyph}</AppText>
       )}
-      {tool.caption || (tool.icon && !tool.hideLabel) ? (
+      {tool.swatch?.kind === 'pen' ? (
+        <View
+          style={[
+            styles.ink,
+            {
+              height: Math.min(6, Math.max(2, tool.swatch.width)),
+              backgroundColor: tool.swatch.color,
+            },
+            selected && styles.inkOn,
+          ]}
+        />
+      ) : tool.swatch ? null : tool.caption ||
+        (tool.icon && !tool.hideLabel) ? (
         <AppText style={[styles.toolLabel, {color}]} numberOfLines={1}>
           {tool.caption ?? tool.label}
         </AppText>
@@ -302,6 +344,30 @@ const styles = StyleSheet.create({
     fontFamily: 'Georgia',
   },
   toolLabel: {fontSize: 10, lineHeight: 13, fontWeight: '600'},
+  ink: {width: 24, borderRadius: 3, marginTop: 3},
+  // A black pen stays visible on the black selected background.
+  inkOn: {borderWidth: 1, borderColor: Colors.onPrimary},
+  highlight: {
+    width: 26,
+    height: 12,
+    borderRadius: 3,
+    transform: [{skewX: '-14deg'}],
+  },
+  panel: {position: 'absolute'},
+  panel_left: {left: EDGE_GAP + BAR_THICKNESS.vertical + 8, top: EDGE_GAP},
+  panel_right: {right: EDGE_GAP + BAR_THICKNESS.vertical + 8, top: EDGE_GAP},
+  panel_top: {
+    left: EDGE_GAP,
+    right: EDGE_GAP,
+    top: 12 + BAR_THICKNESS.horizontal + 8,
+    alignItems: 'center',
+  },
+  panel_bottom: {
+    left: EDGE_GAP,
+    right: EDGE_GAP,
+    bottom: 12 + BAR_THICKNESS.horizontal + 8,
+    alignItems: 'center',
+  },
   dividerH: {
     alignSelf: 'stretch',
     height: 1,

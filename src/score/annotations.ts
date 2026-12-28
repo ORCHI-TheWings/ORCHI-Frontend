@@ -1,5 +1,6 @@
 import type {Schemas} from '@/api/client';
 import {isDynamicSymbol, type DynamicSymbol} from '@/score/notation';
+import {HIGHLIGHTER_COLORS, INK, isColor, TEXT_SCALES} from '@/score/pen-style';
 
 type Annotation = Schemas['Annotation'];
 
@@ -7,8 +8,8 @@ type Annotation = Schemas['Annotation'];
  * Annotation.sourcePosition / contentPayload are untyped objects in the spec
  * (api-spec §5.13). The demo uses:
  *   STROKE: sourcePosition {page, points: [[x, y], …]} (x, y divided by page width),
- *           contentPayload {tool: 'pen' | 'highlighter'}
- *   MEMO:   contentPayload {text}
+ *           contentPayload {tool: 'pen' | 'highlighter', color?: '#RRGGBB', width?: px}
+ *   MEMO:   contentPayload {text, color?: '#RRGGBB', size?: 0–4}
  *   SYMBOL: contentPayload {symbol}
  * TODO(needs confirmation: api-spec §5.13 Annotation payloads): replace with the spec's format.
  */
@@ -20,7 +21,19 @@ export type Stroke = {
   page: number;
   points: [number, number][];
   tool: StrokeTool;
+  color: string;
+  /** Line width in px at fit width. */
+  width: number;
 };
+
+/** How strokes saved before colors and sizes existed are drawn. */
+const STROKE_DEFAULTS: Record<StrokeTool, {color: string; width: number}> = {
+  pen: {color: INK, width: 2},
+  highlighter: {color: HIGHLIGHTER_COLORS[0], width: 14},
+};
+
+const isWidth = (value: unknown): value is number =>
+  typeof value === 'number' && value > 0 && value <= 40;
 
 export function readStroke(annotation: Annotation): Stroke | null {
   if (annotation.annotationType !== 'STROKE') return null;
@@ -33,28 +46,49 @@ export function readStroke(annotation: Annotation): Stroke | null {
       typeof p[0] === 'number' &&
       typeof p[1] === 'number',
   );
-  const tool =
-    annotation.contentPayload.tool === 'highlighter' ? 'highlighter' : 'pen';
-  return {annotation, page, points: valid, tool};
+  const payload = annotation.contentPayload;
+  const tool = payload.tool === 'highlighter' ? 'highlighter' : 'pen';
+  return {
+    annotation,
+    page,
+    points: valid,
+    tool,
+    color: isColor(payload.color) ? payload.color : STROKE_DEFAULTS[tool].color,
+    width: isWidth(payload.width) ? payload.width : STROKE_DEFAULTS[tool].width,
+  };
 }
 
 export function strokeBody(
   page: number,
   points: [number, number][],
   tool: StrokeTool,
+  style: {color: string; width: number} = STROKE_DEFAULTS[tool],
 ): Schemas['SharedAnnotationAddition'] {
   return {
     measureId: null,
     sourcePosition: {page, points},
     annotationType: 'STROKE',
-    contentPayload: {tool},
+    contentPayload: {tool, color: style.color, width: style.width},
   };
 }
 
-export function readMemo(annotation: Annotation): string | null {
+/** Text written on a measure, with its color and size (a TEXT_SCALES index). */
+export type Memo = {text: string; color: string; size: number};
+
+const DEFAULT_MEMO_SIZE = 2;
+
+export function readMemo(annotation: Annotation): Memo | null {
   if (annotation.annotationType !== 'MEMO') return null;
-  const text = annotation.contentPayload.text;
-  return typeof text === 'string' ? text : null;
+  const {text, color, size} = annotation.contentPayload;
+  if (typeof text !== 'string') return null;
+  return {
+    text,
+    color: isColor(color) ? color : INK,
+    size:
+      typeof size === 'number' && TEXT_SCALES[size] !== undefined
+        ? size
+        : DEFAULT_MEMO_SIZE,
+  };
 }
 
 export function readSymbol(annotation: Annotation): DynamicSymbol | null {
