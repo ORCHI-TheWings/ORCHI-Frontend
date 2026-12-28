@@ -54,6 +54,11 @@ export type PenSettings = {
   text: InkStyle;
   /** Colors added with "+", newest first. */
   customColors: string[];
+  /**
+   * Only an Apple Pencil draws and fingers scroll. null until a pencil is first used, which
+   * turns it on; after that the tool bar switch decides.
+   */
+  pencilOnly: boolean | null;
 };
 
 export const DEFAULT_PEN_SETTINGS: PenSettings = {
@@ -65,6 +70,7 @@ export const DEFAULT_PEN_SETTINGS: PenSettings = {
   highlighter: {color: HIGHLIGHTER_COLORS[0], size: 2},
   text: {color: INK, size: 2},
   customColors: [],
+  pencilOnly: null,
 };
 
 const HEX = /^#[0-9A-Fa-f]{6}$/;
@@ -108,6 +114,7 @@ export function readPenSettings(value: unknown): PenSettings {
     customColors: Array.isArray(raw.customColors)
       ? raw.customColors.filter(isColor).slice(0, MAX_CUSTOM_COLORS)
       : [],
+    pencilOnly: typeof raw.pencilOnly === 'boolean' ? raw.pencilOnly : null,
   };
 }
 
