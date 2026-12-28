@@ -1363,7 +1363,7 @@ function Editor({
         <View style={styles.footer}>
           <AppText variant="caption" accessibilityLiveRegion="polite">
             {smartPen.notice ??
-              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
+              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외하고, 제외한 마디에 다시 X를 치면 되돌려요.'}
           </AppText>
         </View>
       ) : null}
