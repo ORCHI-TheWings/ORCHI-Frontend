@@ -39,7 +39,7 @@ import {
   type GroupAction,
   runAction,
 } from '@/data/group-actions';
-import {type GroupNode, loadManagedTree} from '@/data/group-tree';
+import {type GroupNode, loadManagedTree, pathRowsOf} from '@/data/group-tree';
 import {
   createSubGroup,
   deleteGroup,
@@ -158,6 +158,9 @@ function ManageGroups({
   const labelOf = (node: GroupNode) =>
     [...node.path, node.group.name].join(' / ');
   const memberCount = members.data?.length ?? selected.directMemberCount;
+  const children = rows.filter(
+    r => r.group.parentGroupId === selected.group.groupId,
+  );
 
   /** After a change: fresh member list, tree and group list, and a notice of what happened. */
   const changed = (next: Notice) => {
@@ -180,6 +183,7 @@ function ManageGroups({
           node={selected}
           memberCount={memberCount}
           leaderName={leaderNameOf(members.data)}
+          crumbs={crumbsOf(selected, rows, onSelectGroup)}
           search={
             members.data?.length ? (
               <MemberFilter value={query} onChange={setQuery} />
@@ -255,7 +259,13 @@ function ManageGroups({
             .map(r => ({value: r.group.groupId, label: labelOf(r)}))}
           onAsk={ask}
           query={query}
+          // With subgroups this list is only the people not yet in one of them.
+          title={children.length > 0 ? '미배정' : undefined}
         />
+
+        {children.length > 0 ? (
+          <SubgroupCards nodes={children} onOpen={onSelectGroup} />
+        ) : null}
       </ScreenBody>
 
       {pending ? (
@@ -387,6 +397,21 @@ function LeaveDialog({
  * Breadcrumb, the group name (the pencil renames it in place), and one line of facts:
  * 단원 6명, 하위 그룹 2개, 관리자 김OO (light label, bold value).
  */
+type Crumb = {name: string; onPress?: () => void};
+
+/** The breadcrumb of `node`; ancestors inside the managed tree open when tapped. */
+function crumbsOf(
+  node: GroupNode,
+  rows: GroupNode[],
+  open: (groupId: string) => void,
+): Crumb[] {
+  const inTree = pathRowsOf(node, rows);
+  return node.path.map((name, i) => {
+    const row = inTree[i];
+    return row ? {name, onPress: () => open(row.group.groupId)} : {name};
+  });
+}
+
 function GroupTitle({
   node,
   memberCount,
@@ -394,6 +419,7 @@ function GroupTitle({
   onRenamed,
   action,
   search,
+  crumbs,
 }: {
   node: GroupNode;
   memberCount: number;
@@ -403,6 +429,8 @@ function GroupTitle({
   action?: ReactNode;
   /** The member filter, at the right end of the facts line. */
   search?: ReactNode;
+  /** Opens an ancestor in the managed tree from the breadcrumb; others stay plain text. */
+  crumbs?: Crumb[];
 }) {
   const groupId = node.group.groupId;
   const name = node.group.name;
@@ -435,8 +463,11 @@ function GroupTitle({
     }
   };
 
+  // With subgroups, the count is everyone under this group (the tree row's count).
   const facts = [
-    {label: '단원', value: `${memberCount}명`},
+    node.childCount > 0
+      ? {label: '전체 단원', value: `${node.memberCount}명`}
+      : {label: '단원', value: `${memberCount}명`},
     node.childCount > 0
       ? {label: '하위 그룹', value: `${node.childCount}개`}
       : null,
@@ -449,7 +480,21 @@ function GroupTitle({
         <View style={styles.titleText}>
           {node.path.length > 0 ? (
             <AppText variant="caption" numberOfLines={1}>
-              {node.path.join(' › ')}
+              {(crumbs ?? node.path.map((name): Crumb => ({name}))).map(
+                (c, i) => (
+                  <AppText key={`${i}-${c.name}`} variant="caption">
+                    {i > 0 ? ' › ' : ''}
+                    <AppText
+                      variant="caption"
+                      accessibilityRole={c.onPress ? 'link' : undefined}
+                      onPress={c.onPress}
+                      style={c.onPress ? styles.crumbLink : undefined}
+                    >
+                      {c.name}
+                    </AppText>
+                  </AppText>
+                ),
+              )}
             </AppText>
           ) : null}
           {editing ? (
@@ -593,6 +638,7 @@ function MemberList({
   moveTargets,
   onAsk,
   query,
+  title,
 }: {
   userId: string;
   groupId: string;
@@ -604,6 +650,7 @@ function MemberList({
   moveTargets: {value: string; label: string}[];
   onAsk: (action: GroupAction) => void;
   query: string;
+  title?: string;
 }) {
   const leaderRow = members?.find(m => m.membership.role === 'LEADER');
   const menuOf = (membership: S['Membership'], name: string) => {
@@ -687,9 +734,14 @@ function MemberList({
       loading={loading}
       error={error}
       onReload={onReload}
-      emptyText="아직 단원이 없어요. 위의 '단원 추가'로 이메일을 찾아 넣어 주세요."
+      emptyText={
+        title
+          ? '모두 하위 그룹에 나뉘었어요.'
+          : "아직 단원이 없어요. 위의 '단원 추가'로 이메일을 찾아 넣어 주세요."
+      }
       userId={userId}
       query={query}
+      title={title}
       trailing={({membership, name}) =>
         membership.role === 'LEADER' ? null : menuOf(membership, name)
       }
@@ -734,6 +786,7 @@ function MemberSection({
   trailing,
   footnote,
   query,
+  title,
 }: {
   members: MemberRow[] | undefined;
   loading: boolean;
@@ -745,6 +798,8 @@ function MemberSection({
   footnote?: string | null;
   /** The name filter from MemberFilter. */
   query: string;
+  /** A heading with the count, when the list is one part of the page (미배정). */
+  title?: string;
 }) {
   const [width, setWidth] = useState(0);
   const twoColumns = width >= TWO_COLUMNS_MIN_WIDTH;
@@ -761,6 +816,7 @@ function MemberSection({
         setWidth(event.nativeEvent.layout.width)
       }
     >
+      {title ? <SectionHead label={title} count={members?.length} /> : null}
       {loading && !members ? (
         <LoadingView />
       ) : error || !members ? (
@@ -970,6 +1026,121 @@ function SubgroupDialog({
   );
 }
 
+/** "미배정 3명", "하위 그룹 2개": a heading over one part of the group page. */
+function SectionHead({
+  label,
+  count,
+  unit = '명',
+}: {
+  label: string;
+  count?: number;
+  unit?: string;
+}) {
+  return (
+    <View style={styles.sectionHead}>
+      <AppText style={styles.sectionTitle}>{label}</AppText>
+      {count !== undefined ? (
+        <AppText style={styles.sectionCount}>
+          {count}
+          {unit}
+        </AppText>
+      ) : null}
+    </View>
+  );
+}
+
+const CARD_AVATARS = 5;
+
+/**
+ * The direct subgroups as cards (mockup A-3): name, everyone under it, its leader, a few
+ * faces, and "그룹 보기 ›" to open it. Members are listed on the subgroup's own page.
+ */
+function SubgroupCards({
+  nodes,
+  onOpen,
+}: {
+  nodes: GroupNode[];
+  onOpen: (groupId: string) => void;
+}) {
+  const [width, setWidth] = useState(0);
+  const cardWidth =
+    width >= TWO_COLUMNS_MIN_WIDTH ? (width - Spacing.lg) / 2 : undefined;
+  return (
+    <View style={styles.members}>
+      <SectionHead label="하위 그룹" count={nodes.length} unit="개" />
+      <View
+        style={styles.cards}
+        onLayout={(event: LayoutChangeEvent) =>
+          setWidth(event.nativeEvent.layout.width)
+        }
+      >
+        {nodes.map(node => (
+          <SubgroupCard
+            key={node.group.groupId}
+            node={node}
+            width={cardWidth}
+            onOpen={() => onOpen(node.group.groupId)}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+function SubgroupCard({
+  node,
+  width,
+  onOpen,
+}: {
+  node: GroupNode;
+  width: number | undefined;
+  onOpen: () => void;
+}) {
+  const members = useAsync(`group-members|${node.group.groupId}`, () =>
+    loadMembers(node.group.groupId),
+  );
+  const leader = leaderNameOf(members.data);
+  const faces = (members.data ?? []).slice(0, CARD_AVATARS);
+  const more = (members.data?.length ?? 0) - faces.length;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${node.group.name} 그룹 보기, ${node.memberCount}명`}
+      onPress={onOpen}
+      style={({pressed}) => [
+        styles.card,
+        width !== undefined && {width},
+        pressed && styles.pressed,
+      ]}
+    >
+      <View style={styles.cardHead}>
+        <AppText style={styles.cardName} numberOfLines={1}>
+          {node.group.name}
+        </AppText>
+        <AppText style={styles.sectionCount}>{node.memberCount}명</AppText>
+        <View style={styles.flex} />
+        <AppText style={styles.cardLink}>그룹 보기 ›</AppText>
+      </View>
+      {leader ? <AppText variant="caption">관리자 {leader}</AppText> : null}
+      <View style={styles.faces}>
+        {faces.map((m, i) => (
+          <View
+            key={m.membership.membershipId}
+            style={[styles.avatar, styles.face, i > 0 && styles.faceOverlap]}
+          >
+            <AppText style={styles.avatarText}>{m.name.slice(0, 1)}</AppText>
+          </View>
+        ))}
+        {more > 0 ? (
+          <View style={[styles.avatar, styles.face, styles.faceOverlap]}>
+            <AppText style={styles.avatarText}>+{more}</AppText>
+          </View>
+        ) : null}
+      </View>
+    </Pressable>
+  );
+}
+
 /** A group the user belongs to but doesn't manage: members only, and leaving. */
 function ReadOnlyGroup({header, node}: {header: ReactNode; node: GroupNode}) {
   const user = useCurrentUser();
@@ -1053,6 +1224,38 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
   },
   titleWrap: {gap: Spacing.sm},
+  crumbLink: {color: Colors.text, fontWeight: '600'},
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: Spacing.sm,
+    paddingTop: Spacing.md,
+    paddingBottom: Spacing.xs,
+  },
+  sectionTitle: {fontSize: 15, fontWeight: '700'},
+  sectionCount: {fontSize: 14, color: Colors.textSecondary},
+  cards: {flexDirection: 'row', flexWrap: 'wrap', gap: Spacing.lg},
+  card: {
+    flexGrow: 1,
+    gap: Spacing.sm,
+    padding: Spacing.lg,
+    borderWidth: 1,
+    borderColor: Colors.line,
+    borderRadius: Radius.xl,
+  },
+  cardHead: {flexDirection: 'row', alignItems: 'baseline', gap: Spacing.sm},
+  cardName: {fontSize: 16, fontWeight: '700', flexShrink: 1},
+  cardLink: {fontSize: 13, color: Colors.textSecondary},
+  faces: {flexDirection: 'row', marginTop: Spacing.xs},
+  face: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 2,
+    borderColor: Colors.background,
+    backgroundColor: Colors.navSelected,
+  },
+  faceOverlap: {marginLeft: -8},
   factsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

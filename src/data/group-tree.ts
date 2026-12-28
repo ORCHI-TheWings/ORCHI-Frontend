@@ -369,3 +369,24 @@ export function groupCards({managed, joined}: MyGroups): GroupCard[] {
   }
   return cards;
 }
+
+/**
+ * For each name in `node.path`, the row of that ancestor when it is in `rows` (the managed
+ * tree), else undefined: ancestors above the tree are not managed here.
+ */
+export function pathRowsOf(
+  node: GroupNode,
+  rows: GroupNode[],
+): (GroupNode | undefined)[] {
+  const byId = new Map(rows.map(r => [r.group.groupId, r]));
+  const chain: GroupNode[] = [];
+  for (
+    let parent = byId.get(node.group.parentGroupId ?? '');
+    parent;
+    parent = byId.get(parent.group.parentGroupId ?? '')
+  ) {
+    chain.unshift(parent);
+  }
+  const above = node.path.length - chain.length;
+  return node.path.map((_, i) => (i >= above ? chain[i - above] : undefined));
+}
