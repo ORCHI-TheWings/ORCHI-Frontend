@@ -10,6 +10,11 @@ import type {EditLog} from '@/hooks/use-edit-buffer';
 export type EditDraft = EditLog & {
   /** The version the edits were made on; on another version they cannot be applied. */
   versionId: string;
+  /**
+   * Its status then. The first version keeps its id when saved (api-spec §5.8), so a copy made
+   * on it as DRAFT is outdated once it is ACTIVE. Missing in copies written before this field.
+   */
+  versionStatus?: string;
   savedAt: string;
 };
 
