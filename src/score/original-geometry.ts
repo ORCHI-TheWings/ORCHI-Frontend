@@ -224,3 +224,19 @@ export function elementBox(element: Element): {
     height,
   };
 }
+
+/** The middle of an element's glyph on a sheet drawn at `scale`; null when it is elsewhere. */
+export function elementCenter(
+  element: Element,
+  sheet: {fileOrder: number; page: number},
+  scale: number,
+): {x: number; y: number} | null {
+  const at = elementBox(element);
+  if (!at || at.fileOrder !== sheet.fileOrder || at.page !== sheet.page) {
+    return null;
+  }
+  return {
+    x: (at.x + at.width / 2) * scale,
+    y: (at.y + at.height / 2) * scale,
+  };
+}
