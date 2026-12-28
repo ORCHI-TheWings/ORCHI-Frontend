@@ -872,6 +872,15 @@ const storedUris = new Map<string, string>();
 const scoreFiles = new Map<string, S['ScoreFile'][]>();
 
 /** Mock storage accepts every PUT after a short wait and keeps the local URI to show later. */
+/** The spec's example title; a file named "untitled…" has none, to try the empty case. */
+export function recognizeScoreTitle(
+  _groupId: string,
+  fileName: string,
+): Promise<S['ScoreTitleRecognition']> {
+  const name = fileName.toLowerCase();
+  return delay({title: name.startsWith('untitled') ? null : '봄날의 기억'});
+}
+
 export function putToStorage(uploadUrl: string, uri: string): Promise<void> {
   storedUris.set(uploadUrl.replace('https://mock-storage.invalid/', ''), uri);
   return new Promise(resolve => setTimeout(resolve, 400));

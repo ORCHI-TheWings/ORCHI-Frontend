@@ -40,6 +40,32 @@ export function createScore(
   );
 }
 
+/** Image types the title reader takes (api-spec §5.6 제목 인식: no PDF, no HEIC). */
+export const TITLE_IMAGE_TYPES = ['image/jpeg', 'image/png'] as const;
+
+/**
+ * Reads the song title off a first page before the score exists (api-spec §5.6 제목 인식,
+ * v1.7). The image goes in the request body as it is. Null when no title was found.
+ */
+export async function recognizeScoreTitle(
+  groupId: string,
+  file: PickedFile,
+): Promise<string | null> {
+  if (USE_MOCKS)
+    return (await mock.recognizeScoreTitle(groupId, file.name)).title;
+  const blob = await (await fetch(file.uri)).blob();
+  const result = await unwrap(
+    api.POST('/part-groups/{groupId}/scores/recognize-title', {
+      params: {path: {groupId}},
+      // The body is the image bytes (typed as a string for binary in the generated types).
+      body: blob as unknown as string,
+      bodySerializer: body => body,
+      headers: {'Content-Type': file.contentType},
+    }),
+  );
+  return result.title;
+}
+
 export function createScorePart(
   scoreId: string,
   body: S['ScorePartCreateRequest'],
