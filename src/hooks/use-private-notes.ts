@@ -170,13 +170,22 @@ export function usePrivateNotes({
     record({added: [entry], removed: []});
   };
 
+  /**
+   * The entry already following a note, so that every step naming it sees the id it gets when
+   * written again (undo of an erase saves it under a new id).
+   */
+  const entryOf = (annotation: Annotation): Entry =>
+    [...undoSteps, ...redoSteps]
+      .flatMap(step => [...step.added, ...step.removed])
+      .find(entry => entry.id.current === annotation.annotationId) ?? {
+      id: {current: annotation.annotationId},
+      body: bodyOf(annotation),
+    };
+
   /** Erases notes as one undo step. */
   const removeMany = (annotations: Annotation[]) => {
     if (annotations.length === 0) return;
-    const removed = annotations.map(a => ({
-      id: {current: a.annotationId},
-      body: bodyOf(a),
-    }));
+    const removed = annotations.map(entryOf);
     annotations.forEach(erase);
     record({added: [], removed});
   };

@@ -147,3 +147,20 @@ it('undoing an erase writes the erased notes back in one step', async () => {
   expect(result.current.notes).toHaveLength(2);
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 });
+
+it('undoing an erase and then the drawing takes the note away again', async () => {
+  create.mockResolvedValueOnce(saved('a1')).mockResolvedValueOnce(saved('a2'));
+  remove.mockResolvedValue(undefined);
+  const {result} = await setup();
+
+  await act(async () => result.current.add(body));
+  await waitFor(() => expect(result.current.notes[0]?.annotationId).toBe('a1'));
+  await act(async () => result.current.remove(result.current.notes[0]));
+  // Undo the erase: written again, under a new id.
+  await act(async () => result.current.undo());
+  await waitFor(() => expect(result.current.notes[0]?.annotationId).toBe('a2'));
+  // Undo the drawing: the note written again goes too.
+  await act(async () => result.current.undo());
+  expect(result.current.notes).toHaveLength(0);
+  expect(remove).toHaveBeenLastCalledWith('a2');
+});
