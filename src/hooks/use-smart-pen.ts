@@ -27,7 +27,6 @@ const NOT_A_SYMBOL: Record<
   acrossMeasures:
     '크레센도와 데크레센도는 한 마디 안에 그려야 기호로 바뀌어요. 필기로 남겼어요.',
   tooShort: '음표 두 개 이상에 걸쳐 그려야 기호로 바뀌어요. 필기로 남겼어요.',
-  alreadyExcluded: '이미 제외한 마디예요. 필기로 남겼어요.',
 };
 
 /** What the strokes were read as, in words, and the button that applies it. */
@@ -52,6 +51,11 @@ function describe(reading: Exclude<PenReading, {kind: 'ink'}>): {
       return {
         question: `${reading.measure.displayNumber}마디에 친 X를 마디 제외로 읽었어요.`,
         accept: '마디 제외',
+      };
+    case 'include':
+      return {
+        question: `${reading.measure.displayNumber}마디는 제외한 마디예요. X를 제외 취소로 읽었어요.`,
+        accept: '다시 포함',
       };
     case 'erase':
       return {
@@ -203,6 +207,13 @@ export function useSmartPen({
           `${reading.measure.displayNumber}마디 제외`,
           reading.measure.measureId,
           true,
+        );
+        break;
+      case 'include':
+        saved = await editor.setExcluded(
+          `${reading.measure.displayNumber}마디 제외 취소`,
+          reading.measure.measureId,
+          false,
         );
         break;
       case 'erase':
