@@ -10,9 +10,15 @@ import Svg, {
   Text as SvgText,
 } from 'react-native-svg';
 
-import {SymbolMark} from '@/components/score/staff-system';
+import {
+  Badge,
+  NOTE_MARK_SYMBOL,
+  SymbolMark,
+  type MeasureBadge,
+  type NoteMark,
+} from '@/components/score/staff-system';
 import {JudgmentColors} from '@/constants/theme';
-import type {RowLayout} from '@/score/original-geometry';
+import type {RowLayout, ScreenBox} from '@/score/original-geometry';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {INK} from '@/score/pen-style';
 import type {UncertainSpot} from '@/score/uncertain-notes';
@@ -167,3 +173,132 @@ function OriginalMarksImpl({
 }
 
 export const OriginalMarks = memo(OriginalMarksImpl);
+
+/** A judged note on the original: the middle of its glyph and its mark. */
+export type JudgedNote = {
+  elementId: string;
+  x: number;
+  y: number;
+  mark: NoteMark;
+};
+
+/**
+ * Practice and result marks over one page of the originals, in screen pixels: the measure
+ * being played shaded with its playhead, a badge above each judged measure, and a ring with
+ * the direction on each wrong note, drawn as on the app's staff before.
+ */
+function JudgmentMarksImpl({
+  width,
+  height,
+  boxes,
+  gap,
+  highlightMeasureId = null,
+  playhead = null,
+  badges,
+  notes,
+}: {
+  width: number;
+  height: number;
+  /** The measures on this page. */
+  boxes: ScreenBox[];
+  /** Staff line spacing on screen; marks are sized from it. */
+  gap: number;
+  highlightMeasureId?: string | null;
+  /** How far through the highlighted measure, 0–1. */
+  playhead?: number | null;
+  badges?: Record<string, MeasureBadge>;
+  notes: JudgedNote[];
+}) {
+  const nodes: ReactElement[] = [];
+  for (const box of boxes) {
+    const {measureId} = box.measure;
+    if (measureId === highlightMeasureId) {
+      nodes.push(
+        <Rect
+          key={`hl-${measureId}`}
+          x={box.x}
+          y={box.y - gap * 1.5}
+          width={box.width}
+          height={box.height + gap * 3}
+          fill="rgba(17,17,17,0.07)"
+        />,
+      );
+      if (playhead !== null) {
+        const px = box.x + Math.min(1, Math.max(0, playhead)) * box.width;
+        nodes.push(
+          <Line
+            key="playhead"
+            x1={px}
+            x2={px}
+            y1={box.y - gap * 1.5}
+            y2={box.y + box.height + gap * 1.5}
+            stroke={INK}
+            strokeWidth={2}
+          />,
+        );
+      }
+    }
+    const badge = badges?.[measureId];
+    if (badge) {
+      nodes.push(
+        <Badge
+          key={`badge-${measureId}`}
+          kind={badge}
+          cx={box.x + box.width / 2}
+          cy={box.y - gap * 2.6}
+          r={gap * 1.25}
+        />,
+      );
+    }
+  }
+  for (const {elementId, x, y, mark} of notes) {
+    const color = JudgmentColors[mark.kind];
+    const symbol =
+      mark.kind === 'entry'
+        ? '✕'
+        : mark.kind === 'uncertain'
+          ? '?'
+          : mark.direction
+            ? NOTE_MARK_SYMBOL[mark.direction]
+            : null;
+    nodes.push(
+      <Ellipse
+        key={`${elementId}-mark`}
+        cx={x}
+        cy={y}
+        rx={gap * 1.35}
+        ry={gap * 1.35}
+        fill="none"
+        stroke={color}
+        strokeWidth={1.8}
+      />,
+    );
+    if (symbol) {
+      nodes.push(
+        <SvgText
+          key={`${elementId}-mark-symbol`}
+          x={x + gap * 1.6}
+          y={y - gap * 0.8}
+          fontSize={gap * 1.9}
+          fontWeight="bold"
+          fill={color}
+        >
+          {symbol}
+        </SvgText>,
+      );
+    }
+  }
+  if (nodes.length === 0) return null;
+  return (
+    <Svg
+      width={width}
+      height={height}
+      style={StyleSheet.absoluteFill}
+      pointerEvents="none"
+    >
+      {nodes}
+    </Svg>
+  );
+}
+
+export const JudgmentMarks = memo(JudgmentMarksImpl);

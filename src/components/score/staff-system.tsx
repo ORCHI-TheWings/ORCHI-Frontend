@@ -44,7 +44,7 @@ export type NoteMark = {
   direction?: 'HIGH' | 'LOW' | 'EARLY' | 'LATE' | 'LONG' | 'SHORT';
 };
 
-const NOTE_MARK_SYMBOL = {
+export const NOTE_MARK_SYMBOL = {
   HIGH: '↑',
   LOW: '↓',
   EARLY: '←',
@@ -601,7 +601,7 @@ export function SystemPressArea({
 
 export const StaffSystem = memo(StaffSystemImpl);
 
-function Badge({
+export function Badge({
   kind,
   cx,
   cy,

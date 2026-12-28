@@ -14,23 +14,19 @@ import {
 
 import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
+import {StrokeLayer} from '@/components/editor/stroke-layer';
+import {MemoLayer} from '@/components/score/memo-layer';
 import {
-  PAGE_INDICATOR_HEIGHT,
-  PageIndicator,
-  pageChromeHeight,
-  usePageSwipe,
-} from '@/components/score/page-pager';
+  JudgmentMarks,
+  type JudgedNote,
+} from '@/components/score/original-marks';
 import {
-  layoutScore,
-  pageOfMeasure,
-  ScorePage,
-  tempoText,
-} from '@/components/score/score-page';
-import {
-  systemHeight,
-  type MeasureBadge,
-  type NoteMark,
-} from '@/components/score/staff-system';
+  DEFAULT_SHEET_ASPECT,
+  OriginalSheet,
+  type SheetSize,
+} from '@/components/score/original-sheet';
+import {PageIndicator, usePageSwipe} from '@/components/score/page-pager';
+import type {MeasureBadge, NoteMark} from '@/components/score/staff-system';
 import {useShell} from '@/components/shell/app-shell';
 import {Button} from '@/components/ui/button';
 import {
@@ -48,13 +44,8 @@ import {noiseFloorOf} from '@/audio/frames';
 import {useAccompaniment} from '@/audio/use-accompaniment';
 import {useMicrophone, type MicStatus} from '@/audio/use-microphone';
 import {Routes} from '@/constants/routes';
-import {
-  Colors,
-  JudgmentColors,
-  Radius,
-  Spacing,
-  WIDE_LAYOUT_MIN_WIDTH,
-} from '@/constants/theme';
+import {Colors, JudgmentColors, Radius, Spacing} from '@/constants/theme';
+import {listAnnotations} from '@/data/editor';
 import {
   createPracticeRun,
   endPracticeSession,
@@ -65,8 +56,10 @@ import {
   getScorePart,
   getVersion,
   listAccompanimentParts,
+  listScoreFiles,
   listScoreParts,
   loadPartNotation,
+  loadPartPages,
 } from '@/data/scores';
 import {parseRangeSnapshot, toRangeSnapshot} from '@/data/snapshots';
 import {useAsync} from '@/hooks/use-async';
@@ -76,6 +69,14 @@ import {
   usePracticeClock,
 } from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
+import {
+  onPart,
+  onSheet,
+  readMemo,
+  readStroke,
+  type Memo,
+  type Stroke,
+} from '@/score/annotations';
 import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
@@ -86,19 +87,41 @@ import {
   sectionLetterAt,
   sortByPlayOrder,
 } from '@/score/notation';
+import {
+  elementCenter,
+  rowGap,
+  screenBoxes,
+  staffRows,
+} from '@/score/original-geometry';
+import {
+  measureBoxes,
+  otherPartsPages,
+  sheetIndexOf,
+  sheetsOfPart,
+  type MeasureBox,
+  type Sheet,
+} from '@/score/sheets';
 
 type FeedbackRequest = Schemas['ComprehensiveFeedbackCreateRequest'];
 
 async function loadPractice(sessionId: string) {
   const session = await getPracticeSession(sessionId);
   const version = await getVersion(session.versionId);
-  const [score, part, parts, notation, accompaniments] = await Promise.all([
-    getScore(version.scoreId),
-    getScorePart(session.scorePartId),
-    listScoreParts(version.scoreId),
-    loadPartNotation(session.versionId, session.scorePartId),
-    listAccompanimentParts(session.versionId),
-  ]);
+  const [score, part, parts, notation, accompaniments, files, annotations] =
+    await Promise.all([
+      getScore(version.scoreId),
+      getScorePart(session.scorePartId),
+      listScoreParts(version.scoreId),
+      loadPartNotation(session.versionId, session.scorePartId),
+      listAccompanimentParts(session.versionId),
+      // The uploaded pages practice is shown on, with the notes written over them.
+      listScoreFiles(session.versionId),
+      // Practice goes on without notes when they cannot be read.
+      listAnnotations(session.versionId).catch(() => []),
+    ]);
+  const partPages = await loadPartPages(session.versionId, parts).catch(
+    () => ({}),
+  );
   // Notes of the chosen accompaniment parts, played by the app (see audio/accompaniment.ts).
   const chosen = readAccompanimentIds(session.accompanimentSnapshot);
   const accompanimentNotation = await Promise.all(
@@ -122,6 +145,9 @@ async function loadPractice(sessionId: string) {
     notation,
     accompaniments,
     accompanimentNotation,
+    files,
+    annotations,
+    partPages,
   };
 }
 
@@ -160,9 +186,13 @@ function PracticeRun({
   notation,
   accompaniments,
   accompanimentNotation,
+  files,
+  annotations,
+  partPages,
 }: Awaited<ReturnType<typeof loadPractice>>) {
   const {wide, fullscreen, setFullscreen} = useShell();
-  const [area, setArea] = useState({width: 0, height: 0});
+  // The room the page has, between the header and the page buttons.
+  const [room, setRoom] = useState({width: 0, height: 0});
   // Leave fullscreen when the practice screen goes away.
   useEffect(() => () => setFullscreen(false), [setFullscreen]);
   // TODO(needs confirmation: api-spec E-12): if the app is killed, the session stays
@@ -195,27 +225,42 @@ function PracticeRun({
     );
   }, [notation.measures, range?.startMeasureId, range?.endMeasureId]);
 
-  // The page is sized to the screen so it never scrolls: a sideways swipe turns it.
-  const gap = wide ? 7 : 5;
-  const pageWidth = Math.min(Math.max(area.width - Spacing.xl * 2, 280), 760);
-  const systemsPerPage = Math.max(
-    2,
-    Math.floor(
-      (area.height -
-        PAGE_INDICATOR_HEIGHT -
-        Spacing.lg * 2 -
-        pageChromeHeight(pageWidth)) /
-        systemHeight(gap),
-    ),
-  );
-  const layout = useMemo(
+  // The uploaded pages of the part, as in the viewer and the editor: practice marks and the
+  // notes are drawn over them.
+  const sheets = useMemo(
     () =>
-      layoutScore(notation.measures, notation.elements, {
-        perSystem: area.width >= WIDE_LAYOUT_MIN_WIDTH - 120 ? 4 : 2,
-        systemsPerPage,
-      }),
-    [notation.measures, notation.elements, area.width, systemsPerPage],
+      sheetsOfPart(
+        files,
+        notation.measures,
+        otherPartsPages(partPages, session.scorePartId),
+      ),
+    [files, notation.measures, partPages, session.scorePartId],
   );
+  const boxes = useMemo(
+    () => measureBoxes(notation.measures),
+    [notation.measures],
+  );
+  const [sheetSizes, setSheetSizes] = useState<Record<string, SheetSize>>({});
+  // Shared notes and my own (내 메모), on this part's pages.
+  const strokes = useMemo(
+    () =>
+      annotations
+        .map(readStroke)
+        .filter(
+          (s): s is Stroke =>
+            s !== null &&
+            s.fileOrder !== undefined &&
+            onPart(s, session.scorePartId),
+        ),
+    [annotations, session.scorePartId],
+  );
+  const memos = useMemo(() => {
+    const ids = new Set(notation.measures.map(m => m.measureId));
+    return annotations
+      .filter(a => a.measureId && ids.has(a.measureId))
+      .map(readMemo)
+      .filter((m): m is Memo => m?.at?.fileOrder !== undefined);
+  }, [annotations, notation.measures]);
 
   const [badges, setBadges] = useState<Record<string, MeasureBadge>>({});
   const [noteMarks, setNoteMarks] = useState<Record<string, NoteMark>>({});
@@ -400,6 +445,7 @@ function PracticeRun({
   });
 
   const current = playList[state.index];
+  const first = playList[0];
   const currentLetter = current ? sectionLetterAt(current, sections) : null;
 
   // Rest run around the current measure: "쉼 12마디 중 8마디 남음".
@@ -444,14 +490,25 @@ function PracticeRun({
       ? rest.left
       : null;
 
-  const autoPage = current ? pageOfMeasure(layout, current.measureId) : 0;
+  // The page turns by itself to the one holding the measure being played. A measure with no
+  // place on the originals (-1) keeps the page it was on, rather than jumping to the first.
+  const playedPage = current
+    ? sheetIndexOf(sheets, current)
+    : first
+      ? sheetIndexOf(sheets, first)
+      : 0;
+  const [lastPlayedPage, setLastPlayedPage] = useState(0);
+  if (playedPage >= 0 && playedPage !== lastPlayedPage) {
+    setLastPlayedPage(playedPage);
+  }
+  const autoPage = playedPage >= 0 ? playedPage : lastPlayedPage;
   const [manualPage, setManualPage] = useState<{
     page: number;
     anchor: number;
   } | null>(null);
   const page =
     manualPage && manualPage.anchor === autoPage ? manualPage.page : autoPage;
-  const pageCount = layout.pages.length;
+  const pageCount = sheets.length;
 
   const [jumpOpen, setJumpOpen] = useState(false);
   const [mixerOpen, setMixerOpen] = useState(false);
@@ -575,7 +632,6 @@ function PracticeRun({
   const swipe = usePageSwipe(delta => handlers.current.turnPage(delta));
   const scoreGesture = useExclusiveGestures(swipe, tap);
 
-  const first = playList[0];
   const last = playList[playList.length - 1];
   const rangeText =
     first && last ? `${first.displayNumber}–${last.displayNumber}마디` : '';
@@ -619,26 +675,37 @@ function PracticeRun({
         </View>
       </View>
 
-      <View
-        style={styles.scoreArea}
-        onLayout={(event: LayoutChangeEvent) =>
-          setArea({
-            width: event.nativeEvent.layout.width,
-            height: event.nativeEvent.layout.height,
-          })
-        }
-      >
+      <View style={styles.scoreArea}>
         <GestureDetector gesture={scoreGesture}>
           <View
             style={styles.gestureArea}
+            onLayout={(event: LayoutChangeEvent) =>
+              setRoom({
+                width: event.nativeEvent.layout.width,
+                height: event.nativeEvent.layout.height,
+              })
+            }
             accessibilityHint="화면을 누르면 재생하거나 멈추고, 옆으로 밀면 쪽을 넘겨요"
           >
-            {area.width > 0 && layout.pages[page] ? (
-              <ScorePage
-                tempo={tempoText(notation.elements)}
-                systems={layout.pages[page]}
-                width={pageWidth}
-                gap={gap}
+            {room.width > 0 && sheets[page] ? (
+              <PracticeSheet
+                sheet={sheets[page]}
+                label={`원본 ${page + 1}쪽`}
+                room={room}
+                size={sheetSizes[sheets[page].key]}
+                onSize={size =>
+                  setSheetSizes(prev => {
+                    const key = sheets[page].key;
+                    return prev[key]?.width === size.width &&
+                      prev[key]?.height === size.height
+                      ? prev
+                      : {...prev, [key]: size};
+                  })
+                }
+                boxes={boxes}
+                elements={notation.elements}
+                strokes={strokes}
+                memos={memos}
                 highlightMeasureId={
                   state.status === 'ready' ? null : (current?.measureId ?? null)
                 }
@@ -646,6 +713,12 @@ function PracticeRun({
                 badges={badges}
                 noteMarks={noteMarks}
               />
+            ) : room.width > 0 ? (
+              <AppText variant="caption" style={styles.noPages}>
+                {/* TODO(needs confirmation: ORCHI-Backend PDF page images): PDF scores
+                    are practiced on the original once each page comes as an image. */}
+                원본 악보 사진이 없어 악보를 보여 줄 수 없어요.
+              </AppText>
             ) : null}
           </View>
         </GestureDetector>
@@ -1042,7 +1115,103 @@ function MixerDialog({
   );
 }
 
+/**
+ * One page of the originals as large as the practice area allows without scrolling, with
+ * the notes written on it and the practice marks over it.
+ */
+function PracticeSheet({
+  sheet,
+  label,
+  room,
+  size,
+  onSize,
+  boxes,
+  elements,
+  strokes,
+  memos,
+  highlightMeasureId,
+  playhead,
+  badges,
+  noteMarks,
+}: {
+  sheet: Sheet;
+  label: string;
+  /** The space the page is fitted into. */
+  room: {width: number; height: number};
+  size: SheetSize | undefined;
+  onSize: (size: SheetSize) => void;
+  boxes: MeasureBox[];
+  elements: Schemas['MusicElement'][];
+  strokes: Stroke[];
+  memos: Memo[];
+  highlightMeasureId: string | null;
+  playhead: number | null;
+  badges: Record<string, MeasureBadge>;
+  noteMarks: Record<string, NoteMark>;
+}) {
+  const aspect = size ? size.height / size.width : DEFAULT_SHEET_ASPECT;
+  const width = Math.max(
+    120,
+    Math.min(
+      room.width - Spacing.xl * 2,
+      (room.height - Spacing.lg * 2) / aspect,
+    ),
+  );
+  const scale = size ? width / size.width : null;
+  const onPage = scale === null ? [] : screenBoxes(boxes, sheet.key, scale);
+  const gaps = staffRows(onPage)
+    .map(rowGap)
+    .sort((a, b) => a - b);
+  const gap = gaps[Math.floor(gaps.length / 2)] ?? width / 140;
+  const notes: JudgedNote[] = [];
+  if (scale !== null) {
+    for (const element of elements) {
+      const mark = noteMarks[element.elementId];
+      const center = mark ? elementCenter(element, sheet, scale) : null;
+      if (mark && center)
+        notes.push({elementId: element.elementId, ...center, mark});
+    }
+  }
+  return (
+    <OriginalSheet
+      sheet={sheet}
+      width={width}
+      aspect={aspect}
+      label={label}
+      onSize={onSize}
+    >
+      {scale !== null ? (
+        <>
+          <StrokeLayer
+            width={width}
+            height={width * aspect}
+            strokes={strokes.filter(s => onSheet(s, sheet))}
+            drawTool={null}
+            onStrokeEnd={() => {}}
+          />
+          <MemoLayer
+            memos={memos.filter(m => onSheet(m.at, sheet))}
+            width={width}
+            gap={gap}
+          />
+          <JudgmentMarks
+            width={width}
+            height={width * aspect}
+            boxes={onPage}
+            gap={gap}
+            highlightMeasureId={highlightMeasureId}
+            playhead={playhead}
+            badges={badges}
+            notes={notes}
+          />
+        </>
+      ) : null}
+    </OriginalSheet>
+  );
+}
+
 const styles = StyleSheet.create({
+  noPages: {textAlign: 'center', padding: Spacing.xl},
   root: {flex: 1, backgroundColor: Colors.background},
   row: {
     flexDirection: 'row',
@@ -1076,6 +1245,7 @@ const styles = StyleSheet.create({
   scoreArea: {flex: 1, backgroundColor: Colors.sidebar},
   gestureArea: {
     flex: 1,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: Spacing.lg,
