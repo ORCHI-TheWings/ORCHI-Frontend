@@ -265,6 +265,7 @@ function EditSession({onReload, ...data}: EditorData & {onReload: () => void}) {
     userId: user.userId,
     scoreId: data.score.scoreId,
     versionId: data.version.versionId,
+    versionStatus: data.version.versionStatus,
     log: buffer.log,
   });
   const [restoring, setRestoring] = useState(false);
@@ -485,6 +486,8 @@ function Editor({
   const [checking, setChecking] = useState<{
     id: string;
     index: number;
+    /** Moved on by itself after a check: scroll to the note, as ‹ › do. */
+    advanced?: boolean;
   } | null>(null);
   const [saveReminderOpen, setSaveReminderOpen] = useState(false);
   // Where each page sits, to find the "?" marks and scroll to them.
@@ -526,7 +529,7 @@ function Editor({
     } else {
       // The note was checked: go on to the one now at its place.
       const index = Math.min(checking.index, uncertainQueue.length - 1);
-      setChecking({id: uncertainQueue[index].elementId, index});
+      setChecking({id: uncertainQueue[index].elementId, index, advanced: true});
     }
   }
   const checkedNote =
@@ -668,6 +671,23 @@ function Editor({
       x: Math.max(0, Spacing.xl + inset.left + spot.x - canvasWidth / 2),
     });
   };
+  // Scrolling is a side effect, so the move made while rendering scrolls after it.
+  const revealRef = useRef(reveal);
+  useEffect(() => {
+    revealRef.current = reveal;
+  });
+  const advancedTo = checking?.advanced ? checkedNote : undefined;
+  const advancedRef = useRef(advancedTo);
+  useEffect(() => {
+    advancedRef.current = advancedTo;
+  });
+  // Once per move: keyed by the note, not by its object (which changes with every edit).
+  const advancedId = advancedTo?.elementId;
+  useEffect(() => {
+    if (advancedId && advancedRef.current) {
+      revealRef.current(advancedRef.current);
+    }
+  }, [advancedId]);
   const checkAt = (index: number) => {
     const note = uncertainQueue[index];
     if (!note) return;
@@ -907,7 +927,11 @@ function Editor({
     pageIndex: number,
     box: MemoBox,
   ) => ({
-    measureId: annotation.measureId,
+    // The measure under the memo's new place (where its first letter sits): the eraser finds
+    // memos by the measure tapped.
+    measureId:
+      measureIdAt(pageIndex, box.x + box.h / 2, box.y + box.h / 2) ??
+      annotation.measureId,
     annotationType: annotation.annotationType,
     contentPayload: annotation.contentPayload,
     sourcePosition: memoPosition(pageIndex, box),
@@ -1140,7 +1164,9 @@ function Editor({
             <MyNotesStatus notes={myNotes} />
           ) : (
             <SaveButton
-              count={editor.changes.length}
+              // Steps that cancel out (drawn, then erased) leave nothing to send: off then, so
+              // an unchanged score sends no announcement.
+              count={editor.hasChanges ? editor.changes.length : 0}
               onPress={() =>
                 uncertainEverywhere.length > 0
                   ? setSaveReminderOpen(true)
@@ -1596,7 +1622,7 @@ function Editor({
         <View style={styles.footer}>
           <AppText variant="caption" accessibilityLiveRegion="polite">
             {smartPen.notice ??
-              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외해요.'}
+              '보표 바로 아래에 p, mf, sfz 같은 셈여림이나 < > 를 쓰면 읽은 결과를 보여 주고, 확인하면 기호로 넣어요. 넣은 기호는 덮어 그려 지우고, 마디에 크게 X를 쳐 연습에서 제외하고, 제외한 마디에 다시 X를 치면 되돌려요.'}
           </AppText>
         </View>
       ) : null}
@@ -1691,6 +1717,9 @@ function Editor({
           memberCount={memberCount}
           changes={editor.changes}
           edits={editor.edits}
+          // Saved on the server: drop the device copy now, not when the dialog closes, so
+          // the app closing in between cannot offer the same edits again.
+          onSaveSucceeded={() => void onFinished()}
           onSaved={next => {
             setSaveOpen(false);
             // Saved on the server: the copy on the device is done with.
