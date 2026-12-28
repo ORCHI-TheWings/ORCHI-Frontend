@@ -79,7 +79,8 @@ async function ensurePersonalGroup(user: User): Promise<void> {
     try {
       const memberships = await listMyMemberships(user.userId);
       if (memberships.length === 0) {
-        await createGroup(`${user.displayName}의 연습실`);
+        // PERSONAL keeps the room to one person on the server (api-spec §5.2 E-22).
+        await createGroup(`${user.displayName}의 연습실`, 'PERSONAL');
       }
       await savePendingPersonalGroup(null);
       return;
