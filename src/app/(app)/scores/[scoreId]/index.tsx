@@ -275,7 +275,7 @@ function Viewer({
           <Select
             accessibilityLabel={`파트: ${partName}, 바꾸기`}
             buttonLabel={`${partName} ▾`}
-            buttonSize="sm"
+            buttonSize="xs"
             options={parts.map(p => ({
               value: p.scorePartId,
               label: p.partName,

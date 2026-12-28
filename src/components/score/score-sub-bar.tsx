@@ -18,7 +18,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: Spacing.sm,
-    minHeight: 52,
+    minHeight: 48,
     paddingHorizontal: Spacing.md,
     paddingVertical: Spacing.xs,
     borderBottomWidth: 1,

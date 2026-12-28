@@ -1046,11 +1046,6 @@ function Editor({
         {/* Decision #2: no version numbers. */}
         {firstVersion ? <Chip label="첫 저장 전" /> : null}
         <View style={styles.flex} />
-        <NoteModeSwitch
-          value={noteMode}
-          onChange={changeNoteMode}
-          mineDisabled={firstVersion ? '첫 저장 뒤에 쓸 수 있어요' : undefined}
-        />
         <IconButton
           name="undo"
           label="되돌리기"
@@ -1091,13 +1086,19 @@ function Editor({
         <Select
           accessibilityLabel={`파트: ${partName}, 바꾸기`}
           buttonLabel={`${partName} ▾`}
-          buttonSize="sm"
+          buttonSize="xs"
           options={parts.map(p => ({
             value: p.scorePartId,
             label: p.partName,
           }))}
           value={partId}
           onChange={onPartChange}
+        />
+        <View style={styles.flex} />
+        <NoteModeSwitch
+          value={noteMode}
+          onChange={changeNoteMode}
+          mineDisabled={firstVersion ? '첫 저장 뒤에 쓸 수 있어요' : undefined}
         />
       </ScoreSubBar>
 

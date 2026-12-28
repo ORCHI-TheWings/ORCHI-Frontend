@@ -353,8 +353,8 @@ export function Select({
   placeholder?: string;
   /** Renders the trigger as an outlined button with this label (e.g. "악보 바꾸기"). */
   buttonLabel?: string;
-  /** `sm` matches a small Button next to it. */
-  buttonSize?: 'sm' | 'md';
+  /** `sm` matches a small Button next to it; `xs` matches the 파트 악보 | 내 메모 switch. */
+  buttonSize?: 'xs' | 'sm' | 'md';
   accessibilityLabel?: string;
   style?: StyleProp<ViewStyle>;
 }) {
@@ -377,15 +377,22 @@ export function Select({
           accessibilityRole="button"
           accessibilityLabel={accessibilityLabel ?? buttonLabel}
           onPress={() => setOpen(true)}
+          // The xs button is drawn small, but still takes a finger-sized tap.
+          hitSlop={buttonSize === 'xs' ? 6 : undefined}
           style={({pressed}) => [
             styles.selectButton,
             buttonSize === 'sm' && styles.selectButtonSmall,
+            buttonSize === 'xs' && styles.selectButtonTiny,
             pressed && styles.pressed,
             style,
           ]}
         >
           <AppText
-            style={[styles.bold, buttonSize === 'sm' && styles.smallText]}
+            style={[
+              styles.bold,
+              buttonSize === 'sm' && styles.smallText,
+              buttonSize === 'xs' && styles.tinyText,
+            ]}
           >
             {buttonLabel}
           </AppText>
@@ -785,6 +792,13 @@ const styles = StyleSheet.create({
   selectText: {flexShrink: 1, fontSize: 16, fontWeight: '500'},
   selectButtonSmall: {minHeight: 44, paddingHorizontal: 12},
   smallText: {fontSize: 13},
+  selectButtonTiny: {
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  tinyText: {fontSize: 13, fontWeight: '600'},
   selectButton: {
     minHeight: 44,
     paddingHorizontal: 16,
