@@ -7,10 +7,13 @@ type Annotation = Schemas['Annotation'];
 /*
  * Annotation.sourcePosition / contentPayload are untyped objects in the spec
  * (api-spec §5.13). The demo uses:
- *   STROKE: sourcePosition {page, points: [[x, y], …], scorePartId?} (x, y divided by page
+ * Notes are placed on the uploaded original pages: `fileOrder` is the file (ScoreFile.fileOrder)
+ * and `page` the page inside it (0 for a photo), as in Measure.sourcePosition. Notes saved
+ * before that (no `fileOrder`) were placed on the app's own drawn pages; they are not shown.
+ *   STROKE: sourcePosition {fileOrder, page, points: [[x, y], …], scorePartId?} (x, y divided by page
  *           width; strokes are not tied to a measure, so the part they were drawn on is kept),
  *           contentPayload {tool: 'pen' | 'highlighter', color?: '#RRGGBB', width?: px}
- *   MEMO:   sourcePosition {page?, x?, y?, h?} (divided by page width: with h, the top-left
+ *   MEMO:   sourcePosition {fileOrder, page, x, y, h?} (divided by page width: with h, the top-left
  *           corner and line height of the box it was written in; without h, the middle of
  *           where it was tapped; older memos have none and sit above their measure),
  *           contentPayload {text, color?: '#RRGGBB', size?: 0–4}
@@ -22,6 +25,8 @@ export type StrokeTool = 'pen' | 'highlighter';
 
 export type Stroke = {
   annotation: Annotation;
+  /** The original file it is on; none for strokes saved on the app's drawn pages. */
+  fileOrder?: number;
   page: number;
   points: [number, number][];
   tool: StrokeTool;
@@ -43,7 +48,7 @@ const isWidth = (value: unknown): value is number =>
 
 export function readStroke(annotation: Annotation): Stroke | null {
   if (annotation.annotationType !== 'STROKE') return null;
-  const {page, points} = annotation.sourcePosition;
+  const {fileOrder, page, points} = annotation.sourcePosition;
   if (typeof page !== 'number' || !Array.isArray(points)) return null;
   const valid = points.filter(
     (p): p is [number, number] =>
@@ -57,6 +62,7 @@ export function readStroke(annotation: Annotation): Stroke | null {
   const tool = payload.tool === 'highlighter' ? 'highlighter' : 'pen';
   return {
     annotation,
+    ...(typeof fileOrder === 'number' ? {fileOrder} : {}),
     page,
     points: valid,
     tool,
@@ -64,6 +70,14 @@ export function readStroke(annotation: Annotation): Stroke | null {
     width: isWidth(payload.width) ? payload.width : STROKE_DEFAULTS[tool].width,
     scorePartId: typeof part === 'string' ? part : undefined,
   };
+}
+
+/** Whether a stroke or memo is on this page of the originals. */
+export function onSheet(
+  at: {fileOrder?: number; page: number} | undefined,
+  sheet: {fileOrder: number; page: number},
+): boolean {
+  return at?.fileOrder === sheet.fileOrder && at.page === sheet.page;
 }
 
 /** Strokes of one part. Old strokes without a part show on every part, as before. */
@@ -97,7 +111,7 @@ export type Memo = {
    * Where it was written on the page, divided by page width; none = above its measure. With
    * `h` it is a box (top-left corner, line height), otherwise the middle of a tap.
    */
-  at?: {page: number; x: number; y: number; h?: number};
+  at?: {fileOrder?: number; page: number; x: number; y: number; h?: number};
   /** The note it came from, to select, move or resize it. */
   annotationId?: string;
 };
@@ -108,14 +122,17 @@ export function readMemo(annotation: Annotation): Memo | null {
   if (annotation.annotationType !== 'MEMO') return null;
   const {text, color, size} = annotation.contentPayload;
   if (typeof text !== 'string') return null;
-  const {page, x, y, h} = annotation.sourcePosition ?? {};
+  const {fileOrder, page, x, y, h} = annotation.sourcePosition ?? {};
   const placed =
     typeof page === 'number' && typeof x === 'number' && typeof y === 'number';
   const boxed = typeof h === 'number' && h > 0;
+  const file = typeof fileOrder === 'number' ? {fileOrder} : {};
   return {
     text,
     annotationId: annotation.annotationId,
-    ...(placed ? {at: boxed ? {page, x, y, h} : {page, x, y}} : {}),
+    ...(placed
+      ? {at: boxed ? {...file, page, x, y, h} : {...file, page, x, y}}
+      : {}),
     color: isColor(color) ? color : INK,
     size:
       typeof size === 'number' && TEXT_SCALES[size] !== undefined

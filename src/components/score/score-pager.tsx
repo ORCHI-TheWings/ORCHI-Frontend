@@ -297,7 +297,7 @@ export function ScorePager({
 }
 
 /** Shows the page number for a moment; `flash` shows it again. */
-function usePageBadge() {
+export function usePageBadge() {
   const [visible, setVisible] = useState(false);
   const hide = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(
@@ -315,7 +315,7 @@ function usePageBadge() {
 }
 
 /** "3 / 12" at the bottom centre; tapping it opens the page thumbnails. */
-function PageBadge({
+export function PageBadge({
   visible,
   label,
   onPress,
@@ -437,7 +437,7 @@ function PageThumbnails({
 }
 
 /** "150%" while pinching; when zoomed, tapping it goes back to the whole page. */
-function ZoomBadge({
+export function ZoomBadge({
   zoom,
   pinchScale,
   onReset,
