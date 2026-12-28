@@ -106,6 +106,20 @@ export function createAnnotation(
   );
 }
 
+/** Moves or resizes a private note in one request (api-spec §5.13 N4). */
+export function updateAnnotation(
+  annotationId: string,
+  body: S['AnnotationUpdateRequest'],
+): Promise<S['Annotation']> {
+  if (USE_MOCKS) return mock.updateAnnotation(annotationId, body);
+  return unwrap(
+    api.PATCH('/annotations/{annotationId}', {
+      params: {path: {annotationId}},
+      body,
+    }),
+  );
+}
+
 export async function deleteAnnotation(annotationId: string): Promise<void> {
   if (USE_MOCKS) return mock.deleteAnnotation(annotationId);
   await unwrap(

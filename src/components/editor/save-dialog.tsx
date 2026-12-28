@@ -42,6 +42,7 @@ export function SaveDialog({
   memberCount,
   changes,
   edits,
+  onSaveSucceeded,
   onSaved,
   onOpenLatest,
 }: {
@@ -54,6 +55,8 @@ export function SaveDialog({
   memberCount: number | null;
   changes: string[];
   edits: SaveEdits;
+  /** The save request succeeded (before any announcement and before the dialog closes). */
+  onSaveSucceeded: () => void;
   /** Saved: back to the list, or keep editing the new version. */
   onSaved: (next: 'list' | 'continue') => void;
   /** Someone saved first and the user chose to drop the edits and open their version. */
@@ -106,6 +109,7 @@ export function SaveDialog({
         changeSummary: groupChanges(changes).join('\n') || null,
         ...edits,
       });
+      onSaveSucceeded();
       if (ensemble && sendNotice && notice.trim()) await announce();
       else setStage({kind: 'done'});
     } catch (e) {
