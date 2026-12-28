@@ -2,7 +2,7 @@ import {router} from 'expo-router';
 import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
-import {ApiError, errorMessage} from '@/api/errors';
+import {errorMessage} from '@/api/errors';
 import {useCurrentUser} from '@/auth/session';
 import {
   CONTINUE_CARD_COUNT,
@@ -133,25 +133,12 @@ function weekDaysSoFar(): string[] {
 }
 
 /**
- * This week's practice time. `from` may not be before the sign-up date (api-spec §5.C, 400),
- * and the app doesn't know that date (User has no createdAt). So after a 400 the week is
- * asked again from each later day: the first day the server accepts is on or after sign-up,
- * and nothing was practiced before it. Any other failure, or no day accepted, is a failure.
- * TODO(needs confirmation: api-spec §5.C): asked the backend for User.createdAt or for `from`
- * to be clamped to the sign-up date, which would make this a single call.
+ * This week's practice time, from Monday. `from` may be before the sign-up date
+ * (api-spec v1.4 §5.15): days before it simply have no practice.
  */
 async function loadWeekSeconds(userId: string, today: string): Promise<number> {
-  const days = weekDaysSoFar();
-  let lastError: unknown = null;
-  for (const from of days) {
-    try {
-      return (await getPracticeStats(userId, from, today)).totalSeconds;
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 400)) throw error;
-      lastError = error;
-    }
-  }
-  throw lastError;
+  const monday = weekDaysSoFar()[0] ?? today;
+  return (await getPracticeStats(userId, monday, today)).totalSeconds;
 }
 
 /**
