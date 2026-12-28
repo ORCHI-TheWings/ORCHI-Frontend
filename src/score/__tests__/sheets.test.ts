@@ -2,6 +2,7 @@ import type {Schemas} from '@/api/client';
 import {
   measureBoxes,
   measureRanges,
+  otherPartsPages,
   sheetIndexOf,
   sheetsOfPart,
   staffGapOf,
@@ -43,7 +44,9 @@ describe('sheetsOfPart', () => {
       measure(1, {fileOrder: 2, page: 0, bbox: box(0)}),
       measure(2, {fileOrder: 0, page: 0, bbox: null}),
     ];
-    expect(sheetsOfPart(files, measures).map(s => s.key)).toEqual([
+    // Page 1 holds another part only.
+    const others = new Set(['1:0']);
+    expect(sheetsOfPart(files, measures, others).map(s => s.key)).toEqual([
       '0:0',
       '2:0',
     ]);
@@ -52,6 +55,16 @@ describe('sheetsOfPart', () => {
   it('shows every photo when no measure has a place', () => {
     const measures = [measure(1, null)];
     expect(sheetsOfPart([file(1), file(0)], measures)).toHaveLength(2);
+  });
+
+  it('hides only the pages of other parts, and shows photos nobody is placed on', () => {
+    const files = [file(0), file(1), file(2)];
+    const mine = [measure(1, {fileOrder: 0, page: 0, bbox: box(0)})];
+    const others = otherPartsPages({me: ['0:0'], cello: ['1:0']}, 'me');
+    expect(sheetsOfPart(files, mine, others).map(s => s.key)).toEqual([
+      '0:0',
+      '2:0',
+    ]);
   });
 
   it('leaves PDFs out until their page size is known', () => {

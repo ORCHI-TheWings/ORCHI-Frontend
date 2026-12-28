@@ -6,6 +6,7 @@ import {api, type Schemas} from '@/api/client';
 import {unwrap} from '@/api/errors';
 import {USE_MOCKS} from '@/config';
 import * as mock from '@/mocks/api';
+import {pagesOf} from '@/score/sheets';
 
 type S = Schemas;
 
@@ -176,6 +177,22 @@ export function listAccompanimentParts(
     api.GET('/score-versions/{versionId}/accompaniment-parts', {
       params: {path: {versionId}},
     }),
+  );
+}
+
+/**
+ * The original pages (sheet keys) each part's measures are on, by scorePartId: a page that
+ * holds only other parts is left out of a part's pages.
+ */
+export async function loadPartPages(
+  versionId: string,
+  parts: S['ScorePart'][],
+): Promise<Record<string, string[]>> {
+  const lists = await Promise.all(
+    parts.map(part => listMeasures(versionId, part.scorePartId)),
+  );
+  return Object.fromEntries(
+    parts.map((part, i) => [part.scorePartId, [...pagesOf(lists[i])]]),
   );
 }
 

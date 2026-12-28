@@ -31,6 +31,7 @@ import {
   listScoreFiles,
   listScoreParts,
   loadPartNotation,
+  loadPartPages,
 } from '@/data/scores';
 import {useAsync, useReloadOnFocus} from '@/hooks/use-async';
 import {
@@ -47,6 +48,7 @@ import {
 import {
   measureBoxes,
   measureRanges,
+  otherPartsPages,
   sheetsOfPart,
   staffGapOf,
 } from '@/score/sheets';
@@ -61,13 +63,15 @@ async function loadViewer(scoreId: string) {
     }),
     listScoreParts(scoreId),
   ]);
-  const [annotations, files] = version
+  const [annotations, files, partPages] = version
     ? await Promise.all([
         listAnnotations(version.versionId),
         listScoreFiles(version.versionId).catch(() => []),
+        // Without them every photo shows on every part.
+        loadPartPages(version.versionId, parts).catch(() => ({})),
       ])
-    : [[], []];
-  return {score, version, parts, annotations, files};
+    : [[], [], {}];
+  return {score, version, parts, annotations, files, partPages};
 }
 
 /**
@@ -176,6 +180,7 @@ function Viewer({
   onPartChange,
   measures,
   files,
+  partPages,
   onReloadFiles,
   canEdit,
 }: Omit<Awaited<ReturnType<typeof loadViewer>>, 'version'> & {
@@ -205,8 +210,8 @@ function Viewer({
   // Everything is drawn on the uploaded pages: notes saved on the app's own drawn pages
   // (no file) are not shown.
   const sheets = useMemo(
-    () => sheetsOfPart(files, measures),
-    [files, measures],
+    () => sheetsOfPart(files, measures, otherPartsPages(partPages, partId)),
+    [files, measures, partPages, partId],
   );
   const boxes = useMemo(() => measureBoxes(measures), [measures]);
   const ranges = useMemo(() => measureRanges(boxes), [boxes]);

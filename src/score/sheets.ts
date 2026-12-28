@@ -30,21 +30,21 @@ export type MeasureBox = {
 };
 
 /**
- * The sheets a part is on, in page order. With measure positions, only the pages holding
- * the part's measures (a part's own pages, or every page of a full score); without any,
- * every photo, as nothing tells which pages are the part's.
- * TODO(needs confirmation: ORCHI-Backend page pixel size): PDF pages are left out until the
- * app can learn the pixel size the positions are given in.
+ * The sheets a part is on, in page order: every photo except the pages that hold only other
+ * parts' measures (`otherPages`, by sheet key). A photo no measure has a place on is shown
+ * too, so nothing uploaded goes missing when recognition could not place a page.
+ * TODO(needs confirmation: ORCHI-Backend PDF page images): PDF pages are left out until the
+ * app can show each page as an image in the pixels the positions are given in.
  */
-export function sheetsOfPart(files: ScoreFile[], measures: Measure[]): Sheet[] {
+export function sheetsOfPart(
+  files: ScoreFile[],
+  measures: Measure[],
+  otherPages: ReadonlySet<string> = new Set(),
+): Sheet[] {
   const images = [...files]
     .filter(f => f.fileType === 'IMAGE')
     .sort((a, b) => a.fileOrder - b.fileOrder);
-  const used = new Set<string>();
-  for (const m of measures) {
-    const at = m.sourcePosition;
-    if (at) used.add(sheetKey(at.fileOrder, at.page));
-  }
+  const used = pagesOf(measures);
   return images
     .map(file => ({
       key: sheetKey(file.fileOrder, 0),
@@ -52,7 +52,29 @@ export function sheetsOfPart(files: ScoreFile[], measures: Measure[]): Sheet[] {
       fileOrder: file.fileOrder,
       page: 0,
     }))
-    .filter(sheet => used.size === 0 || used.has(sheet.key));
+    .filter(sheet => used.has(sheet.key) || !otherPages.has(sheet.key));
+}
+
+/** The pages (sheet keys) some of these measures are on. */
+export function pagesOf(measures: Measure[]): Set<string> {
+  const pages = new Set<string>();
+  for (const m of measures) {
+    const at = m.sourcePosition;
+    if (at) pages.add(sheetKey(at.fileOrder, at.page));
+  }
+  return pages;
+}
+
+/** Pages of every part but `scorePartId`, from the pages of each part. */
+export function otherPartsPages(
+  pagesByPart: Record<string, string[]>,
+  scorePartId: string,
+): Set<string> {
+  const pages = new Set<string>();
+  for (const [part, keys] of Object.entries(pagesByPart)) {
+    if (part !== scorePartId) keys.forEach(k => pages.add(k));
+  }
+  return pages;
 }
 
 /** Measures that have a box on a page, with that box. */
