@@ -1,10 +1,11 @@
 import {useState} from 'react';
-import {StyleSheet, View} from 'react-native';
+import {Pressable, StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
 import {ApiError, errorMessage} from '@/api/errors';
 import {Button} from '@/components/ui/button';
 import {Checkbox, ErrorText, TextField} from '@/components/ui/controls';
+import {Icon} from '@/components/ui/icon';
 import {Dialog} from '@/components/ui/layout';
 import {AppText} from '@/components/ui/text';
 import {Colors, Spacing} from '@/constants/theme';
@@ -105,7 +106,7 @@ export function SaveDialog({
       await saveEdits(versionId, {
         baseVersionStatus,
         // changeSummary is free text; the change list of this session goes into it.
-        changeSummary: changes.join('\n') || null,
+        changeSummary: groupChanges(changes).join('\n') || null,
         ...edits,
       });
       onSaveSucceeded();
@@ -270,10 +271,8 @@ export function SaveDialog({
       </View>
 
       <View style={styles.section}>
-        <AppText variant="bodyBold">포함되는 변경</AppText>
-        {changes.map((change, i) => (
-          <AppText key={`${change}-${i}`}>• {change}</AppText>
-        ))}
+        <AppText variant="bodyBold">포함되는 변경 {changes.length}건</AppText>
+        <ChangeList changes={changes} />
       </View>
 
       <View style={styles.info}>
@@ -304,8 +303,68 @@ export function SaveDialog({
   );
 }
 
+/**
+ * The same change made several times becomes one line with its count ("펜 필기 추가 5건"),
+ * in the order each first happened.
+ */
+export function groupChanges(changes: string[]): string[] {
+  const counts = new Map<string, number>();
+  for (const change of changes) {
+    counts.set(change, (counts.get(change) ?? 0) + 1);
+  }
+  return [...counts].map(([change, count]) =>
+    count > 1 ? `${change} ${count}건` : change,
+  );
+}
+
+/** Changes shown before "N건 더 보기": the list stays short so the notice below is in view. */
+const FOLDED_COUNT = 2;
+
+/** The first changes, and the rest behind a toggle. */
+function ChangeList({changes: all}: {changes: string[]}) {
+  const [open, setOpen] = useState(false);
+  const changes = groupChanges(all);
+  const hidden = changes.length - FOLDED_COUNT;
+  const shown = open || hidden <= 0 ? changes : changes.slice(0, FOLDED_COUNT);
+  return (
+    <View style={styles.changes}>
+      {shown.map((change, i) => (
+        <AppText key={`${change}-${i}`}>• {change}</AppText>
+      ))}
+      {hidden > 0 ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{expanded: open}}
+          onPress={() => setOpen(!open)}
+          hitSlop={6}
+          style={({pressed}) => [styles.more, pressed && styles.pressed]}
+        >
+          <AppText variant="caption" style={styles.moreText}>
+            {open ? '접기' : `${hidden}건 더 보기`}
+          </AppText>
+          <Icon
+            name={open ? 'up' : 'down'}
+            size={16}
+            color={Colors.textSecondary}
+          />
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   section: {gap: Spacing.sm},
+  changes: {gap: 4},
+  more: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    minHeight: 36,
+    alignSelf: 'flex-start',
+  },
+  moreText: {fontWeight: '700', color: Colors.textSecondary},
+  pressed: {opacity: 0.7},
   info: {
     padding: Spacing.md,
     backgroundColor: Colors.surface,
