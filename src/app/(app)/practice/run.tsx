@@ -16,10 +16,7 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {MemoLayer} from '@/components/score/memo-layer';
-import {
-  JudgmentMarks,
-  type JudgedNote,
-} from '@/components/score/original-marks';
+import {JudgmentMarks} from '@/components/score/original-marks';
 import {
   DEFAULT_SHEET_ASPECT,
   OriginalSheet,
@@ -78,6 +75,7 @@ import {
   type Stroke,
 } from '@/score/annotations';
 import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
+import {judgedNotes} from '@/score/judged-notes';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
   elementsByMeasure,
@@ -87,12 +85,7 @@ import {
   sectionLetterAt,
   sortByPlayOrder,
 } from '@/score/notation';
-import {
-  elementCenter,
-  rowGap,
-  screenBoxes,
-  staffRows,
-} from '@/score/original-geometry';
+import {rowGap, screenBoxes, staffRows} from '@/score/original-geometry';
 import {
   measureBoxes,
   otherPartsPages,
@@ -1163,15 +1156,6 @@ function PracticeSheet({
     .map(rowGap)
     .sort((a, b) => a - b);
   const gap = gaps[Math.floor(gaps.length / 2)] ?? width / 140;
-  const notes: JudgedNote[] = [];
-  if (scale !== null) {
-    for (const element of elements) {
-      const mark = noteMarks[element.elementId];
-      const center = mark ? elementCenter(element, sheet, scale) : null;
-      if (mark && center)
-        notes.push({elementId: element.elementId, ...center, mark});
-    }
-  }
   return (
     <OriginalSheet
       sheet={sheet}
@@ -1202,7 +1186,7 @@ function PracticeSheet({
             highlightMeasureId={highlightMeasureId}
             playhead={playhead}
             badges={badges}
-            notes={notes}
+            {...judgedNotes(elements, noteMarks, sheet, scale)}
           />
         </>
       ) : null}

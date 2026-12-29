@@ -4,10 +4,7 @@ import {StyleSheet, View} from 'react-native';
 
 import {errorMessage} from '@/api/errors';
 import {SessionChips} from '@/components/practice/summary-parts';
-import {
-  JudgmentMarks,
-  type JudgedNote,
-} from '@/components/score/original-marks';
+import {JudgmentMarks} from '@/components/score/original-marks';
 import {OriginalPager} from '@/components/score/original-pager';
 import {
   EmptyView,
@@ -20,9 +17,10 @@ import {Routes} from '@/constants/routes';
 import {Colors, JudgmentColors, Spacing} from '@/constants/theme';
 import {loadSessionSummary, type SessionSummary} from '@/data/session-summary';
 import {useAsync} from '@/hooks/use-async';
+import {judgedNotes} from '@/score/judged-notes';
 import {sessionMarks} from '@/score/judgment';
 import {
-  elementCenter,
+  elementBox,
   rowGap,
   screenBoxes,
   staffRows,
@@ -84,6 +82,9 @@ function MarkedScore({summary}: {summary: SessionSummary}) {
   );
   const ranges = useMemo(() => measureRanges(boxes), [boxes]);
   const markedCount = Object.keys(noteMarks).length;
+  const numbered = notation.elements.some(
+    e => noteMarks[e.elementId] && !elementBox(e),
+  );
 
   return (
     <View style={styles.fill}>
@@ -103,6 +104,11 @@ function MarkedScore({summary}: {summary: SessionSummary}) {
               ? `틀린 음 ${markedCount}개 · 문제 마디 ${view?.problems.length ?? 0}개 · 기준 안에 든 음은 표시하지 않아요`
               : '틀린 음이 없어요'}
           </AppText>
+          {numbered ? (
+            <AppText variant="caption" style={styles.legendNote}>
+              마디 위 숫자는 그 마디의 몇 번째 음인지예요
+            </AppText>
+          ) : null}
         </View>
       </View>
       {sheets.length === 0 ? (
@@ -121,16 +127,6 @@ function MarkedScore({summary}: {summary: SessionSummary}) {
             const gaps = staffRows(onPage)
               .map(rowGap)
               .sort((a, b) => a - b);
-            const notes: JudgedNote[] = [];
-            for (const element of notation.elements) {
-              const mark = noteMarks[element.elementId];
-              const center = mark
-                ? elementCenter(element, sheet, frame.scale)
-                : null;
-              if (mark && center) {
-                notes.push({elementId: element.elementId, ...center, mark});
-              }
-            }
             return (
               <JudgmentMarks
                 width={frame.width}
@@ -138,7 +134,12 @@ function MarkedScore({summary}: {summary: SessionSummary}) {
                 boxes={onPage}
                 gap={gaps[Math.floor(gaps.length / 2)] ?? frame.width / 140}
                 badges={badges}
-                notes={notes}
+                {...judgedNotes(
+                  notation.elements,
+                  noteMarks,
+                  sheet,
+                  frame.scale,
+                )}
               />
             );
           }}
