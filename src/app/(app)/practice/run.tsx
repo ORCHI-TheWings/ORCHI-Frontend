@@ -16,6 +16,7 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {MemoLayer} from '@/components/score/memo-layer';
+import {NoteFilterMenu} from '@/components/score/note-filter';
 import {
   JudgmentMarks,
   type JudgedNote,
@@ -70,8 +71,11 @@ import {
 } from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
 import {
+  hasBothNoteKinds,
+  type NoteFilter,
   onPart,
   onSheet,
+  passesNoteFilter,
   readMemo,
   readStroke,
   type Memo,
@@ -241,10 +245,17 @@ function PracticeRun({
     [notation.measures],
   );
   const [sheetSizes, setSheetSizes] = useState<Record<string, SheetSize>>({});
-  // Shared notes and my own (내 메모), on this part's pages.
+  // 필기 ▾ as in the score viewer: shared notes and my own (내 메모), or one kind, or none.
+  // Every practice starts with 모두 보기 (user decision 2026-12-29).
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
+  const shownNotes = useMemo(
+    () => annotations.filter(a => passesNoteFilter(a, noteFilter)),
+    [annotations, noteFilter],
+  );
+  // On this part's pages.
   const strokes = useMemo(
     () =>
-      annotations
+      shownNotes
         .map(readStroke)
         .filter(
           (s): s is Stroke =>
@@ -252,15 +263,15 @@ function PracticeRun({
             s.fileOrder !== undefined &&
             onPart(s, session.scorePartId),
         ),
-    [annotations, session.scorePartId],
+    [shownNotes, session.scorePartId],
   );
   const memos = useMemo(() => {
     const ids = new Set(notation.measures.map(m => m.measureId));
-    return annotations
+    return shownNotes
       .filter(a => a.measureId && ids.has(a.measureId))
       .map(readMemo)
       .filter((m): m is Memo => m?.at?.fileOrder !== undefined);
-  }, [annotations, notation.measures]);
+  }, [shownNotes, notation.measures]);
 
   const [badges, setBadges] = useState<Record<string, MeasureBadge>>({});
   const [noteMarks, setNoteMarks] = useState<Record<string, NoteMark>>({});
@@ -667,6 +678,13 @@ function PracticeRun({
           {/* TODO(needs confirmation: plan.md 5.1 #13 #14): "자동 다음 악장", "무음 감지 시
               멈춤", and "새 버전 있음" chips are not in the requirements/API, so they are
               omitted. */}
+          {annotations.length > 0 ? (
+            <NoteFilterMenu
+              value={noteFilter}
+              onChange={setNoteFilter}
+              bothKinds={hasBothNoteKinds(annotations)}
+            />
+          ) : null}
           <IconButton
             name={fullscreen ? 'shrink' : 'expand'}
             label={fullscreen ? '전체화면 끄기' : '전체화면'}
