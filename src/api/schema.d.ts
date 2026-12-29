@@ -531,6 +531,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/part-groups/{groupId}/scores/recognize-title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: components["parameters"]["groupId"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 악보 제목 인식
+         * @description 악보를 만들기 전에 첫 쪽 이미지에서 곡 제목을 읽는다. 본문은 이미지 한 장의 바이트 그대로다. 크기 제한은 악보 이미지 업로드와 같다(초기값 15MB). 서버는 이미지와 결과를 저장하지 않는다. 앱은 어느 오류든 곡명 칸을 그대로 두고 악보 올리기를 막지 않는다 (§5.6 제목 인식, v1.7)
+         */
+        post: operations["recognizeScoreTitle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/users/{userId}/scores": {
         parameters: {
             query?: never;
@@ -1577,6 +1599,11 @@ export interface components {
         ScoreCreateRequest: {
             title: string;
             sourceType: components["schemas"]["SourceType"];
+        };
+        /** @description 악보 이미지에서 읽은 곡 제목 (§5.6 제목 인식, v1.7) */
+        ScoreTitleRecognition: {
+            /** @description 읽은 제목. 여러 줄이면 한 줄로 이어 준다. 찾지 못했거나 믿기 어려우면 `null`이다 */
+            title: string | null;
         };
         /** @description 본문 `title` (S4) */
         ScoreUpdateRequest: {
@@ -3345,6 +3372,78 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    recognizeScoreTitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: components["parameters"]["groupId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "image/jpeg": string;
+                "image/png": string;
+            };
+        };
+        responses: {
+            /** @description 읽은 제목. 찾지 못했으면 `title`이 `null`이다 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScoreTitleRecognition"];
+                };
+            };
+            /** @description 이미지로 읽을 수 없다 (`INVALID_IMAGE`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "INVALID_IMAGE";
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description 크기 제한을 넘었다 */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description `Content-Type`이 JPEG도 PNG도 아니다 */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"];
+                };
+            };
+            /** @description 제목 인식을 켜지 않았거나 AI 서버가 제때 답하지 않았다 (`TITLE_RECOGNITION_UNAVAILABLE`) */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetail"] & {
+                        /** @enum {string} */
+                        code?: "TITLE_RECOGNITION_UNAVAILABLE";
+                    };
+                };
+            };
         };
     };
     listUserScores: {

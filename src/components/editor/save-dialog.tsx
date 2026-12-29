@@ -65,8 +65,10 @@ export function SaveDialog({
   // A personal group has nobody else to tell (api-spec §5.2 E-22).
   const ensemble = group.kind === 'ENSEMBLE';
   const [sendNotice, setSendNotice] = useState(ensemble);
+  // Only the uploaded first version can be saved without edits.
+  const asUploaded = changes.length === 0;
   const [notice, setNotice] = useState(
-    changes[0] ? `${changes[0]} 지시를 확인해 주세요` : '악보가 업데이트됐어요',
+    asUploaded ? '새 악보가 올라왔어요' : `${changes[0]} 지시를 확인해 주세요`,
   );
   const [stage, setStage] = useState<Stage>({kind: 'form'});
   const [submitting, setSubmitting] = useState(false);
@@ -224,7 +226,7 @@ export function SaveDialog({
   return (
     <Dialog
       visible={visible}
-      title="변경사항 저장"
+      title={asUploaded ? '악보 저장' : '변경사항 저장'}
       onClose={
         stage.kind === 'announceFailed' ? () => onSaved('continue') : onClose
       }
@@ -270,10 +272,14 @@ export function SaveDialog({
         </AppText>
       </View>
 
-      <View style={styles.section}>
-        <AppText variant="bodyBold">포함되는 변경 {changes.length}건</AppText>
-        <ChangeList changes={changes} />
-      </View>
+      {asUploaded ? (
+        <AppText>편집 없이 올린 그대로 저장해요.</AppText>
+      ) : (
+        <View style={styles.section}>
+          <AppText variant="bodyBold">포함되는 변경 {changes.length}건</AppText>
+          <ChangeList changes={changes} />
+        </View>
+      )}
 
       <View style={styles.info}>
         <AppText variant="caption">
