@@ -16,17 +16,15 @@ import type {Schemas} from '@/api/client';
 import {errorMessage} from '@/api/errors';
 import {StrokeLayer} from '@/components/editor/stroke-layer';
 import {MemoLayer} from '@/components/score/memo-layer';
-import {
-  JudgmentMarks,
-  type JudgedNote,
-} from '@/components/score/original-marks';
+import {NoteFilterMenu} from '@/components/score/note-filter';
+import {JudgmentMarks} from '@/components/score/original-marks';
 import {
   DEFAULT_SHEET_ASPECT,
   OriginalSheet,
   type SheetSize,
 } from '@/components/score/original-sheet';
 import {PageIndicator, usePageSwipe} from '@/components/score/page-pager';
-import type {MeasureBadge, NoteMark} from '@/components/score/staff-system';
+import type {MeasureBadge, NoteMark} from '@/components/score/score-marks';
 import {useShell} from '@/components/shell/app-shell';
 import {Button} from '@/components/ui/button';
 import {
@@ -70,14 +68,18 @@ import {
 } from '@/hooks/use-practice-clock';
 import {nowIso} from '@/lib/format';
 import {
+  hasBothNoteKinds,
+  type NoteFilter,
   onPart,
   onSheet,
+  passesNoteFilter,
   readMemo,
   readStroke,
   type Memo,
   type Stroke,
 } from '@/score/annotations';
 import {analyzeMeasure, SIMULATED_ANALYZER} from '@/score/analyzer';
+import {judgedNotes} from '@/score/judged-notes';
 import {noteMarksFor, statusBadgeFor} from '@/score/judgment';
 import {
   elementsByMeasure,
@@ -87,12 +89,7 @@ import {
   sectionLetterAt,
   sortByPlayOrder,
 } from '@/score/notation';
-import {
-  elementCenter,
-  rowGap,
-  screenBoxes,
-  staffRows,
-} from '@/score/original-geometry';
+import {rowGap, screenBoxes, staffRows} from '@/score/original-geometry';
 import {
   measureBoxes,
   otherPartsPages,
@@ -241,10 +238,17 @@ function PracticeRun({
     [notation.measures],
   );
   const [sheetSizes, setSheetSizes] = useState<Record<string, SheetSize>>({});
-  // Shared notes and my own (내 메모), on this part's pages.
+  // 필기 ▾ as in the score viewer: shared notes and my own (내 메모), or one kind, or none.
+  // Every practice starts with 모두 보기 (user decision 2026-12-29).
+  const [noteFilter, setNoteFilter] = useState<NoteFilter>('ALL');
+  const shownNotes = useMemo(
+    () => annotations.filter(a => passesNoteFilter(a, noteFilter)),
+    [annotations, noteFilter],
+  );
+  // On this part's pages.
   const strokes = useMemo(
     () =>
-      annotations
+      shownNotes
         .map(readStroke)
         .filter(
           (s): s is Stroke =>
@@ -252,15 +256,15 @@ function PracticeRun({
             s.fileOrder !== undefined &&
             onPart(s, session.scorePartId),
         ),
-    [annotations, session.scorePartId],
+    [shownNotes, session.scorePartId],
   );
   const memos = useMemo(() => {
     const ids = new Set(notation.measures.map(m => m.measureId));
-    return annotations
+    return shownNotes
       .filter(a => a.measureId && ids.has(a.measureId))
       .map(readMemo)
       .filter((m): m is Memo => m?.at?.fileOrder !== undefined);
-  }, [annotations, notation.measures]);
+  }, [shownNotes, notation.measures]);
 
   const [badges, setBadges] = useState<Record<string, MeasureBadge>>({});
   const [noteMarks, setNoteMarks] = useState<Record<string, NoteMark>>({});
@@ -667,6 +671,13 @@ function PracticeRun({
           {/* TODO(needs confirmation: plan.md 5.1 #13 #14): "자동 다음 악장", "무음 감지 시
               멈춤", and "새 버전 있음" chips are not in the requirements/API, so they are
               omitted. */}
+          {annotations.length > 0 ? (
+            <NoteFilterMenu
+              value={noteFilter}
+              onChange={setNoteFilter}
+              bothKinds={hasBothNoteKinds(annotations)}
+            />
+          ) : null}
           <IconButton
             name={fullscreen ? 'shrink' : 'expand'}
             label={fullscreen ? '전체화면 끄기' : '전체화면'}
@@ -1163,15 +1174,6 @@ function PracticeSheet({
     .map(rowGap)
     .sort((a, b) => a - b);
   const gap = gaps[Math.floor(gaps.length / 2)] ?? width / 140;
-  const notes: JudgedNote[] = [];
-  if (scale !== null) {
-    for (const element of elements) {
-      const mark = noteMarks[element.elementId];
-      const center = mark ? elementCenter(element, sheet, scale) : null;
-      if (mark && center)
-        notes.push({elementId: element.elementId, ...center, mark});
-    }
-  }
   return (
     <OriginalSheet
       sheet={sheet}
@@ -1202,7 +1204,7 @@ function PracticeSheet({
             highlightMeasureId={highlightMeasureId}
             playhead={playhead}
             badges={badges}
-            notes={notes}
+            {...judgedNotes(elements, noteMarks, sheet, scale)}
           />
         </>
       ) : null}

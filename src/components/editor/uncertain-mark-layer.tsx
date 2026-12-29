@@ -1,6 +1,13 @@
 import {Pressable, StyleSheet, View} from 'react-native';
 
-import type {UncertainSpot} from '@/score/uncertain-notes';
+import type {Schemas} from '@/api/client';
+
+/** Where the "?" of an uncertain note is on its page, in screen pixels. */
+export type UncertainSpot = {
+  element: Schemas['MusicElement'];
+  x: number;
+  y: number;
+};
 
 /** Touch target around each "?", at least 44 pt. */
 const TARGET = 44;

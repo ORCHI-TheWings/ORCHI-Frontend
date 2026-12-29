@@ -38,6 +38,7 @@ import {listInstruments} from '@/data/scores';
 import {type PickedFile, UPLOAD_LIMITS, UploadError} from '@/data/upload';
 import {useAsync} from '@/hooks/use-async';
 import {type UploadState, useScoreUpload} from '@/hooks/use-score-upload';
+import {useTitleFromPage} from '@/hooks/use-title-from-page';
 import {PickError, pickImages, pickPdf, takePhoto} from '@/lib/pick-files';
 
 type Source = 'IMAGE' | 'PDF';
@@ -126,6 +127,13 @@ function UploadForm({
   const [title, setTitle] = useState('');
   const [source, setSource] = useState<Source>('IMAGE');
   const [pages, setPages] = useState<PageItem[]>([]);
+  // 곡명 from the first photo (issue #42); a PDF is not read.
+  const titleRead = useTitleFromPage({
+    groupId,
+    page: source === 'IMAGE' ? pages[0] : undefined,
+    title,
+    setTitle,
+  });
   // Drag to reorder. Slot rectangles are kept by index (all thumbs share one
   // size). While dragging, the order stays put and thumbs are only shifted on
   // screen: moving a node mid-gesture would cancel the gesture on web.
@@ -318,6 +326,16 @@ function UploadForm({
             onChangeText={setTitle}
             maxLength={100}
           />
+          {titleRead.reading ? (
+            <View style={styles.titleNote}>
+              <ActivityIndicator size="small" color={Colors.textMuted} />
+              <AppText variant="caption">첫 장에서 곡명을 읽고 있어요</AppText>
+            </View>
+          ) : titleRead.fromPage ? (
+            <AppText variant="caption" style={styles.titleNote}>
+              악보에서 읽은 곡명이에요. 맞는지 확인해 주세요.
+            </AppText>
+          ) : null}
         </Card>
 
         <Card title="원본" note={fileNote}>
@@ -946,6 +964,12 @@ const THUMB_W = 104;
 const THUMB_H = 136;
 
 const styles = StyleSheet.create({
+  titleNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs,
+    marginTop: Spacing.xs,
+  },
   flex: {flex: 1},
   flexShrink: {flexShrink: 1, minWidth: 0, gap: 4},
   body: {gap: Spacing.md},

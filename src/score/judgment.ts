@@ -1,5 +1,5 @@
 import type {Schemas} from '@/api/client';
-import type {MeasureBadge, NoteMark} from '@/components/score/staff-system';
+import type {MeasureBadge, NoteMark} from '@/components/score/score-marks';
 
 type FeedbackLike = Pick<
   Schemas['ComprehensiveFeedback'],

@@ -33,7 +33,7 @@ import {
   type SheetSize,
 } from '@/components/score/original-sheet';
 import {ScoreSubBar} from '@/components/score/score-sub-bar';
-import {SystemPressArea} from '@/components/score/staff-system';
+import {SystemPressArea} from '@/components/score/score-marks';
 import {MEMO_LINE, MEMO_MIN_GAPS, type MemoBox} from '@/score/memo-box';
 import {
   NoteModeSwitch,
@@ -131,7 +131,7 @@ import {
   otherPartsPages,
   sheetsOfPart,
 } from '@/score/sheets';
-import type {UncertainSpot} from '@/score/uncertain-notes';
+import type {UncertainSpot} from '@/components/editor/uncertain-mark-layer';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {CorrectionDialog} from '@/components/editor/correction-dialog';
 import {SmartPenBar} from '@/components/editor/smart-pen-bar';
@@ -488,6 +488,8 @@ function Editor({
   const [discardOpen, setDiscardOpen] = useState(false);
   // The uploaded first version, never saved yet (api-spec §5.8): only it can be thrown away.
   const firstVersion = version.versionStatus === 'DRAFT';
+  // Steps that cancel out (drawn, then erased) leave nothing to send.
+  const changes = editor.hasChanges ? editor.changes : [];
   const [dockSide, setDockSide] = useState<DockSide>(lastDockSide);
 
   const [zoom, setZoom] = useState(1);
@@ -1180,9 +1182,10 @@ function Editor({
             <MyNotesStatus notes={myNotes} />
           ) : (
             <SaveButton
-              // Steps that cancel out (drawn, then erased) leave nothing to send: off then, so
-              // an unchanged score sends no announcement.
-              count={editor.hasChanges ? editor.changes.length : 0}
+              count={changes.length}
+              // An unchanged score sends no announcement, so it is off then. The uploaded
+              // first version is saved as it is too: that is what publishes it (api-spec §5.8).
+              disabled={changes.length === 0 && !firstVersion}
               onPress={() =>
                 uncertainEverywhere.length > 0
                   ? setSaveReminderOpen(true)
@@ -1731,7 +1734,7 @@ function Editor({
           groupId={score.groupId}
           group={group}
           memberCount={memberCount}
-          changes={editor.changes}
+          changes={changes}
           edits={editor.edits}
           // Saved on the server: drop the device copy now, not when the dialog closes, so
           // the app closing in between cannot offer the same edits again.
@@ -1755,17 +1758,25 @@ function Editor({
 }
 
 /** 저장 with the number of unsaved edits beside it, in place of a separate list. */
-function SaveButton({count, onPress}: {count: number; onPress: () => void}) {
+function SaveButton({
+  count,
+  disabled,
+  onPress,
+}: {
+  count: number;
+  disabled: boolean;
+  onPress: () => void;
+}) {
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`저장, 저장 안 한 편집 ${count}건`}
-      accessibilityState={{disabled: count === 0}}
-      disabled={count === 0}
+      accessibilityState={{disabled}}
+      disabled={disabled}
       onPress={onPress}
       style={({pressed}) => [
         styles.saveButton,
-        count === 0 && styles.disabled,
+        disabled && styles.disabled,
         pressed && styles.pressed,
       ]}
     >

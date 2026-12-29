@@ -16,12 +16,13 @@ import {
   SymbolMark,
   type MeasureBadge,
   type NoteMark,
-} from '@/components/score/staff-system';
+} from '@/components/score/score-marks';
 import {JudgmentColors} from '@/constants/theme';
+import type {JudgedNote, UnplacedNote} from '@/score/judged-notes';
 import type {RowLayout, ScreenBox} from '@/score/original-geometry';
 import type {PenSymbol} from '@/score/pen/interpret';
 import {INK} from '@/score/pen-style';
-import type {UncertainSpot} from '@/score/uncertain-notes';
+import type {UncertainSpot} from '@/components/editor/uncertain-mark-layer';
 
 /** A note the recognizer was unsure of, drawn on the original: the middle of its glyph. */
 export type UncertainRing = {spot: UncertainSpot; cx: number; cy: number};
@@ -174,18 +175,95 @@ function OriginalMarksImpl({
 
 export const OriginalMarks = memo(OriginalMarksImpl);
 
-/** A judged note on the original: the middle of its glyph and its mark. */
-export type JudgedNote = {
-  elementId: string;
-  x: number;
-  y: number;
-  mark: NoteMark;
-};
+function markSymbol(mark: NoteMark): string | null {
+  if (mark.kind === 'entry') return '✕';
+  if (mark.kind === 'uncertain') return '?';
+  return mark.direction ? NOTE_MARK_SYMBOL[mark.direction] : null;
+}
+
+/** Smallest staff space the numbers above a measure are sized from, to stay readable. */
+const MIN_NUMBER_GAP = 5;
+
+/**
+ * Wrong notes whose place on the page is unknown, in a row above their measure: a ring with
+ * the number of the note in the measure, and its direction. What does not fit the measure is
+ * counted at the end ("+2").
+ */
+function unplacedNodes(
+  box: ScreenBox,
+  notes: UnplacedNote[],
+  staffGap: number,
+  hasBadge: boolean,
+): ReactElement[] {
+  const gap = Math.max(MIN_NUMBER_GAP, staffGap);
+  const r = gap * 1.35;
+  const step = gap * 5.2;
+  const cy = box.y - staffGap * 1.2 - r;
+  const start = box.x + r + (hasBadge ? staffGap * 1.25 + r : 0);
+  const room = Math.max(1, Math.floor((box.x + box.width - start + r) / step));
+  const shown =
+    notes.length <= room ? notes : notes.slice(0, Math.max(1, room - 1));
+  const nodes = shown.map(({elementId, order, mark}, i) => {
+    const cx = start + i * step;
+    const color = JudgmentColors[mark.kind];
+    const symbol = markSymbol(mark);
+    return (
+      <G key={`${elementId}-order`}>
+        <Ellipse
+          cx={cx}
+          cy={cy}
+          rx={r}
+          ry={r}
+          fill="#ffffff"
+          stroke={color}
+          strokeWidth={1.8}
+        />
+        <SvgText
+          x={cx}
+          y={cy + gap * 0.62}
+          fontSize={gap * 1.75}
+          fontWeight="bold"
+          fill={color}
+          textAnchor="middle"
+        >
+          {order}
+        </SvgText>
+        {symbol ? (
+          <SvgText
+            x={cx + gap * 1.6}
+            y={cy + gap * 0.62}
+            fontSize={gap * 1.9}
+            fontWeight="bold"
+            fill={color}
+          >
+            {symbol}
+          </SvgText>
+        ) : null}
+      </G>
+    );
+  });
+  if (shown.length < notes.length) {
+    nodes.push(
+      <SvgText
+        key={`more-${box.measure.measureId}`}
+        x={start - r + shown.length * step}
+        y={cy + gap * 0.62}
+        fontSize={gap * 1.75}
+        fontWeight="bold"
+        fill={INK}
+      >
+        {`+${notes.length - shown.length}`}
+      </SvgText>,
+    );
+  }
+  return nodes;
+}
 
 /**
  * Practice and result marks over one page of the originals, in screen pixels: the measure
  * being played shaded with its playhead, a badge above each judged measure, and a ring with
- * the direction on each wrong note, drawn as on the app's staff before.
+ * the direction on each wrong note, drawn as on the app's staff before. Wrong notes without
+ * a position are numbered above their measure.
  */
 function JudgmentMarksImpl({
   width,
@@ -196,6 +274,7 @@ function JudgmentMarksImpl({
   playhead = null,
   badges,
   notes,
+  unplaced,
 }: {
   width: number;
   height: number;
@@ -208,6 +287,8 @@ function JudgmentMarksImpl({
   playhead?: number | null;
   badges?: Record<string, MeasureBadge>;
   notes: JudgedNote[];
+  /** Wrong notes without a position, by measureId. */
+  unplaced: Record<string, UnplacedNote[] | undefined>;
 }) {
   const nodes: ReactElement[] = [];
   for (const box of boxes) {
@@ -239,12 +320,15 @@ function JudgmentMarksImpl({
       }
     }
     const badge = badges?.[measureId];
+    const numbered = unplaced[measureId];
+    if (numbered) nodes.push(...unplacedNodes(box, numbered, gap, !!badge));
     if (badge) {
       nodes.push(
         <Badge
           key={`badge-${measureId}`}
           kind={badge}
-          cx={box.x + box.width / 2}
+          // Moved to the start when numbered notes take the row.
+          cx={box.x + (numbered ? gap * 1.25 : box.width / 2)}
           cy={box.y - gap * 2.6}
           r={gap * 1.25}
         />,
@@ -253,14 +337,7 @@ function JudgmentMarksImpl({
   }
   for (const {elementId, x, y, mark} of notes) {
     const color = JudgmentColors[mark.kind];
-    const symbol =
-      mark.kind === 'entry'
-        ? '✕'
-        : mark.kind === 'uncertain'
-          ? '?'
-          : mark.direction
-            ? NOTE_MARK_SYMBOL[mark.direction]
-            : null;
+    const symbol = markSymbol(mark);
     nodes.push(
       <Ellipse
         key={`${elementId}-mark`}
