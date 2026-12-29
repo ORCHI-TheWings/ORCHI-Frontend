@@ -252,3 +252,27 @@ export function groupErrorMessage(error: unknown): string {
     },
   });
 }
+
+export type MemberRow = {membership: S['Membership']; name: string};
+
+/**
+ * Display names for a group's members.
+ * TODO(needs confirmation: api-spec §5.3): memberships carry no name, so each member is read with
+ * GET /users/{userId} (N+1).
+ */
+export async function loadMembers(groupId: string): Promise<MemberRow[]> {
+  const {memberships} = await listGroupMemberships(groupId);
+  const rows = await Promise.all(
+    memberships.map(async membership => {
+      const user = await getUserSummary(membership.userId).catch(() => null);
+      return {membership, name: user?.displayName ?? '이름 없음'};
+    }),
+  );
+  // Leader first, then by name.
+  return rows.sort(
+    (a, b) =>
+      Number(b.membership.role === 'LEADER') -
+        Number(a.membership.role === 'LEADER') ||
+      a.name.localeCompare(b.name, 'ko'),
+  );
+}

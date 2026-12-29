@@ -1,25 +1,17 @@
-import {ApiError} from '@/api/errors';
-import {confirmTextOf, runAction} from '@/data/group-actions';
-import {addMember} from '@/data/groups';
+import {bringIntoGroup, confirmTextOf} from '@/data/group-actions';
+import {addMember, moveMember} from '@/data/groups';
 
 jest.mock('@/data/groups', () => ({
   addMember: jest.fn(),
+  moveMember: jest.fn(),
   groupErrorMessage: (e: unknown) => (e instanceof Error ? e.message : '오류'),
 }));
 
 const add = addMember as jest.Mock;
-
-const users = [
-  {userId: 'u1', userName: '김도윤'},
-  {userId: 'u2', userName: '이서연'},
-];
+const move = moveMember as jest.Mock;
 
 describe('confirmTextOf', () => {
-  it('names one person or the first and a count', () => {
-    expect(
-      confirmTextOf({kind: 'add', groupId: 'g', groupName: '플루트', users})
-        .title,
-    ).toBe('김도윤님 외 1명을 플루트에 추가할까요?');
+  it('says what happens to the former leader', () => {
     expect(
       confirmTextOf({
         kind: 'leader',
@@ -34,22 +26,44 @@ describe('confirmTextOf', () => {
   });
 });
 
-describe('runAction add', () => {
-  beforeEach(() => add.mockReset());
-
-  it('keeps the people who were added and returns the ones who were not', async () => {
-    add.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error('이미 소속'));
-    await expect(
-      runAction({kind: 'add', groupId: 'g', groupName: '플루트', users}),
-    ).resolves.toEqual([{userName: '이서연', message: '이미 소속'}]);
-    expect(add).toHaveBeenCalledTimes(2);
+describe('bringIntoGroup', () => {
+  beforeEach(() => {
+    add.mockReset();
+    move.mockReset();
   });
 
-  it('throws when nobody could be added, so the dialog shows why', async () => {
-    const error = new ApiError(409, {title: 'x'});
-    add.mockRejectedValue(error);
-    await expect(
-      runAction({kind: 'add', groupId: 'g', groupName: '플루트', users}),
-    ).rejects.toBe(error);
+  const picks = [
+    {kind: 'move' as const, userId: 'u1', name: '강민호', membershipId: 'm1'},
+    {
+      kind: 'add' as const,
+      userId: 'u2',
+      name: '김서연',
+      email: 'kim@example.com',
+    },
+    {kind: 'move' as const, userId: 'u3', name: '오유나', membershipId: 'm3'},
+  ];
+
+  it('moves people of the tree and adds people from outside it', async () => {
+    move.mockResolvedValue({});
+    add.mockResolvedValue({});
+    await expect(bringIntoGroup('g1', picks)).resolves.toEqual({
+      sent: 3,
+      failed: [],
+    });
+    expect(move).toHaveBeenCalledWith('m1', 'g1');
+    expect(move).toHaveBeenCalledWith('m3', 'g1');
+    expect(add).toHaveBeenCalledWith('g1', 'u2');
+  });
+
+  it('goes on past a failure and returns who did not make it', async () => {
+    move
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('관리자는 옮길 수 없어요'));
+    add.mockResolvedValue({});
+    const result = await bringIntoGroup('g1', picks);
+    expect(result.sent).toBe(2);
+    expect(result.failed).toEqual([
+      {pick: picks[2], message: '관리자는 옮길 수 없어요'},
+    ]);
   });
 });
