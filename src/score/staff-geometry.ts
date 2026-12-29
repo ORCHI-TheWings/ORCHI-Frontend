@@ -19,8 +19,9 @@ export type SymbolSlot = {
 };
 
 /**
- * Positions inside one staff system. The drawing code (StaffSystem) and the smart pen, which
- * has to know which measure, beat and symbol a stroke touched, both read them from here.
+ * Positions inside one staff system. The smart pen, which has to know which measure, beat
+ * and symbol a stroke touched, reads them from here; a line of the originals is laid out as
+ * such a system (original-geometry), and added symbols are placed with it.
  */
 export function systemGeometry(
   width: number,

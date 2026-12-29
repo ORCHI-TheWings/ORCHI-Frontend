@@ -1,26 +1,20 @@
-import type {ReactNode} from 'react';
 import {useEffect, useRef} from 'react';
 import {Pressable, StyleSheet, View} from 'react-native';
-import {GestureDetector, usePanGesture} from 'react-native-gesture-handler';
+import {usePanGesture} from 'react-native-gesture-handler';
 
 import {Icon, type IconName} from '@/components/ui/icon';
 import {AppText} from '@/components/ui/text';
 import {Colors, Radius, Spacing} from '@/constants/theme';
 
 /**
- * Score pages that turn sideways instead of scrolling: shared by the practice screen and the
- * result's "악보에서 모아보기".
+ * Original pages that turn sideways instead of scrolling: the swipe and the page row under
+ * the practice screen's page, also used by the original pager.
  */
 
 const SWIPE_DISTANCE = 60;
 const SWIPE_VELOCITY = 600;
 /** Height of the page indicator row under the score. */
 export const PAGE_INDICATOR_HEIGHT = 84;
-
-/** Title block, padding, and page number of a ScorePage, around its systems. */
-export function pageChromeHeight(pageWidth: number): number {
-  return Math.max(12, pageWidth * 0.05) * 2 + 90;
-}
 
 /** A sideways swipe turns the page: left → next, right → previous. */
 export function usePageSwipe(turnPage: (delta: number) => void) {
@@ -48,22 +42,6 @@ export function usePageSwipe(turnPage: (delta: number) => void) {
       }
     },
   });
-}
-
-/** Swipe area around the page. */
-export function SwipePages({
-  turnPage,
-  children,
-}: {
-  turnPage: (delta: number) => void;
-  children: ReactNode;
-}) {
-  const swipe = usePageSwipe(turnPage);
-  return (
-    <GestureDetector gesture={swipe}>
-      <View style={styles.swipeArea}>{children}</View>
-    </GestureDetector>
-  );
 }
 
 /** ‹ ●━ ● 1 / 3쪽 › */
@@ -135,7 +113,6 @@ function PagerButton({
 }
 
 const styles = StyleSheet.create({
-  swipeArea: {flex: 1, alignItems: 'center', justifyContent: 'center'},
   pager: {
     flexDirection: 'row',
     alignItems: 'center',

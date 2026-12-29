@@ -12,7 +12,10 @@ import {
   getScore,
   getScorePart,
   getVersion,
+  listScoreFiles,
+  listScoreParts,
   loadPartNotation,
+  loadPartPages,
 } from '@/data/scores';
 import {parseRangeSnapshot} from '@/data/snapshots';
 
@@ -27,13 +30,19 @@ export async function loadSessionSummary(sessionId: string) {
     }),
   ]);
   const version = await getVersion(session.versionId);
-  const [score, part, activeVersion, notation, runs] = await Promise.all([
-    getScore(version.scoreId),
-    getScorePart(session.scorePartId),
-    getActiveVersion(version.scoreId).catch(() => null),
-    loadPartNotation(session.versionId, session.scorePartId),
-    loadRuns(sessionId),
-  ]);
+  const [score, part, activeVersion, notation, runs, files, partPages] =
+    await Promise.all([
+      getScore(version.scoreId),
+      getScorePart(session.scorePartId),
+      getActiveVersion(version.scoreId).catch(() => null),
+      loadPartNotation(session.versionId, session.scorePartId),
+      loadRuns(sessionId),
+      // The originals the problem measures are cut out of; the result shows without them.
+      listScoreFiles(session.versionId).catch(() => []),
+      listScoreParts(version.scoreId)
+        .then(parts => loadPartPages(session.versionId, parts))
+        .catch(() => ({})),
+    ]);
   const range = parseRangeSnapshot(session.rangeSnapshot);
   const number = (measureId: string | undefined) =>
     notation.measures.find(m => m.measureId === measureId)?.displayNumber;
@@ -60,6 +69,8 @@ export async function loadSessionSummary(sessionId: string) {
     notation,
     rangeLabel,
     runs,
+    files,
+    partPages,
   };
 }
 

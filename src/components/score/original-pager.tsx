@@ -27,7 +27,7 @@ import {
   PageBadge,
   usePageBadge,
   ZoomBadge,
-} from '@/components/score/score-pager';
+} from '@/components/score/page-badges';
 import {AppText} from '@/components/ui/text';
 import {Colors, Spacing} from '@/constants/theme';
 import type {Sheet} from '@/score/sheets';
