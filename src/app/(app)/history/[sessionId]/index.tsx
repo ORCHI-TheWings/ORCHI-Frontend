@@ -42,6 +42,7 @@ import {useAsync} from '@/hooks/use-async';
 import {useStartAgain} from '@/hooks/use-start-again';
 import {percent} from '@/lib/format';
 import {sessionMarks} from '@/score/judgment';
+import {elementBox} from '@/score/original-geometry';
 import {
   measureBoxes,
   otherPartsPages,
@@ -294,6 +295,9 @@ function ProblemList({
     () => measureBoxes(notation.measures),
     [notation.measures],
   );
+  const numbered = notation.elements.some(
+    e => noteMarks[e.elementId] && !elementBox(e),
+  );
   const sheetOf = (measureId: string) => {
     const measure = notation.measures.find(m => m.measureId === measureId);
     return measure ? sheets[sheetIndexOf(sheets, measure)] : undefined;
@@ -373,6 +377,7 @@ function ProblemList({
                 <AppText variant="caption">
                   {summary.isLatest ? '최신 악보' : '연습 당시 악보'} 원본 ·{' '}
                   {problem.displayNumber}마디와 앞뒤 마디
+                  {numbered ? ' · 숫자는 그 마디의 몇 번째 음인지예요' : ''}
                 </AppText>
               </View>
             ) : null}

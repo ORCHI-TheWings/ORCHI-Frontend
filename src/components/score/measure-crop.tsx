@@ -3,20 +3,13 @@ import {useState} from 'react';
 import {StyleSheet, View} from 'react-native';
 
 import type {Schemas} from '@/api/client';
-import {
-  JudgmentMarks,
-  type JudgedNote,
-} from '@/components/score/original-marks';
+import {JudgmentMarks} from '@/components/score/original-marks';
 import type {SheetSize} from '@/components/score/original-sheet';
 import type {MeasureBadge, NoteMark} from '@/components/score/score-marks';
 import {AppText} from '@/components/ui/text';
 import {Colors} from '@/constants/theme';
-import {
-  elementCenter,
-  rowGap,
-  screenBoxes,
-  staffRows,
-} from '@/score/original-geometry';
+import {judgedNotes} from '@/score/judged-notes';
+import {rowGap, screenBoxes, staffRows} from '@/score/original-geometry';
 import type {MeasureBox, Sheet} from '@/score/sheets';
 
 /** Staff line spacing of the cut-out on screen, at most. */
@@ -79,19 +72,12 @@ export function MeasureCrop({
     width: b.width * scale,
     height: b.height * scale,
   }));
-  const notes: JudgedNote[] = [];
-  for (const element of elements) {
-    const mark = noteMarks[element.elementId];
-    const center = mark ? elementCenter(element, sheet, 1) : null;
-    if (mark && center) {
-      notes.push({
-        elementId: element.elementId,
-        x: (center.x - left) * scale,
-        y: (center.y - top) * scale,
-        mark,
-      });
-    }
-  }
+  const judged = judgedNotes(elements, noteMarks, sheet, 1);
+  const notes = judged.notes.map(note => ({
+    ...note,
+    x: (note.x - left) * scale,
+    y: (note.y - top) * scale,
+  }));
   return (
     <View
       style={[styles.crop, {width, height}]}
@@ -126,6 +112,7 @@ export function MeasureCrop({
           highlightMeasureId={measureId}
           badges={badges}
           notes={notes}
+          unplaced={judged.unplaced}
         />
       ) : null}
     </View>
