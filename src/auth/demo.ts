@@ -7,7 +7,7 @@ import type {Schemas} from '@/api/client';
 
 export const DEMO_USER: Schemas['User'] = {
   userId: 'mock-user-me',
-  email: 'demo@orchi.app',
+  email: 'demo@orci.app',
   displayName: '시연 사용자',
   accountStatus: 'ACTIVE',
   timezone: 'Asia/Seoul',
