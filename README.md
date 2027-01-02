@@ -23,4 +23,4 @@ npm test             # Jest
 
 `fe-ios-build`(Xcode 빌드)는 네이티브 설정이 바뀔 때와 main 푸시에서 실행되는 참고용 체크입니다.
 
-팀 규칙(브랜치, 커밋, 리뷰)은 Docs 저장소의 `docs/team-workflow.md`를 따릅니다.
+팀 규칙(브랜치, 커밋, 리뷰)은 Docs 저장소의 `docs/rules/team-workflow.md`를 따릅니다.
